@@ -8,7 +8,7 @@ light shafts in fog, and a 128 BPM soundtrack that drives all of it (intro, buil
 
 ## Build and run (Windows)
 
-Needs Visual Studio 2022 with C++ (its CMake and Ninja are enough), git and PowerShell 7.
+Needs Visual Studio 2026 with C++ (its CMake and Ninja are enough), git and PowerShell 7.
 
 ```powershell
 pwsh build.ps1 -Run                          # first run downloads Slang and the libraries
