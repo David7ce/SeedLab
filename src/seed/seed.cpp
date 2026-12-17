@@ -216,13 +216,24 @@ LoadResult loadSeedString(std::string_view text) {
         return result;
     }
     const Json::Object& root = parsed.value->asObject();
-    checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
-                     "terrain", "atmosphere", "water", "execution"},
-              "", result.errors);
 
     Seed s;
-    readString(root, "format", "", result.errors, s.format);
     readInt(root, "version", "", result.errors, s.version);
+    if (s.version < OLDEST_VERSION || s.version > VERSION) {
+        result.errors.push_back("unsupported seed version " + std::to_string(s.version) + " (supported: " +
+                                std::to_string(OLDEST_VERSION) + ", " + std::to_string(LEGACY_VERSION) + ", " +
+                                std::to_string(VERSION) + ")");
+        return result;
+    }
+    if (s.version >= 3)
+        checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
+                         "terrain", "atmosphere", "water", "animation", "clouds", "ecosystem", "execution"},
+                  "", result.errors);
+    else
+        checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
+                         "terrain", "atmosphere", "water", "execution"},
+                  "", result.errors);
+    readString(root, "format", "", result.errors, s.format);
     readString(root, "id", "", result.errors, s.id);
     readString(root, "description", "", result.errors, s.description, false);
     readString(root, "domain", "", result.errors, s.domain);
@@ -273,8 +284,37 @@ LoadResult loadSeedString(std::string_view text) {
         readBool(*water, "enabled", "water", result.errors, s.water.enabled);
         readNumber(*water, "level", "water", result.errors, s.water.level);
     }
+    if (s.version >= 3) {
+        if (const Json::Object* animation = nullptr;
+            (readObject(root, "animation", "", result.errors, animation), animation)) {
+            checkKeys(*animation, {"duration_seconds", "fps", "camera_orbit_degrees", "camera_orbit_period",
+                                   "water_speed"},
+                      "animation", result.errors);
+            readNumber(*animation, "duration_seconds", "animation", result.errors, s.animation.durationSeconds);
+            readUInt(*animation, "fps", "animation", result.errors, s.animation.fps);
+            readNumber(*animation, "camera_orbit_degrees", "animation", result.errors,
+                       s.animation.cameraOrbitDegrees);
+            readNumber(*animation, "camera_orbit_period", "animation", result.errors, s.animation.cameraOrbitPeriod);
+            readNumber(*animation, "water_speed", "animation", result.errors, s.animation.waterSpeed);
+        }
+        if (const Json::Object* clouds = nullptr; (readObject(root, "clouds", "", result.errors, clouds), clouds)) {
+            checkKeys(*clouds, {"enabled", "coverage", "scale", "speed", "height", "opacity"}, "clouds",
+                      result.errors);
+            readBool(*clouds, "enabled", "clouds", result.errors, s.clouds.enabled);
+            readNumber(*clouds, "coverage", "clouds", result.errors, s.clouds.coverage);
+            readNumber(*clouds, "scale", "clouds", result.errors, s.clouds.scale);
+            readNumber(*clouds, "speed", "clouds", result.errors, s.clouds.speed);
+            readNumber(*clouds, "height", "clouds", result.errors, s.clouds.height);
+            readNumber(*clouds, "opacity", "clouds", result.errors, s.clouds.opacity);
+        }
+        if (const Json::Object* ecosystem = nullptr;
+            (readObject(root, "ecosystem", "", result.errors, ecosystem), ecosystem)) {
+            checkKeys(*ecosystem, {"type"}, "ecosystem", result.errors);
+            readString(*ecosystem, "type", "ecosystem", result.errors, s.ecosystem.type);
+        }
+    }
     if (const Json::Object* execution = nullptr; (readObject(root, "execution", "", result.errors, execution), execution)) {
-        if (s.version == LEGACY_VERSION) {
+        if (s.version == OLDEST_VERSION) {
             // v1 had no execution.samples: load at one sample per pixel to preserve its result.
             checkKeys(*execution, {"backend", "max_steps", "shadow_steps", "render_scale"}, "execution",
                       result.errors);
@@ -320,9 +360,10 @@ ValidationResult validateSeed(const Seed& s) {
 
     if (s.format != FORMAT)
         errors.push_back("format must be '" + std::string(FORMAT) + "' (got '" + s.format + "')");
-    if (s.version != LEGACY_VERSION && s.version != VERSION)
+    if (s.version < OLDEST_VERSION || s.version > VERSION)
         errors.push_back("unsupported seed version " + std::to_string(s.version) + " (supported: " +
-                         std::to_string(LEGACY_VERSION) + ", " + std::to_string(VERSION) + ")");
+                         std::to_string(OLDEST_VERSION) + ", " + std::to_string(LEGACY_VERSION) + ", " +
+                         std::to_string(VERSION) + ")");
     if (s.id.empty() || s.id.size() > 128)
         errors.push_back("id must be a non-empty string of at most 128 characters");
     if (s.description.size() > 1024)
@@ -373,6 +414,25 @@ ValidationResult validateSeed(const Seed& s) {
     if (s.version >= 2)
         checkRangeU(s.execution.samples, "execution.samples", 1, 16, errors);
 
+    if (s.version >= 3) {
+        checkRange(s.animation.durationSeconds, "animation.duration_seconds", 0.05f, 600.0f, errors);
+        checkRangeU(s.animation.fps, "animation.fps", 1, 120, errors);
+        checkRange(s.animation.cameraOrbitDegrees, "animation.camera_orbit_degrees", 0.0f, 90.0f, errors);
+        checkRange(s.animation.cameraOrbitPeriod, "animation.camera_orbit_period", 0.5f, 600.0f, errors);
+        checkRange(s.animation.waterSpeed, "animation.water_speed", 0.0f, 5.0f, errors);
+
+        checkRange(s.clouds.coverage, "clouds.coverage", 0.0f, 1.0f, errors);
+        checkRange(s.clouds.scale, "clouds.scale", 0.00005f, 0.2f, errors);
+        checkRange(s.clouds.speed, "clouds.speed", 0.0f, 5.0f, errors);
+        checkRange(s.clouds.height, "clouds.height", 1.0f, 1000.0f, errors);
+        checkRange(s.clouds.opacity, "clouds.opacity", 0.0f, 1.0f, errors);
+
+        if (s.ecosystem.type != "auto" && s.ecosystem.type != "alpine" && s.ecosystem.type != "tropical" &&
+            s.ecosystem.type != "temperate" && s.ecosystem.type != "volcanic")
+            errors.push_back("ecosystem.type must be one of auto, alpine, tropical, temperate, volcanic (got '" +
+                             s.ecosystem.type + "')");
+    }
+
     return result;
 }
 
@@ -407,6 +467,20 @@ std::string canonicalJson(const Seed& s) {
            ",\"sky_horizon\":" + vec3Json(s.atmosphere.skyHorizon) + "}";
     out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
            ",\"level\":" + core::formatFloat(s.water.level) + "}";
+    if (s.version >= 3) {
+        out += ",\"animation\":{\"duration_seconds\":" + core::formatFloat(s.animation.durationSeconds) +
+               ",\"fps\":" + std::to_string(s.animation.fps) +
+               ",\"camera_orbit_degrees\":" + core::formatFloat(s.animation.cameraOrbitDegrees) +
+               ",\"camera_orbit_period\":" + core::formatFloat(s.animation.cameraOrbitPeriod) +
+               ",\"water_speed\":" + core::formatFloat(s.animation.waterSpeed) + "}";
+        out += ",\"clouds\":{\"enabled\":" + std::string(s.clouds.enabled ? "true" : "false") +
+               ",\"coverage\":" + core::formatFloat(s.clouds.coverage) +
+               ",\"scale\":" + core::formatFloat(s.clouds.scale) +
+               ",\"speed\":" + core::formatFloat(s.clouds.speed) +
+               ",\"height\":" + core::formatFloat(s.clouds.height) +
+               ",\"opacity\":" + core::formatFloat(s.clouds.opacity) + "}";
+        out += ",\"ecosystem\":{\"type\":" + quoteString(s.ecosystem.type) + "}";
+    }
     out += ",\"execution\":{\"backend\":" + quoteString(s.execution.backend) +
            ",\"max_steps\":" + std::to_string(s.execution.maxSteps) +
            ",\"shadow_steps\":" + std::to_string(s.execution.shadowSteps);

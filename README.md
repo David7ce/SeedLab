@@ -5,22 +5,26 @@ optimizes computational processes (seeds) that produce complex digital results. 
 landscape synthesis with real-time GPU graphics; the long-term objective is a system that can discover better ways
 to produce a specified result, independently of any particular AI provider.
 
-This repository is the **initial bootstrap (v0.1.0, M0 complete, M1 in progress)**. It contains a small, working,
+This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (v2; v1 seeds remain loadable) with validation, canonical serialization and a
+- A versioned JSON seed format (**v3**; v1/v2 seeds remain loadable) with validation, canonical serialization and a
   SHA-256 seed identifier.
-- Deterministic hashing, RNG and procedural operations (value noise, fBm, ridged fBm, domain warp, heightfield
-  intersection, lighting, shadows, sky, fog and a flat water surface).
+- Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
+  ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat reflective ocean/lake water, procedural
+  clouds and ecosystem palettes.
+- Temporal evolution: deterministic camera orbit sway, animated water ripples and drifting clouds driven by a
+  simulation time `t` (`--time`).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
-  (`execution.samples`, 1..16, `--samples` override), implemented identically in the CPU reference and GPU shader.
+  (`execution.samples`, 1..16, `--samples` override), identical in CPU reference and GPU shader.
 - A Vulkan 1.3 compute backend (Slang → SPIR-V, RTX 2060 SUPER verified) and a CPU reference implementation of
-  every mathematical operation used by the shader.
-- A CLI for `info`, `validate`, `render`, `benchmark`, `experiment` and an optional `preview` window.
-- Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements and determinism checks.
-- A first deterministic experiment runner: generate candidates, render, compare against the baseline, record
-  multi-objective measurements, mark the Pareto frontier and preserve the best candidate seed and image.
-- CTest unit tests, including a CPU-vs-GPU cross-backend tolerance test.
+  every shader operation.
+- Clip export with `seedlab video` (deterministic frame sequence piped to `ffmpeg` → H.264 MP4) and a live,
+  animated `preview` window (SDL3 + Vulkan swapchain).
+- A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, plus CTest unit tests,
+  including CPU-vs-GPU checks and an objective AA-quality check.
+- Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, and a
+  deterministic experiment runner with Pareto frontier + best-candidate preservation.
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/SEED_FORMAT.md`](docs/SEED_FORMAT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
@@ -29,13 +33,11 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITEC
 ## Non-goals (at this stage)
 
 SeedLab is not a game engine, a 3D editor, a dashboard, a universal simulation platform or an autonomous AI
-research system. There is no CUDA requirement, no external engine, no UI framework and no mandatory LLM at
-runtime. Heavyweight visuals (vegetation, hydraulic erosion, fluid simulation, volumetric clouds) are deliberately
-out of scope for the first milestone.
+research system. There is no CUDA requirement, no external engine, no UI framework and no mandatory LLM at runtime.
+Heavyweight visuals (vegetation, hydraulic erosion, fluid simulation, volumetric clouds) are deliberately out of
+scope for the first milestone.
 
 ## Requirements and verified environment
-
-Verified on:
 
 | Component | Verified version / note |
 | --- | --- |
@@ -46,15 +48,13 @@ Verified on:
 | Slang | 2026.24.1 (`tools/slang/bin/slangc.exe`, downloaded by `scripts/bootstrap.ps1`) |
 | SDL3 | 3.4.22, fetched by CMake FetchContent (static) |
 | Vulkan-Headers / volk | 1.4.370.0, fetched by CMake FetchContent |
-| RAM | 16 GB |
+| Video export (optional) | `ffmpeg` with `libx264` on `PATH`, or pass `--ffmpeg PATH` |
 
 Nothing is installed system-wide. `scripts/bootstrap.ps1` downloads pinned Slang (SHA-256 checked) into
 `tools/slang/`; optionally `-Validation` downloads the Vulkan SDK copy with validation layers into
-`tools/VulkanSDK/`. CMake fetches SDL3, Vulkan-Headers and volk at configure time.
-
-Linux is intended to work with the same CMake files (GCC/Clang C++23, `slangc` on `PATH` or `VULKAN_SDK`,
-Ninja, SDL3's usual X11/Wayland development packages), but **has not yet been built or run on Linux**. There is no
-Windows-only API in the SeedLab code.
+`tools/VulkanSDK/`. CMake fetches SDL3, Vulkan-Headers and volk at configure time. Linux should work with the same
+CMake files (GCC/Clang C++23, `slangc` on `PATH` or `VULKAN_SDK`, Ninja, SDL3 dev packages) but has not yet been
+verified here.
 
 ## Build and test
 
@@ -73,77 +73,105 @@ overrides shader lookup (default: `shaders/` next to the `seedlab` executable, t
 
 ```powershell
 build\seedlab.exe info
+build\seedlab.exe validate seeds\coast.seed.json
 build\seedlab.exe validate seeds\landscape.seed.json
-build\seedlab.exe render seeds\landscape.seed.json --output landscape.png
+
+# Static renders (GPU default; --backend cpu for reference)
+build\seedlab.exe render seeds\coast.seed.json --output coast.png
+build\seedlab.exe render seeds\coast.seed.json --time 3.5 --output coast_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
-build\seedlab.exe render seeds\landscape.seed.json --backend cpu --output landscape-cpu.png
-build\seedlab.exe benchmark seeds\landscape.seed.json
-build\seedlab.exe benchmark seeds\landscape.seed.json --samples 1
+build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
+
+# Benchmark
+build\seedlab.exe benchmark seeds\coast.seed.json
+build\seedlab.exe benchmark seeds\coast.seed.json --samples 1 --warmup 5 --frames 30 --json build\bench.json
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 --height 360 --frames 3
+
+# Experiment (landscape v2 seed; see EXPERIMENTS.md)
 build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run
-build\seedlab.exe preview seeds\landscape.seed.json
+
+# Video: deterministic frames piped to ffmpeg (seed duration/fps by default)
+build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
+build\seedlab.exe video seeds\coast.seed.json --output coast_1080.mp4 --width 1920 --height 1080 --seconds 12 --fps 30 --samples 2
+
+# Live animated preview (Space pause/play)
+build\seedlab.exe preview seeds\coast.seed.json
 ```
 
 Run `build\seedlab.exe help` for all options. Common options: `--backend gpu|cpu`, `--width/--height`,
-`--scale`, `--samples`, `--threads`, `--shaders`, `--validate`.
+`--scale`, `--samples`, `--time`, `--threads`, `--shaders`, `--validate`.
 
-`render` prints backend/device/driver, seed id, resolution, executed AA sample count, wall time, GPU pass time
-(Vulkan timestamp), host and GPU memory figures, VRAM used by the process (when `VK_EXT_memory_budget` is
-available), the SHA-256 of the output RGBA bytes and the output path. `benchmark` prints mean/median/p95/min/max
-and can write a JSON report with `--json`.
+`render` prints backend/device/driver, seed id, resolution, AA samples, time, wall time, GPU pass time (Vulkan
+timestamp), host/GPU memory, process VRAM (when `VK_EXT_memory_budget` is available), output image SHA-256 and
+path. `benchmark` prints mean/median/p95/min/max and can write JSON with `--json`. `video` prints frame progress,
+elapsed time, average frame time and output path.
 
-The sample seed is [`seeds/landscape.seed.json`](seeds/landscape.seed.json) (v2, seed id
-`36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`): an alpine lake at golden hour with ridged
-fBm terrain, a configurable low sun, sky gradient, height fog, soft terrain visibility, snow/rock/grass shading,
-a flat reflective water plane and 4-sample spatial antialiasing. The rendered sample is `landscape.png`
-(1280×720, image hash `3f38e4101d723cfed580932285075f536a10f810a44c2c89b0a406e86e9de76c`).
+### Sample seeds and images
 
-`preview` is optional and secondary to the CLI. It opens a window (SDL3 + Vulkan swapchain) rendering the seed
-with the GPU backend: Left/Right change sun azimuth, Up/Down sun elevation, `+`/`-` exposure, `R` resets, `S`
-writes `preview.png`, `Esc` quits. It does not persist seed edits.
+- [`seeds/coast.seed.json`](seeds/coast.seed.json) — **v3 coast scene**: coastal mountain range over an ocean,
+  low sun, animated procedural clouds, drifting water ripples, slow camera orbit and `"ecosystem": "auto"`
+  (randomly chosen deterministic palette; seed 20 resolves to tropical). Seed id
+  `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448`; rendered still `coast.png` (1280×720,
+  2 AA samples) hash `ef54fe15fa1ec848222063bb58c5cb89525bdb2b06cdc5742c498f4159797501`; sample clip `coast.mp4`
+  (8 s, 30 fps, 1280×720, H.264).
+- [`seeds/landscape.seed.json`](seeds/landscape.seed.json) — **v2 alpine lake** legacy seed (4 AA samples, no
+  clouds): seed id `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`, rendered still
+  `landscape.png` hash `3f38e4101d723cfed580932285075f536a10f810a44c2c89b0a406e86e9de76c`.
+
+Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (derived from `seed`). Change
+`"seed"`, camera/sun/water/cloud fields in a copy of a seed to explore; `video` and `preview` use the v3
+`animation`/`clouds`/`water_speed` fields for live motion.
+
+### Preview controls
+
+`preview` opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and animating
+deterministically when the seed has clouds/camera sway/water motion: `Space` pause/play, `←`/`→` sun azimuth,
+`↑`/`↓` sun elevation, `+`/`-` exposure, `R` reset (time 0), `S` save `preview.png` at the current time, `Esc`
+quit. Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not persisted.
 
 ## Reproducibility
 
-- A seed's identifier is the SHA-256 of its canonical JSON serialization (`validate` prints it; `render` reports
-  it with the backend, resolution, device/driver and output image SHA-256).
-- Within one backend and device/driver, the same seed, backend, resolution and AA sample count reproduce the same
-  image bytes (`benchmark` verifies this by rendering twice and comparing hashes). Executed resolution is the seed
-  resolution × scale, overridden by `--width/--height`; executed AA sample count is `--samples` or
-  `execution.samples` (seed v2). Execution overrides are reported separately from the seed id.
-- CPU and GPU implementations agree closely but are not guaranteed byte-identical because of float rounding:
-  measured 128×72 comparison (4 AA samples) is MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB. This cross-backend
-  check runs in CTest as `backend-cpu-gpu-match`.
-- Seed format v2 adds `execution.samples`; v1 seeds still load with one sample per pixel, preserving their
-  canonical v1 bytes and ids. `validate` reports the seed id and format version.
-- RNG and hash functions are bit-identical between C++ and Slang (`core::pcgHash`, `hash2`, `valueNoise`).
+- A seed's identifier is SHA-256 of its canonical JSON (`validate` prints it; `render`/`video` report it with
+  backend, resolution, samples, device/driver and output hash).
+- Within one backend/device/driver, the same seed, backend, resolution, sample count and time reproduce identical
+  image bytes (`benchmark` verifies by double render + hash; `video` frames are pure functions of `t`).
+- CPU and GPU agree closely but not byte-identically due to floating-point rounding: measured 128×72
+  `backend-check` with the coast seed (clouds, water motion, auto ecosystem): MAE 0.0312/255, RMSE 0.1768/255,
+  PSNR 63.18 dB; landscape v2 seed (4 samples): MAE 0.0288/255, PSNR 63.29 dB. The cross-backend tests
+  (`backend-cpu-gpu-match`, `backend-cpu-gpu-coast`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB.
+- Seed format v3 adds required `animation`/`clouds`/`ecosystem`; v1/v2 seeds load unchanged with static defaults
+  (no clouds, alpine palette, one sample for v1, four for v2) and keep their canonical bytes/ids.
+- AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
+  PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
 
-## Measured performance (RTX 2060 SUPER, 1280×720, 4 AA samples, warmup 10 / 60 frames)
+## Measured performance (RTX 2060 SUPER)
 
-| Backend | Wall ms mean | GPU ms mean | GPU p95 | Throughput | Process VRAM |
+| Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
-| GPU (Vulkan compute) | 18.87 | 18.70 | 20.34 | 48.84 MPix/s | 9.8 MiB |
-| GPU, 1920×1080 (30 frames) | 38.89 | 38.71 | 40.87 | 53.32 MPix/s | 14.4 MiB |
-| CPU reference (12 threads, 3 frames) | 2307.07 | — | — | 0.40 MPix/s | — |
+| Coast v3, 1280×720, 2 samples (30 frames) | 8.16 ms | 8.01 ms | 10.76 ms | 112.98 MPix/s | 8.1 MiB |
+| Landscape v2, 1280×720, 4 samples (60 frames) | 18.87 ms | 18.70 ms | 20.34 ms | 48.84 MPix/s | 9.8 MiB |
+| Landscape v2, 1280×720, 1 sample (60 frames) | 4.64 ms | 4.50 ms | 5.13 ms | 198.79 MPix/s | 9.8 MiB |
+| Landscape v2, 1920×1080, 4 samples (30 frames) | 38.89 ms | 38.71 ms | 40.87 ms | 53.32 MPix/s | 14.4 MiB |
+| Coast video, 1280×720, 2 samples, 30 fps, 240 frames | — | — | — | 31.4 ms/frame end-to-end (7.53 s) | — |
 
-Single-sample comparison (same seed, `--samples 1`): GPU 720p wall 4.64 ms / GPU 4.50 ms (198.79 MPix/s, image
-hash unchanged from the pre-AA render); CPU 720p wall 614.72 ms (1.50 MPix/s). Four-sample AA costs ≈4.07×
-single-sample wall time and makes the GPU ~122× faster than the CPU at 720p. Full methodology, memory figures,
-backend agreement and experiment results are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Full methodology, memory figures, backend agreement, experiment results and optimization log are in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Project layout
 
 ```
-seeds/landscape.seed.json       sample seed (format seedlab.seed v2, 4 AA samples)
-shaders/common.slang            shared Globals layout + deterministic hashes/noise
-shaders/landscape.slang         GPU compute shader (mirrors the CPU reference math)
+seeds/coast.seed.json           v3 sample: coast mountains, ocean, sun, clouds, animation, auto ecosystem
+seeds/landscape.seed.json       v2 sample legacy: alpine lake, 4 AA samples
+shaders/common.slang            shared Globals layout (224 B) + deterministic hashes/noise
+shaders/landscape.slang         GPU compute shader (mirrors CPU reference math)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator, canonical JSON, seed id
-src/synthesis/                  procedural landscape operations (CPU reference) + candidate generation
-src/runtime/                    backend boundary, CPU renderer, session, GPU session
+src/seed/                       seed structs, strict loader/validator (v1/v2/v3), canonical JSON, seed id
+src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
+src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
 src/optimization/               image metrics, benchmark statistics, experiment runner
-src/cli/main.cpp                command-line interface and optional preview
-tests/                          unit tests + CPU/GPU cross-backend check
+src/cli/main.cpp                CLI + video export + live preview
+tests/                          unit tests, CPU/GPU checks, AA quality check
 docs/                           architecture, roadmap, decisions, benchmarks, seed format, experiments
 scripts/bootstrap.ps1           pinned tool download (Slang, optional Vulkan validation)
 build.ps1                       configure, build, test helper for Windows
@@ -152,21 +180,20 @@ experiments/run/                generated example experiment (ignored by git)
 
 ## Known limitations
 
-- Static single frame; no temporal evolution, animation, temporal antialiasing or progressive refinement.
-- Spatial anti-aliasing is available (deterministic R2-jittered samples, 1..16, default 4 in the sample seed) but
-  costs nearly linearly with sample count (~4× at 4 samples); within a single sample the heightfield march can
-  still show slight stair-stepping on grazing silhouettes (documented in `docs/ARCHITECTURE.md`). Objective AA
-  error against a 16-sample CPU reference at 96×54 decreases with samples: 1→3.10/255, 2→2.31/255, 4→1.34/255,
-  8→0.72/255 mean absolute error (`aa-quality-check` test); no perceptual metric beyond pixel error yet.
-- The CPU reference is single-threaded per pixel, includes AA sample work, and is much slower than the GPU (~122×
-  slower at 720p with 4 samples); it is a correctness reference, not a performance target.
-- Energy consumption is not measured (no counter is exposed through Vulkan); multi-objective records preserve the
-  raw measured metrics and mark energy as unavailable.
-- Linux is untested; AMD/Intel GPUs are supported in principle by Vulkan but untested; no CPU SIMD path yet.
-- The seed format is a readable JSON v2 development representation; it is versioned and v1-compatible but not
-  compact.
-- The experiment runner uses a simple deterministic scalar score for choosing one best candidate; the Pareto
-  frontier and raw measurements are preserved so the choice can be re-evaluated.
+- Animation is time-parametric procedural motion (camera sway, cloud drift, water advection), not a full fluid or
+  weather simulation; there is no motion blur or temporal AA accumulation (spatial AA only). The fixed landscape v2
+  seed remains static by design; coast v3 is animated.
+- Spatial AA costs nearly linearly with sample count (~4× at 4 samples at 720p); grazing silhouettes can still
+  show crest skipping within a single sample.
+- The CPU reference is single-threaded per pixel, includes AA/cloud work, and is much slower than the GPU
+  (~120–280× depending on scene/samples); it is a correctness reference, not a performance target.
+- Video export requires an external `ffmpeg` with `libx264`; SeedLab does not bundle it and writes no audio.
+- Clouds are a 2D projected fBm layer (no volumetric scattering); the water is a flat plane (no refraction).
+- Energy consumption is not measured.
+- Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
+- The seed format is readable JSON (v3); it is versioned and backward-compatible for v1/v2 but not compact.
+- The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
+  frontier and raw measurements are preserved for re-evaluation.
 
 ## Licence
 

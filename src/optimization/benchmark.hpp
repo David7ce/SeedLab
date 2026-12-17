@@ -26,6 +26,7 @@ struct BenchmarkResult {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t samples = 1;
+    float time = 0.0f;
     int warmup = 0;
     int frames = 0;
     SummaryStats wallMs;

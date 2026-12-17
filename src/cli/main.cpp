@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -39,6 +40,7 @@ Usage:
   seedlab render <seed.json> --output <image.png> [options]
   seedlab benchmark <seed.json> [options]
   seedlab experiment <seed.json> [options]
+  seedlab video <seed.json> [options]
   seedlab preview <seed.json> [options]
   seedlab version
   seedlab help
@@ -49,6 +51,7 @@ Common options:
   --scale F             render scale relative to seed resolution (0.25..2)
   --threads N           CPU backend worker threads (default: hardware concurrency)
   --samples N           spatial AA samples per pixel, 1..16 (default: seed execution.samples)
+  --time S              simulation time in seconds for render/benchmark (default 0)
   --shaders DIR         directory containing compiled .spv shaders
   --validate            enable Vulkan validation layers (needs tools/VulkanSDK)
   --json FILE           write a JSON report (benchmark)
@@ -67,8 +70,16 @@ Experiment options:
   --warmup N            warmup renders per candidate (default 1)
   --frames N            measured renders per candidate (default 3)
 
+Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
+  --output FILE.mp4     video output path (default seedlab.mp4)
+  --seconds F           duration in seconds (default seed animation.duration_seconds)
+  --fps N               frames per second, 1..120 (default seed animation.fps)
+  --start S             start time in seconds (default 0)
+  --ffmpeg PATH         ffmpeg executable to use (default: ffmpeg)
+
 Preview keys:
-  Left/Right sun azimuth, Up/Down sun elevation, +/- exposure, R reset, S save preview.png, Esc quit
+  Space pause/play animation, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
+  R reset, S save preview.png, Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -170,6 +181,7 @@ struct CommonOptions {
     float scale = 0.0f;
     unsigned threads = 0;
     std::uint32_t samples = 0;
+    float time = 0.0f;
     std::string shaders;
     bool validate = false;
 };
@@ -189,6 +201,10 @@ void applyCommonOption(const std::string& arg, int& i, int argc, char** argv, Co
         options.samples = parseU32(value, "--samples");
         if (options.samples < 1 || options.samples > 16)
             throw std::runtime_error("--samples must be in [1, 16]");
+    } else if (arg == "--time") {
+        options.time = parseFloat(value, "--time");
+        if (options.time < 0.0f || options.time > 1000000.0f)
+            throw std::runtime_error("--time must be in [0, 1000000]");
     } else if (arg == "--shaders") options.shaders = value;
     else if (arg == "--validate") options.validate = true;
     else handled = false;
@@ -199,7 +215,7 @@ void applyCommonOption(const std::string& arg, int& i, int argc, char** argv, Co
 
 [[nodiscard]] bool needsValue(const std::string& arg) {
     return arg == "--backend" || arg == "--width" || arg == "--height" || arg == "--scale" || arg == "--threads" ||
-           arg == "--samples" || arg == "--shaders";
+           arg == "--samples" || arg == "--time" || arg == "--shaders";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -323,6 +339,7 @@ int cmdRender(int argc, char** argv, const char* argv0) {
     options.scale = common.scale;
     options.threads = common.threads;
     options.samples = common.samples;
+    options.time = common.time;
 
     runtime::Session session(backend, shaderDir, common.validate);
     const runtime::RenderOutcome outcome = session.render(seed, options, true);
@@ -339,7 +356,7 @@ int cmdRender(int argc, char** argv, const char* argv0) {
     std::cout << "  api: " << r.apiVersion << "\n";
     std::cout << "  driver: " << r.driverInfo << "\n";
     std::cout << "  resolution: " << r.width << "x" << r.height << " | samples: " << r.samples
-              << " (spatial AA)\n";
+              << " (spatial AA) | time: " << formatMetric(r.time, 2) << " s\n";
     std::cout << "  wall time: " << formatMetric(r.wallMs) << " ms\n";
     if (r.gpuTimingValid)
         std::cout << "  gpu pass time: " << formatMetric(r.gpuMs) << " ms (Vulkan timestamp)\n";
@@ -411,6 +428,7 @@ int cmdBenchmark(int argc, char** argv, const char* argv0) {
     options.scale = common.scale;
     options.threads = common.threads;
     options.samples = common.samples;
+    options.time = common.time;
 
     runtime::Session session(backend, shaderDir, common.validate);
     const optimization::BenchmarkResult r =
@@ -422,7 +440,8 @@ int cmdBenchmark(int argc, char** argv, const char* argv0) {
     std::cout << "  backend: " << runtime::backendName(r.backend) << " (" << r.deviceName << ")\n";
     std::cout << "  api: " << r.apiVersion << " | driver: " << r.driverInfo << "\n";
     std::cout << "  resolution: " << r.width << "x" << r.height << " | samples: " << r.samples
-              << " | warmup: " << r.warmup << " | frames: " << r.frames << "\n";
+              << " | time: " << formatMetric(r.time, 2) << " s | warmup: " << r.warmup
+              << " | frames: " << r.frames << "\n";
     std::cout << "  wall ms: mean " << formatMetric(r.wallMs.mean) << ", median " << formatMetric(r.wallMs.median)
               << ", p95 " << formatMetric(r.wallMs.p95) << ", min " << formatMetric(r.wallMs.min) << ", max "
               << formatMetric(r.wallMs.max) << "\n";
@@ -510,6 +529,7 @@ int cmdExperiment(int argc, char** argv, const char* argv0) {
     options.scale = common.scale;
     options.threads = common.threads;
     options.samples = common.samples;
+    options.time = common.time;
 
     runtime::Session session(backend, shaderDir, common.validate);
     const optimization::ExperimentResult r =
@@ -547,6 +567,152 @@ int cmdExperiment(int argc, char** argv, const char* argv0) {
     std::cout << "  preserved: " << (r.outputDir / "best.seed.json").string() << " and "
               << (r.outputDir / "best.png").string() << "\n";
     std::cout << "  record: " << (r.outputDir / "experiment.json").string() << "\n";
+    return 0;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// video (renders a deterministic frame sequence and pipes raw RGBA frames to ffmpeg)
+// ---------------------------------------------------------------------------------------------------------------
+[[nodiscard]] std::string quoteShell(const std::string& text) {
+    if (text.find_first_of(" \t&()^") == std::string::npos)
+        return text;
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '"')
+            out += "\\\"";
+        else
+            out += c;
+    }
+    out += "\"";
+    return out;
+}
+
+int cmdVideo(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    std::string output = "seedlab.mp4";
+    std::string ffmpeg = "ffmpeg";
+    float secondsOverride = 0.0f;
+    std::uint32_t fpsOverride = 0;
+    float start = 0.0f;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        if (arg == "--output" || arg == "-o" || arg == "--ffmpeg" || arg == "--seconds" || arg == "--fps" ||
+            arg == "--start") {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            const std::string value = argv[++i];
+            if (arg == "--output" || arg == "-o") output = value;
+            else if (arg == "--ffmpeg") ffmpeg = value;
+            else if (arg == "--seconds") {
+                secondsOverride = parseFloat(value, "--seconds");
+                if (secondsOverride <= 0.0f || secondsOverride > 600.0f)
+                    throw std::runtime_error("--seconds must be in (0, 600]");
+            } else if (arg == "--fps") {
+                fpsOverride = parseU32(value, "--fps");
+                if (fpsOverride < 1 || fpsOverride > 120) throw std::runtime_error("--fps must be in [1, 120]");
+            } else {
+                start = parseFloat(value, "--start");
+                if (start < 0.0f) throw std::runtime_error("--start must be >= 0");
+            }
+            continue;
+        }
+        if (needsValue(arg)) {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            const std::string value = argv[++i];
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, value);
+            if (!handled) throw std::runtime_error("unknown option " + arg);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled) continue;
+        if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("video expects exactly one seed file");
+
+    const seed::Seed seed = loadSeedOrThrow(positional[0]);
+    const runtime::Backend backend = selectBackend(seed, common.backend);
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    const float seconds = secondsOverride > 0.0f ? secondsOverride : seed.animation.durationSeconds;
+    const std::uint32_t fps = fpsOverride != 0 ? fpsOverride : seed.animation.fps;
+    if (seconds <= 0.0f || fps == 0)
+        throw std::runtime_error("video has an invalid duration or fps");
+
+    runtime::RenderOptions options;
+    options.width = common.width;
+    options.height = common.height;
+    options.scale = common.scale;
+    options.threads = common.threads;
+    options.samples = common.samples;
+    const runtime::Resolution resolved = runtime::resolveResolution(seed, options);
+    // H.264 yuv420p requires even dimensions.
+    const std::uint32_t width = std::max(16u, resolved.width & ~1u);
+    const std::uint32_t height = std::max(16u, resolved.height & ~1u);
+    options.width = width;
+    options.height = height;
+    const long long totalFrames = std::max(1LL, static_cast<long long>(std::llround(static_cast<double>(seconds) * fps)));
+
+    std::string program = quoteShell(ffmpeg);
+#ifdef _WIN32
+    if (ffmpeg.find_first_of(" \t") != std::string::npos)
+        program = "call " + program; // cmd /c strips outer quotes if the command starts with a quoted path
+#endif
+    const std::string command = program + " -hide_banner -loglevel error -y -f rawvideo -pixel_format rgba" +
+                                " -video_size " + std::to_string(width) + "x" + std::to_string(height) + " -framerate " +
+                                std::to_string(fps) + " -i - -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p" +
+                                " -movflags +faststart -an " + quoteShell(output);
+#ifdef _WIN32
+    std::FILE* pipe = _popen(command.c_str(), "wb");
+#else
+    std::FILE* pipe = popen(command.c_str(), "w");
+#endif
+    if (!pipe)
+        throw std::runtime_error("cannot launch ffmpeg ('" + ffmpeg + "'); install ffmpeg or pass --ffmpeg PATH");
+
+    runtime::Session session(backend, shaderDir, common.validate);
+    std::cout << "seedlab video\n  seed: " << positional[0] << "\n  seed id: " << seed::seedId(seed) << "\n"
+              << "  backend: " << runtime::backendName(backend) << " (" << session.deviceName() << ")\n"
+              << "  resolution: " << width << "x" << height << " | samples: " << runtime::resolveSamples(seed, options)
+              << " | fps: " << fps << " | frames: " << totalFrames << " | duration: " << formatMetric(seconds, 2)
+              << " s\n";
+
+    const auto started = std::chrono::steady_clock::now();
+    bool writeOk = true;
+    const long long progressStep = std::max(1LL, totalFrames / 10);
+    for (long long frame = 0; frame < totalFrames && writeOk; ++frame) {
+        options.time = start + static_cast<float>(frame) / static_cast<float>(fps);
+        const runtime::RenderOutcome outcome = session.render(seed, options, true);
+        if (outcome.image.width != width || outcome.image.height != height) {
+            writeOk = false;
+            break;
+        }
+        if (std::fwrite(outcome.image.rgba.data(), 1, outcome.image.rgba.size(), pipe) != outcome.image.rgba.size()) {
+            writeOk = false;
+            break;
+        }
+        if ((frame + 1) % progressStep == 0 || frame + 1 == totalFrames)
+            std::cout << "  frame " << (frame + 1) << "/" << totalFrames << " (t=" << formatMetric(options.time, 2)
+                      << " s)\n";
+    }
+#ifdef _WIN32
+    const int closeResult = _pclose(pipe);
+#else
+    const int closeResult = pclose(pipe);
+#endif
+    if (!writeOk)
+        throw std::runtime_error("failed while writing frames to ffmpeg (check --output path and ffmpeg)");
+    if (closeResult != 0)
+        throw std::runtime_error("ffmpeg exited with code " + std::to_string(closeResult) + " (use --ffmpeg PATH)");
+    const auto finished = std::chrono::steady_clock::now();
+    const double elapsedMs = std::chrono::duration<double, std::milli>(finished - started).count();
+    std::cout << "  elapsed: " << formatMetric(elapsedMs / 1000.0, 2) << " s | average frame: "
+              << formatMetric(elapsedMs / static_cast<double>(totalFrames), 2) << " ms\n"
+              << "  output: " << output << "\n";
     return 0;
 }
 
@@ -653,6 +819,10 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
 
         bool running = true;
         bool dirty = true;
+        bool paused = false;
+        float previewTime = 0.0f;
+        Uint64 lastTick = SDL_GetPerformanceCounter();
+        bool firstFrame = true;
         while (running) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
@@ -669,13 +839,14 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             current.atmosphere.exposure = std::min(10.0f, current.atmosphere.exposure * 1.08f); dirty = true; break;
                         case SDLK_MINUS: case SDLK_KP_MINUS:
                             current.atmosphere.exposure = std::max(0.05f, current.atmosphere.exposure / 1.08f); dirty = true; break;
-                        case SDLK_R: current = initialSeed; dirty = true; break;
+                        case SDLK_SPACE: paused = !paused; dirty = true; break;
+                        case SDLK_R: current = initialSeed; previewTime = 0.0f; paused = false; dirty = true; break;
                         case SDLK_S: {
                             core::Image shot;
                             runtime::RenderOptions previewOptions;
                             previewOptions.samples = common.samples;
                             renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height,
-                                            runtime::resolveSamples(current, previewOptions), &shot);
+                                            previewTime, runtime::resolveSamples(current, previewOptions), &shot);
                             if (graphics::writePng("preview.png", shot.rgba.data(), shot.width, shot.height))
                                 std::cout << "saved preview.png\n";
                             dirty = true;
@@ -698,11 +869,33 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 ctx.swapchain.create(ctx.device, wanted, true);
                 dirty = true;
             }
+            const Uint64 nowTick = SDL_GetPerformanceCounter();
+            const float dt = firstFrame ? 0.0f
+                : std::clamp(static_cast<float>(static_cast<double>(nowTick - lastTick) /
+                                                static_cast<double>(SDL_GetPerformanceFrequency())), 0.0f, 0.1f);
+            lastTick = nowTick;
+            firstFrame = false;
+            const bool animated = current.clouds.enabled || current.animation.cameraOrbitDegrees > 0.0f ||
+                                  current.animation.waterSpeed > 0.0f;
+            if (animated && !paused) {
+                previewTime += dt;
+                if (current.animation.durationSeconds > 0.0f) {
+                    const float duration = current.animation.durationSeconds;
+                    previewTime = std::fmod(previewTime, duration);
+                    if (previewTime < 0.0f)
+                        previewTime += duration;
+                }
+                dirty = true;
+            }
             if (dirty) {
                 runtime::RenderOptions previewOptions;
                 previewOptions.samples = common.samples;
-                renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height,
+                renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height, previewTime,
                                 runtime::resolveSamples(current, previewOptions), nullptr);
+                char title[160]{};
+                std::snprintf(title, sizeof title, "SeedLab preview - t=%.1f s%s", previewTime,
+                              paused ? " [paused]" : (animated ? "" : " [static]"));
+                SDL_SetWindowTitle(ctx.window, title);
                 dirty = false;
             }
 
@@ -796,6 +989,7 @@ int main(int argc, char** argv) {
         if (command == "render") return cmdRender(argc, argv, argv[0]);
         if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
         if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
+        if (command == "video") return cmdVideo(argc, argv, argv[0]);
         if (command == "preview") return cmdPreview(argc, argv, argv[0]);
         std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());
         return 2;

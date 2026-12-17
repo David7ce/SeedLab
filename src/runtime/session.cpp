@@ -66,7 +66,8 @@ RenderOutcome Session::render(const seed::Seed& seed, const RenderOptions& optio
     const std::uint32_t samples = resolveSamples(seed, options);
     const auto start = std::chrono::steady_clock::now();
     core::Image image;
-    const graphics::GpuRenderStats stats = impl_->renderer->render(seed, resolution.width, resolution.height, samples,
+    const graphics::GpuRenderStats stats = impl_->renderer->render(seed, resolution.width, resolution.height,
+                                                                    options.time, samples,
                                                                     readback ? &image : nullptr);
     const auto end = std::chrono::steady_clock::now();
 
@@ -77,6 +78,7 @@ RenderOutcome Session::render(const seed::Seed& seed, const RenderOptions& optio
     outcome.report.width = resolution.width;
     outcome.report.height = resolution.height;
     outcome.report.samples = samples;
+    outcome.report.time = options.time;
     outcome.report.wallMs = std::chrono::duration<double, std::milli>(end - start).count();
     outcome.report.gpuMs = stats.gpuMs;
     outcome.report.gpuTimingValid = stats.gpuTimingValid;

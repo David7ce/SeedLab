@@ -20,8 +20,7 @@ Delivered:
   memory budget, throughput, determinism verification, JSON report.
 - Experiment runner: deterministic candidate generation, baseline image comparison (MAE/RMSE/PSNR/hash),
   Pareto marking, score-based best selection, preservation of all candidates + best seed/image + `experiment.json`.
-- CTest: 6 test executables including a CPU-vs-GPU consistency check (skip if no GPU) and an AA quality check
-  (added in M1).
+- CTest: 7 test executables including CPU-vs-GPU consistency checks and an AA quality check (expanded in M1).
 - Documentation: README, AGENTS.md, architecture, roadmap, decisions, benchmarks, seed format, experiments.
 
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
@@ -45,17 +44,19 @@ Status (2026-12-17):
 - [x] Objective AA quality metric against a 16-sample reference: CTest `aa-quality-check` at 96×54 (CPU) —
       samples 1/2/4/8: MAE 3.103/2.306/1.336/0.725 per 255, PSNR 30.85/33.80/38.11/42.96 dB, monotonically
       decreasing and deterministic; not a perceptual metric yet.
-- [ ] Temporal accumulation / animation controls: deterministic time field and per-frame hashes; keep static
-      default and don't lose the `samples=1` baseline.
+- [x] Temporal evolution / animation controls: seed v3 `animation` (duration, fps, camera orbit sway, water
+      speed), `clouds` layer and deterministic world time `--time`; `seedlab video` (ffmpeg/libx264 MP4) and live
+      animated `preview` (Space pause). Coast sample (`seeds/coast.seed.json`) shows mountains + ocean + sun +
+      clouds + auto ecosystem. Not temporal AA/motion blur yet.
+- [x] Clouds, ocean-style water, deterministic auto ecosystem palettes; candidate generation explores
+      `execution.samples` alongside march/shadow/octave knobs (see `docs/EXPERIMENTS.md`).
 - [ ] Linux build and run: verify CMake/GCC/Clang/SDL3/Slang on Linux; document distro packages and differences.
 - [ ] AMD/Intel GPU smoke test if hardware becomes available; CPU SIMD (e.g. 4-wide row math) experiment and record
       speedup vs scalar reference (keep bit-level agreement or document tolerance).
-- [x] Candidate generation explores `execution.samples` alongside march/shadow/octave knobs; latest experiment
-      (6 candidates) has Pareto frontier 3 of 6 and preserves both a fast 2.75 ms single-sample candidate and
-      35.13 dB 4-sample candidate. See `docs/EXPERIMENTS.md`.
 - [ ] Improve remaining visible artifacts found in review (e.g. crest skipping at grazing angles, shadow banding)
       only if measured.
 - [ ] Perceptual/structural quality metrics beyond pixel error; validate with a small reference set.
+- [ ] Temporal AA/motion blur, optional audio track for video, richer cloud layers (only if measured/needed).
 
 Exit: updated `landscape.png` accepted visually, cross-backend tolerance and determinism preserved, benchmark
 before/after recorded in `docs/BENCHMARKS.md`, seed format/docs updated.

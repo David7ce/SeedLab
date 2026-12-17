@@ -106,6 +106,8 @@ seedlab_warnings(backend-check)
 add_dependencies(backend-check shaders)
 add_test(NAME backend-cpu-gpu-match COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/landscape.seed.json")
 set_tests_properties(backend-cpu-gpu-match PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-coast COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/coast.seed.json")
+set_tests_properties(backend-cpu-gpu-coast PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

@@ -52,7 +52,8 @@ and is not part of benchmarks.
 **Decision.** Implement the landscape model once in C++ (`synthesis::landscape.cpp`) and mirror it in
 `shaders/landscape.slang`, using the same PCG hash (`pcgHash`), lattice hash (`hash2`), quintic value noise, fBm
 loop, adaptive march, shading order, ACES fit and gamma. Both consume the same compiled scene values; the CPU
-packs uniforms identically (`SceneUniforms` ↔ `Globals`, 192 bytes). A CTest executable renders 128×72 on both
+packs uniforms identically (`SceneUniforms` ↔ `Globals`, 224 bytes since D15; 192 before). A CTest executable
+renders 128×72 on both
 backends and enforces tolerance.
 
 **Why.** The milestone requires a CPU reference implementation of the relevant mathematical operations and proof
@@ -188,11 +189,11 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 ## D13 — Build and test workflow
 
 **Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
-renders the sample seed. Tests are standalone executables with no test framework. CTest registers six tests
-(`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`, `aa-quality-check`);
-`backend-cpu-gpu-match` exits 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside
-a VS developer shell is unsupported because MSVC environment variables are not loaded; docs and scripts use
-`pwsh build.ps1` or `Enter-VsDevShell`.
+renders the sample seed. Tests are standalone executables with no test framework. CTest registers seven tests
+(`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
+`backend-cpu-gpu-coast`, `aa-quality-check`); backend tests exit 77 to request skip when no Vulkan device is
+available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
+are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
 **Why.** Minimizes dependencies and keeps tests fast (total run ≈0.5 s on the reference machine) and readable.
 Skip semantics let non-GPU machines run core tests without failing.
@@ -236,6 +237,38 @@ single-sample crest skipping is only visually mitigated by averaging, not elimin
 (not just pixel-error) quality metrics remain M1 work. Seed version handling is now version-conditional (v1
 legacy/v2 current); future schema changes follow D7 + D14 policy and must keep or explicitly migrate older
 versions.
+
+## D15 — Time-parametric animation, procedural clouds, ecosystems, video export and live preview (seed v3)
+
+**Decision.** Add deterministic simulation time `t` (`RenderOptions.time`, CLI `--time`, uniform `camFwd.w`) driving
+camera orbit sway, cloud advection and water ripple advection. Add a 5-octave value-noise cloud layer projected
+onto a horizontal plane (`clouds.*`), palette presets with deterministic `"auto"` selection from the seed number
+(`ecosystem.type`, resolved id in `info.w`), and bump the seed format to **v3** (required `animation`, `clouds`,
+`ecosystem`; v1/v2 remain loadable with static defaults and unchanged canonical bytes). Extend `SceneUniforms`
+to 224 bytes (`cloudsA`, `cloudsB`) while `camFwd.w` holds time and reserved `info.w` holds ecosystem. Add
+`seedlab video` (pipes raw RGBA frames through an external `ffmpeg`/libx264 to H.264 MP4) and make `preview`
+advance/render animated seeds in real time (Space pause/play). Add `seeds/coast.seed.json` (coastal mountain
+range over ocean, sun, clouds, animation, `ecosystem: auto`).
+
+**Why.** The requested mountain-range + ocean + sun + clouds + random ecosystem and video/live viewing can be
+derived from the same deterministic renderer without an engine rewrite: `t` is a pure input, clouds/ecosystems
+keep CPU/GPU parity, and video needs only a frame loop over `Session` plus an external encoder. Keeping legacy
+v1/v2 rendering bit-identical preserves prior measurements and ids; `coast.seed.json` demonstrates the new domain
+without changing the lake sample.
+
+**Measured results.** Coast v3 (1280×720, 2 AA samples, 30 frames): wall 8.16 ms / GPU 8.01 ms mean, 112.98
+MPix/s, process VRAM 8.1 MiB. Coast video 8 s @30 fps = 240 frames: 7.53 s end-to-end (31.4 ms/frame including
+readback and ffmpeg pipe), 2.52 MB H.264. Coast CPU/GPU agreement 128×72: MAE 0.0312/255, PSNR 63.18 dB; lake v2
+unchanged (3f38e410…, 0.0288/255, 63.29 dB). Seed 20 + `auto` resolves to tropical palette. Cloud/video/preview
+details and limitations are in `docs/BENCHMARKS.md`, `docs/ARCHITECTURE.md`, `docs/SEED_FORMAT.md`.
+
+**Consequences.** `ffmpeg` is an optional external runtime requirement for video only (no build dependency; error
+message explains how to pass `--ffmpeg`); video has no audio and rounds odd dimensions down to even for yuv420p.
+Clouds are a 2D layer (not volumetric); water is still a flat reflective plane. `preview` re-renders each frame
+for animated seeds (cost scales with window pixels/samples). Changing `seed` changes both terrain and auto
+ecosystem, so high-fidelity comparisons must fix both. `SceneUniforms` is now 224 bytes and `Globals` must be
+updated together (static_assert). Future animation/temporal AA should extend `time` semantics and seed v4+ with
+the same compatibility discipline.
 
 ## Open questions / revisit triggers
 

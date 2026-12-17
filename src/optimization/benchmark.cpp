@@ -70,6 +70,7 @@ BenchmarkResult runBenchmark(runtime::Session& session, const seed::Seed& seed, 
     result.gpuTimingValid = !gpuSamples.empty();
     result.hostMemoryBytes = first.report.hostMemoryBytes;
     result.samples = first.report.samples;
+    result.time = first.report.time;
     result.gpuAllocatedBytes = first.report.gpuAllocatedBytes;
     result.vramUsedMiB = first.report.vramUsedMiB;
     result.imageHash = imageHash(first.image);
@@ -99,6 +100,7 @@ std::string benchmarkJson(const BenchmarkResult& r) {
     o["resolution"].asArray().push_back(Json(static_cast<double>(r.width)));
     o["resolution"].asArray().push_back(Json(static_cast<double>(r.height)));
     o["samples"] = Json(static_cast<double>(r.samples));
+    o["time_seconds"] = Json(static_cast<double>(r.time));
     o["warmup"] = Json(static_cast<double>(r.warmup));
     o["frames"] = Json(static_cast<double>(r.frames));
     o["wall_ms"] = stats(r.wallMs);

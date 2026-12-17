@@ -6,6 +6,9 @@ static const float MAX_RAY_DISTANCE = 900.0;
 static const float SUN_SHADOW_DISTANCE = 160.0;
 static const float NORMAL_EPSILON = 0.2;
 static const int MARCH_REFINE_STEPS = 8;
+static const float CLOUD_LACUNARITY = 2.07;
+static const float CLOUD_GAIN = 0.5;
+static const int CLOUD_OCTAVES = 5;
 
 float terrainHeight(float x, float z)
 {
@@ -54,15 +57,119 @@ float3 terrainNormal(float x, float z, float eps)
     return normalize(float3(hL - hR, 2.0 * eps, hD - hU));
 }
 
+// 5-octave unridged fBm used by the cloud layer; mirrors synthesis::cloudNoise in C++.
+float cloudNoise(float x, float z, uint noiseSeed)
+{
+    float sum = 0.0;
+    float amplitudeSum = 0.0;
+    float amplitude = 1.0;
+    for (int i = 0; i < CLOUD_OCTAVES; ++i)
+    {
+        sum += amplitude * valueNoise(x, z, noiseSeed + uint(i) * 67u);
+        amplitudeSum += amplitude;
+        x = x * CLOUD_LACUNARITY + 13.1;
+        z = z * CLOUD_LACUNARITY - 7.7;
+        amplitude *= CLOUD_GAIN;
+    }
+    return sum / amplitudeSum;
+}
+
+// Mirrors ecosystemPalette() in C++; the id arrives in Globals.info.w.
+void ecosystemPalette(uint id, out float3 grass, out float3 rock, out float3 snow, out float3 shore,
+                      out float3 deepWater, out float3 reflectionTint, out float snowLineFactor)
+{
+    if (id == 1)
+    {
+        grass = float3(0.10, 0.30, 0.10);
+        rock = float3(0.30, 0.24, 0.18);
+        snow = float3(0.82, 0.84, 0.80);
+        shore = float3(0.62, 0.53, 0.36);
+        deepWater = float3(0.010, 0.11, 0.13);
+        reflectionTint = float3(0.35, 0.75, 0.85);
+        snowLineFactor = 0.58;
+    }
+    else if (id == 2)
+    {
+        grass = float3(0.16, 0.24, 0.11);
+        rock = float3(0.25, 0.24, 0.21);
+        snow = float3(0.84, 0.87, 0.90);
+        shore = float3(0.42, 0.39, 0.31);
+        deepWater = float3(0.012, 0.06, 0.07);
+        reflectionTint = float3(0.42, 0.58, 0.72);
+        snowLineFactor = 0.44;
+    }
+    else if (id == 3)
+    {
+        grass = float3(0.12, 0.10, 0.09);
+        rock = float3(0.17, 0.15, 0.15);
+        snow = float3(0.55, 0.48, 0.44);
+        shore = float3(0.18, 0.15, 0.13);
+        deepWater = float3(0.02, 0.075, 0.085);
+        reflectionTint = float3(0.50, 0.48, 0.52);
+        snowLineFactor = 0.50;
+    }
+    else
+    {
+        grass = float3(0.18, 0.26, 0.13);
+        rock = float3(0.27, 0.23, 0.19);
+        snow = float3(0.86, 0.89, 0.93);
+        shore = float3(0.45, 0.40, 0.30);
+        deepWater = float3(0.012, 0.055, 0.075);
+        reflectionTint = float3(0.45, 0.60, 0.78);
+        snowLineFactor = 0.36;
+    }
+}
+
 float3 skyColor(float3 dir)
 {
     float up = saturate(dir.y);
     float3 sky = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, pow(up, 0.35));
     float sd = max(dot(dir, G.sunDir.xyz), 0.0);
     float3 sun = G.sunColor.rgb * G.sunDir.w;
-    sky = sky + sun * (pow(sd, 16.0) * 0.14 + pow(sd, 180.0) * 0.38);
+    if (G.cloudsA.x <= 0.5)
+    {
+        sky = sky + sun * (pow(sd, 16.0) * 0.14 + pow(sd, 180.0) * 0.38);
+        float disk = smoothstep(0.99955, 0.99985, sd);
+        sky = sky + sun * (disk * 2.0);
+        if (dir.y < 0.0)
+        {
+            float below = saturate(-dir.y * 4.0);
+            sky = lerp(sky, G.skyHorizon.rgb * 0.55, below);
+        }
+        return sky;
+    }
+
+    float3 cameraPos = G.camPos.xyz;
+    float time = G.camFwd.w;
+    float coverage = G.cloudsA.y;
+    float scale = G.cloudsA.z;
+    float speed = G.cloudsA.w;
+    float height = G.cloudsB.x;
+    float opacity = G.cloudsB.y;
+    float cloudAlpha = 0.0;
+    float3 cloud = float3(0.0, 0.0, 0.0);
+    if (dir.y > 0.03)
+    {
+        float t = height / max(dir.y, 0.05);
+        float wx = cameraPos.x + dir.x * t;
+        float wz = cameraPos.z + dir.z * t;
+        float u = wx * scale + time * speed;
+        float v = wz * scale + time * speed * 0.6;
+        float n = cloudNoise(u, v, G.info.x + 211u);
+        float threshold = 1.0 - coverage;
+        float density = smoothstep(threshold, threshold + 0.22, n);
+        float fade = smoothstep(0.03, 0.14, dir.y);
+        cloudAlpha = saturate(density * opacity * fade);
+        float thickness = smoothstep(threshold, threshold + 0.45, n);
+        float3 cloudShadow = G.skyHorizon.rgb * 0.50 + float3(0.035, 0.045, 0.065);
+        float3 cloudLit = G.sunColor.rgb * (0.55 * G.sunDir.w) + float3(0.35, 0.37, 0.42) * (G.sunColor.w + 0.35);
+        cloud = lerp(cloudLit, cloudShadow, thickness * 0.8) + sun * (pow(sd, 8.0) * 0.22);
+    }
+    float glow = pow(sd, 16.0) * 0.14 + pow(sd, 180.0) * 0.38;
+    sky = sky + sun * (glow * (1.0 - 0.7 * cloudAlpha));
+    sky = lerp(sky, cloud, cloudAlpha);
     float disk = smoothstep(0.99955, 0.99985, sd);
-    sky = sky + sun * (disk * 2.0);
+    sky = sky + sun * (disk * 2.0 * (1.0 - 0.9 * cloudAlpha));
     if (dir.y < 0.0)
     {
         float below = saturate(-dir.y * 4.0);
@@ -105,15 +212,18 @@ float3 shadeTerrain(float3 p, float maxHeight)
     uint seed = G.info.x;
     float variation = valueNoise(p.x * 0.12, p.z * 0.12, seed + 53u) - 0.5;
     float rockMix = smoothstep(0.18, 0.55, slope + 0.15 * variation);
-    float snowLine = 0.36 * G.terrainA.x;
+    float3 grass, rock, snow, shore, deepWater, reflectionTint;
+    float snowLineFactor;
+    ecosystemPalette(G.info.w, grass, rock, snow, shore, deepWater, reflectionTint, snowLineFactor);
+    float snowLine = snowLineFactor * G.terrainA.x;
     float snowMix = smoothstep(snowLine, snowLine + 6.0, p.y - slope * 10.0 + variation * 2.0);
 
-    float3 albedo = lerp(float3(0.18, 0.26, 0.13), float3(0.27, 0.23, 0.19), rockMix);
-    albedo = lerp(albedo, float3(0.86, 0.89, 0.93), snowMix);
+    float3 albedo = lerp(grass, rock, rockMix);
+    albedo = lerp(albedo, snow, snowMix);
     if (G.terrainB.w > 0.5)
     {
-        float shore = 1.0 - smoothstep(G.terrainB.z, G.terrainB.z + 2.5, p.y);
-        albedo = lerp(albedo, float3(0.45, 0.40, 0.30), 0.6 * shore);
+        float shoreMix = 1.0 - smoothstep(G.terrainB.z, G.terrainB.z + 2.5, p.y);
+        albedo = lerp(albedo, shore, 0.6 * shoreMix);
     }
 
     float3 sunDir = G.sunDir.xyz;
@@ -127,10 +237,16 @@ float3 shadeTerrain(float3 p, float maxHeight)
 float3 shadeWater(float3 p, float3 rd)
 {
     uint seed = G.info.x;
+    float3 grass, rock, snow, shore, deepWater, reflectionTint;
+    float snowLineFactor;
+    ecosystemPalette(G.info.w, grass, rock, snow, shore, deepWater, reflectionTint, snowLineFactor);
     float rippleScale = 0.35;
-    float n0 = valueNoise(p.x * rippleScale, p.z * rippleScale, seed + 91u);
-    float nx = valueNoise((p.x + 0.5) * rippleScale, p.z * rippleScale, seed + 91u) - n0;
-    float nz = valueNoise(p.x * rippleScale, (p.z + 0.5) * rippleScale, seed + 91u) - n0;
+    float animate = G.camFwd.w * G.cloudsB.z;
+    float px = p.x + animate * 2.0;
+    float pz = p.z - animate * 1.1;
+    float n0 = valueNoise(px * rippleScale, pz * rippleScale, seed + 91u);
+    float nx = valueNoise((px + 0.5) * rippleScale, pz * rippleScale, seed + 91u) - n0;
+    float nz = valueNoise(px * rippleScale, (pz + 0.5) * rippleScale, seed + 91u) - n0;
     float3 wn = normalize(float3(-nx * 2.0, 1.0, -nz * 2.0));
 
     float dn = dot(rd, wn);
@@ -139,11 +255,11 @@ float3 shadeWater(float3 p, float3 rd)
         reflDir.y = 0.03;
     reflDir = normalize(reflDir);
 
-    float3 reflected = skyColor(reflDir) * float3(0.45, 0.60, 0.78);
+    float3 reflected = skyColor(reflDir) * reflectionTint;
     float cosI = max(-dn, 0.0);
     float fresnel = 0.03 + 0.55 * pow(1.0 - cosI, 5.0);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
-    float3 deep = float3(0.012, 0.055, 0.075) * (ambient + G.sunColor.rgb * (G.sunDir.w * 0.35));
+    float3 deep = deepWater * (ambient + G.sunColor.rgb * (G.sunDir.w * 0.35));
     float3 color = lerp(deep, reflected, fresnel);
     float spec = pow(max(dot(reflDir, G.sunDir.xyz), 0.0), 350.0) * 2.5 * G.sunDir.w;
     color = color + G.sunColor.rgb * spec;

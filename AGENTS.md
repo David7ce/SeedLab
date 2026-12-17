@@ -21,22 +21,26 @@ rather than rewriting it into a larger framework.
 ## Hard invariants
 
 1. **Shader/C++ state stays in step.** `Globals` in `shaders/common.slang` mirrors
-   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (12 × 16 bytes = 192 bytes; `static_assert`
-   enforces the size). Change both together and update `makeUniforms`.
+   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (14 × 16 bytes = 224 bytes; `static_assert`
+   enforces the size). Change both together and update `makeUniforms`. `camFwd.w` carries simulation time,
+   `cloudsA/cloudsB` carry cloud + water-speed params, `info.z` = AA samples, `info.w` = resolved ecosystem id.
 2. **CPU reference and GPU shader implement the same math.** `src/synthesis/landscape.cpp` is the reference for
-   `shaders/landscape.slang`: hash/noise/fBm, terrain height/normal, ray marching, shadow visibility, sky, water,
-   fog, ACES tone mapping and gamma, plus the shared spatial-AA sample offsets (`sampleOffset`). If you change an
-   operation, change both and keep `backend-cpu-gpu-match` passing (currently MAE ~0.029/255, PSNR ~63.3 dB at
-   4 samples; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to
-   hide divergence.
+   `shaders/landscape.slang`: hash/noise/fBm, cloud-noise fBm (`cloudNoise`), terrain height/normal, ray marching,
+   shadow visibility, sky/clouds, water animation, ecosystem palettes (`ecosystemPalette`), fog, ACES tone mapping
+   and gamma, plus the shared spatial-AA sample offsets (`sampleOffset`). If you change an operation, change both
+   and keep `backend-cpu-gpu-match`/`backend-cpu-gpu-coast` passing (currently MAE ~0.029–0.031/255, PSNR
+   ~63.2–63.3 dB; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to
+   hide divergence. When clouds are disabled or `time = 0`, legacy v2 pixels must stay bit-identical.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 2`, strict known fields,
-   canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 adds required `execution.samples`
-   (1..16); legacy v1 seeds load with `samples = 1` and round-trip with canonical v1 bytes/id (no `samples`
-   field). Any further incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds.
-   Do not silently accept unknown fields. `execution.samples` is on the wire in `SceneUniforms.info[2]`.
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 3`, strict known fields,
+   canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
+   (1..16); v3 adds required `animation`, `clouds`, `ecosystem`. Legacy v1 loads with `samples = 1` and no
+   `samples` field; legacy v2 loads with static defaults (no clouds, alpine palette, sway 0, water speed 0) and
+   canonical v1/v2 omit the newer sections so old ids survive. Old-version seeds containing newer fields are
+   rejected. Any further incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds.
+   Do not silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
    optimization code talk to backends through `runtime::Session` / `RenderOptions` / `RenderReport`. The GPU
    renderer is headless-capable (`Device::init(nullptr, ...)`).
@@ -84,8 +88,10 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 ```
 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
-`backend-cpu-gpu-match`, `aa-quality-check`; the backend test returns 77 → CTest skip when no Vulkan device
-exists). Add tests for new core logic, seed rules, synthesis operations and backend consistency.
+`backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `aa-quality-check`; the backend tests return 77 → CTest skip
+when no Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations and backend
+consistency. Video export is not in CTest because it needs external `ffmpeg`; verify manually with a short clip
+(e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 
 ## Architecture map
 
@@ -101,10 +107,14 @@ exists). Add tests for new core logic, seed rules, synthesis operations and back
 | `shaders/` | Slang source; CMake compiles `landscape.main.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
-Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`), binding 1 storage
-image (`R8G8B8A8_UNORM`, `GENERAL` layout), per-pixel loop of `samples` (uniform `info.z`) R2-jittered linear
-shading evaluations averaged before tone mapping, optional copy-image-to-buffer readback, Vulkan timestamps over
-the whole dispatch. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
+Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 224 B), binding 1
+storage image (`R8G8B8A8_UNORM`, `GENERAL` layout), per-pixel loop of `samples` (uniform `info.z`) R2-jittered
+linear shading evaluations averaged before tone mapping, optional copy-image-to-buffer readback, Vulkan timestamps
+over the whole dispatch. Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
+cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
+`seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
+(libx264 → yuv420p MP4); `preview` advances `previewTime` from the SDL performance counter and re-renders each
+frame for animated seeds (Space toggles pause).
 
 ## Extending without rewriting
 
@@ -137,15 +147,18 @@ the whole dispatch. Pass ordering and full details are in `docs/ARCHITECTURE.md`
 ## Current known limitations to remember
 
 - Deterministic spatial anti-aliasing exists (R2 jitter + per-pixel hash rotation, 1..16 samples, 4 default in
-  the seed; `--samples` override). No temporal AA/animation yet; grazing silhouettes within a single sample can
-  still step at grazing angles. Error against a 16-sample CPU reference at 96×54 is measured by the
-  `aa-quality-check` test (MAE 3.10 → 2.31 → 1.34 → 0.72 /255 for 1/2/4/8 samples); AA costs ~linear in samples
-  (~4× wall time at 4 samples at 720p).
-- CPU reference is ~122× slower than GPU at 1280×720 with 4 samples (12 threads); not a performance target.
+  the lake seed, 2 in the coast seed; `--samples` override). No temporal AA/motion blur yet; grazing silhouettes
+  within a single sample can still step at grazing angles. Error against a 16-sample CPU reference at 96×54 is
+  measured by `aa-quality-check` (MAE 3.10 → 2.31 → 1.34 → 0.72 /255 for 1/2/4/8 samples); AA costs ~linear in
+  samples.
+- Animation is time-parametric procedural motion (camera sway, cloud drift, water ripple advection), no fluid or
+  volumetric cloud simulation; video export needs external `ffmpeg` with libx264 and produces no audio.
+- CPU reference is much slower than GPU (landscape 4-sample 720p ~122×; coast 2-sample 720p is heavier per pixel
+  with clouds; see `docs/BENCHMARKS.md`); not a performance target.
 - Energy is unmeasured (no Vulkan counter); reported as unavailable.
 - No Linux/AMD/Intel verification yet; no code signing/installers; no CPU SIMD path yet.
-- `experiments/run/` and `landscape.png` are generated artifacts (git-ignored); regenerate them rather than
-  depending on them. Process VRAM readings vary between runs with system/GPU activity.
+- `experiments/run/`, `landscape.png`, `coast.png`, `coast.mp4` are generated artifacts (png/mp4 ignored); regenerate
+  them rather than depending on them. Process VRAM readings vary between runs with system/GPU activity.
 
 ## Definition of done for changes
 

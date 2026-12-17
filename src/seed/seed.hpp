@@ -13,8 +13,9 @@
 namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
-inline constexpr int VERSION = 2;
-inline constexpr int LEGACY_VERSION = 1;
+inline constexpr int VERSION = 3;
+inline constexpr int LEGACY_VERSION = 2;
+inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
 struct ResolutionParams {
@@ -59,6 +60,30 @@ struct WaterParams {
     float level = 0.0f;
 };
 
+// v3: temporal evolution and camera drift (used by video/preview; static renders use time 0).
+struct AnimationParams {
+    float durationSeconds = 8.0f;
+    std::uint32_t fps = 30;
+    float cameraOrbitDegrees = 0.0f; // sway amplitude around target; 0 = static camera
+    float cameraOrbitPeriod = 16.0f; // seconds for one full sway cycle
+    float waterSpeed = 0.0f;         // ripple advection speed; 0 = static water
+};
+
+// v3: procedural cloud layer (sky only; no volumetric simulation).
+struct CloudsParams {
+    bool enabled = false;
+    float coverage = 0.55f; // 0..1: fraction of sky covered
+    float scale = 0.002f;   // noise cells per world unit on the cloud plane
+    float speed = 0.05f;    // pattern advection in noise cells per second
+    float height = 90.0f;   // cloud plane height above y=0
+    float opacity = 0.85f;  // 0..1
+};
+
+// v3: palette preset; "auto" deterministically picks one from the seed number.
+struct EcosystemParams {
+    std::string type = "alpine"; // auto | alpine | tropical | temperate | volcanic
+};
+
 struct ExecutionParams {
     std::string backend = "gpu";
     std::uint32_t maxSteps = 256;
@@ -80,6 +105,9 @@ struct Seed {
     TerrainParams terrain;
     AtmosphereParams atmosphere;
     WaterParams water;
+    AnimationParams animation;
+    CloudsParams clouds;
+    EcosystemParams ecosystem;
     ExecutionParams execution;
 };
 

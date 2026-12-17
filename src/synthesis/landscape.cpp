@@ -15,8 +15,66 @@ constexpr float MAX_RAY_DISTANCE = 900.0f;
 constexpr float SUN_SHADOW_DISTANCE = 160.0f;
 constexpr float NORMAL_EPSILON = 0.2f;
 constexpr int MARCH_REFINE_STEPS = 8;
+constexpr float CLOUD_LACUNARITY = 2.07f;
+constexpr float CLOUD_GAIN = 0.5f;
+constexpr int CLOUD_OCTAVES = 5;
 
 float hash2(int x, int z, std::uint32_t seed) { return core::hash2(x, z, seed); }
+
+// 5-octave unridged fBm used by the cloud layer; mirrored in landscape.slang.
+float cloudNoise(float x, float z, std::uint32_t noiseSeed) {
+    float sum = 0.0f;
+    float amplitudeSum = 0.0f;
+    float amplitude = 1.0f;
+    for (int i = 0; i < CLOUD_OCTAVES; ++i) {
+        sum += amplitude * valueNoise(x, z, noiseSeed + static_cast<std::uint32_t>(i) * 67u);
+        amplitudeSum += amplitude;
+        x = x * CLOUD_LACUNARITY + 13.1f;
+        z = z * CLOUD_LACUNARITY - 7.7f;
+        amplitude *= CLOUD_GAIN;
+    }
+    return sum / amplitudeSum;
+}
+
+struct EcosystemPalette {
+    Vec3 grass;
+    Vec3 rock;
+    Vec3 snow;
+    Vec3 shore;
+    Vec3 deepWater;
+    Vec3 reflectionTint;
+    float snowLineFactor;
+};
+
+// One palette per ecosystem id; the GPU receives the id in Globals.info.w and mirrors this table.
+EcosystemPalette ecosystemPalette(int id) {
+    switch (id) {
+        case 1: // tropical
+            return {{0.10f, 0.30f, 0.10f}, {0.30f, 0.24f, 0.18f}, {0.82f, 0.84f, 0.80f}, {0.62f, 0.53f, 0.36f},
+                    {0.010f, 0.11f, 0.13f}, {0.35f, 0.75f, 0.85f}, 0.58f};
+        case 2: // temperate
+            return {{0.16f, 0.24f, 0.11f}, {0.25f, 0.24f, 0.21f}, {0.84f, 0.87f, 0.90f}, {0.42f, 0.39f, 0.31f},
+                    {0.012f, 0.06f, 0.07f}, {0.42f, 0.58f, 0.72f}, 0.44f};
+        case 3: // volcanic
+            return {{0.12f, 0.10f, 0.09f}, {0.17f, 0.15f, 0.15f}, {0.55f, 0.48f, 0.44f}, {0.18f, 0.15f, 0.13f},
+                    {0.02f, 0.075f, 0.085f}, {0.50f, 0.48f, 0.52f}, 0.50f};
+        default: // alpine
+            return {{0.18f, 0.26f, 0.13f}, {0.27f, 0.23f, 0.19f}, {0.86f, 0.89f, 0.93f}, {0.45f, 0.40f, 0.30f},
+                    {0.012f, 0.055f, 0.075f}, {0.45f, 0.60f, 0.78f}, 0.36f};
+    }
+}
+
+int resolveEcosystem(const seed::EcosystemParams& ecosystem, std::uint32_t seedNumber) {
+    if (ecosystem.type == "tropical")
+        return 1;
+    if (ecosystem.type == "temperate")
+        return 2;
+    if (ecosystem.type == "volcanic")
+        return 3;
+    if (ecosystem.type == "auto")
+        return static_cast<int>(core::pcgHash(seedNumber ^ 0x9e3779b9u) % 4u);
+    return 0;
+}
 
 float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 sunDir) {
     if (s.execution.shadowSteps == 0)
@@ -47,14 +105,15 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
     const float slope = 1.0f - n.y;
     const float variation = valueNoise(p.x * 0.12f, p.z * 0.12f, s.seed + 53u) - 0.5f;
     const float rockMix = core::smoothstep(0.18f, 0.55f, slope + 0.15f * variation);
-    const float snowLine = 0.36f * s.terrain.amplitude;
+    const EcosystemPalette palette = ecosystemPalette(cs.ecosystem);
+    const float snowLine = palette.snowLineFactor * s.terrain.amplitude;
     const float snowMix = core::smoothstep(snowLine, snowLine + 6.0f, p.y - slope * 10.0f + variation * 2.0f);
 
-    Vec3 albedo = core::mix(Vec3{0.18f, 0.26f, 0.13f}, Vec3{0.27f, 0.23f, 0.19f}, rockMix);
-    albedo = core::mix(albedo, Vec3{0.86f, 0.89f, 0.93f}, snowMix);
+    Vec3 albedo = core::mix(palette.grass, palette.rock, rockMix);
+    albedo = core::mix(albedo, palette.snow, snowMix);
     if (s.water.enabled) {
         const float shore = 1.0f - core::smoothstep(s.water.level, s.water.level + 2.5f, p.y);
-        albedo = core::mix(albedo, Vec3{0.45f, 0.40f, 0.30f}, 0.6f * shore);
+        albedo = core::mix(albedo, palette.shore, 0.6f * shore);
     }
 
     const Vec3 sunDir = cs.sunDirection;
@@ -66,10 +125,14 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
 }
 
 Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
+    const EcosystemPalette palette = ecosystemPalette(cs.ecosystem);
     const float rippleScale = 0.35f;
-    const float n0 = valueNoise(p.x * rippleScale, p.z * rippleScale, s.seed + 91u);
-    const float nx = valueNoise((p.x + 0.5f) * rippleScale, p.z * rippleScale, s.seed + 91u) - n0;
-    const float nz = valueNoise(p.x * rippleScale, (p.z + 0.5f) * rippleScale, s.seed + 91u) - n0;
+    const float animate = cs.time * s.animation.waterSpeed;
+    const float px = p.x + animate * 2.0f;
+    const float pz = p.z - animate * 1.1f;
+    const float n0 = valueNoise(px * rippleScale, pz * rippleScale, s.seed + 91u);
+    const float nx = valueNoise((px + 0.5f) * rippleScale, pz * rippleScale, s.seed + 91u) - n0;
+    const float nz = valueNoise(px * rippleScale, (pz + 0.5f) * rippleScale, s.seed + 91u) - n0;
     const Vec3 wn = core::normalize(Vec3{-nx * 2.0f, 1.0f, -nz * 2.0f});
 
     const float dn = core::dot(rd, wn);
@@ -78,11 +141,11 @@ Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
         reflDir.y = 0.03f;
     reflDir = core::normalize(reflDir);
 
-    const Vec3 reflected = skyColor(s, cs, reflDir) * Vec3{0.45f, 0.60f, 0.78f};
+    const Vec3 reflected = skyColor(s, cs, reflDir) * palette.reflectionTint;
     const float cosI = std::max(-dn, 0.0f);
     const float fresnel = 0.03f + 0.55f * std::pow(1.0f - cosI, 5.0f);
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
-    const Vec3 deep = Vec3{0.012f, 0.055f, 0.075f} * (ambient + s.sun.color * (s.sun.intensity * 0.35f));
+    const Vec3 deep = palette.deepWater * (ambient + s.sun.color * (s.sun.intensity * 0.35f));
     Vec3 color = core::mix(deep, reflected, fresnel);
     const float spec = std::pow(std::max(core::dot(reflDir, cs.sunDirection), 0.0f), 350.0f) * 2.5f * s.sun.intensity;
     color = color + s.sun.color * spec;
@@ -205,13 +268,23 @@ void sampleOffset(std::uint32_t px, std::uint32_t py, std::uint32_t width, std::
 
 } // namespace
 
-CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height) {
+CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height, float time) {
     CompiledScene scene;
     const float az = core::radians(s.sun.azimuthDegrees);
     const float el = core::radians(s.sun.elevationDegrees);
     scene.sunDirection = core::normalize(Vec3{std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)});
-    scene.camPosition = s.camera.position;
-    scene.camForward = core::normalize(s.camera.target - s.camera.position);
+    const Vec3 target = s.camera.target;
+    Vec3 camPos = s.camera.position;
+    if (s.animation.cameraOrbitDegrees > 0.0f && s.animation.cameraOrbitPeriod > 0.0f) {
+        const Vec3 offset = camPos - target;
+        const float angle = core::radians(s.animation.cameraOrbitDegrees) *
+                            std::sin(2.0f * core::PI * time / s.animation.cameraOrbitPeriod);
+        const float ca = std::cos(angle);
+        const float sa = std::sin(angle);
+        camPos = target + Vec3{offset.x * ca + offset.z * sa, offset.y, -offset.x * sa + offset.z * ca};
+    }
+    scene.camPosition = camPos;
+    scene.camForward = core::normalize(target - camPos);
     const Vec3 worldUp{0.0f, 1.0f, 0.0f};
     Vec3 rightRaw = core::cross(scene.camForward, worldUp);
     if (core::length(rightRaw) < 1e-5f)
@@ -222,6 +295,8 @@ CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32
     scene.aspect = static_cast<float>(width) / static_cast<float>(height);
     scene.minHeight = -0.35f * s.terrain.amplitude - 0.01f;
     scene.maxHeight = 0.65f * s.terrain.amplitude + 0.01f;
+    scene.time = time;
+    scene.ecosystem = resolveEcosystem(s.ecosystem, s.seed);
     return scene;
 }
 
@@ -237,7 +312,7 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     store(u.camPos, scene.camPosition, scene.tanHalfFov);
     store(u.camRight, scene.camRight, scene.aspect);
     store(u.camUp, scene.camUp, s.atmosphere.exposure);
-    store(u.camFwd, scene.camForward, 0.0f);
+    store(u.camFwd, scene.camForward, scene.time);
     store(u.sunDir, scene.sunDirection, s.sun.intensity);
     store(u.sunColor, s.sun.color, s.atmosphere.ambient);
     store(u.skyZenith, s.atmosphere.skyZenith, s.atmosphere.fogDensity);
@@ -250,6 +325,14 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.terrainB[1] = s.terrain.warp;
     u.terrainB[2] = s.water.level;
     u.terrainB[3] = s.water.enabled ? 1.0f : 0.0f;
+    u.cloudsA[0] = s.clouds.enabled ? 1.0f : 0.0f;
+    u.cloudsA[1] = s.clouds.coverage;
+    u.cloudsA[2] = s.clouds.scale;
+    u.cloudsA[3] = s.clouds.speed;
+    u.cloudsB[0] = s.clouds.height;
+    u.cloudsB[1] = s.clouds.opacity;
+    u.cloudsB[2] = s.animation.waterSpeed;
+    u.cloudsB[3] = 0.0f;
     u.misc[0] = static_cast<float>(width);
     u.misc[1] = static_cast<float>(height);
     u.misc[2] = static_cast<float>(s.execution.maxSteps);
@@ -257,7 +340,7 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.info[0] = s.seed;
     u.info[1] = s.terrain.octaves;
     u.info[2] = samples;
-    u.info[3] = 0;
+    u.info[3] = static_cast<std::uint32_t>(scene.ecosystem);
     return u;
 }
 
@@ -316,9 +399,42 @@ Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
     Vec3 sky = core::mix(a.skyHorizon, a.skyZenith, std::pow(up, 0.35f));
     const float sd = std::max(core::dot(direction, scene.sunDirection), 0.0f);
     const Vec3 sun = s.sun.color * s.sun.intensity;
-    sky = sky + sun * (std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f);
+    if (!s.clouds.enabled) {
+        sky = sky + sun * (std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f);
+        const float disk = core::smoothstep(0.99955f, 0.99985f, sd);
+        sky = sky + sun * (disk * 2.0f);
+        if (direction.y < 0.0f) {
+            const float below = core::clamp01(-direction.y * 4.0f);
+            sky = core::mix(sky, a.skyHorizon * 0.55f, below);
+        }
+        return sky;
+    }
+
+    const auto& c = s.clouds;
+    float cloudAlpha = 0.0f;
+    Vec3 cloud{0.0f, 0.0f, 0.0f};
+    if (direction.y > 0.03f) {
+        const float t = c.height / std::max(direction.y, 0.05f);
+        const float wx = scene.camPosition.x + direction.x * t;
+        const float wz = scene.camPosition.z + direction.z * t;
+        const float u = wx * c.scale + scene.time * c.speed;
+        const float v = wz * c.scale + scene.time * c.speed * 0.6f;
+        const float n = cloudNoise(u, v, s.seed + 211u);
+        const float threshold = 1.0f - c.coverage;
+        const float density = core::smoothstep(threshold, threshold + 0.22f, n);
+        const float fade = core::smoothstep(0.03f, 0.14f, direction.y);
+        cloudAlpha = core::clamp01(density * c.opacity * fade);
+        const float thickness = core::smoothstep(threshold, threshold + 0.45f, n);
+        const Vec3 cloudShadow = a.skyHorizon * 0.50f + Vec3{0.035f, 0.045f, 0.065f};
+        const Vec3 cloudLit =
+            s.sun.color * (0.55f * s.sun.intensity) + Vec3{0.35f, 0.37f, 0.42f} * (a.ambient + 0.35f);
+        cloud = core::mix(cloudLit, cloudShadow, thickness * 0.8f) + sun * (std::pow(sd, 8.0f) * 0.22f);
+    }
+    const float glow = std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f;
+    sky = sky + sun * (glow * (1.0f - 0.7f * cloudAlpha));
+    sky = core::mix(sky, cloud, cloudAlpha);
     const float disk = core::smoothstep(0.99955f, 0.99985f, sd);
-    sky = sky + sun * (disk * 2.0f);
+    sky = sky + sun * (disk * 2.0f * (1.0f - 0.9f * cloudAlpha));
     if (direction.y < 0.0f) {
         const float below = core::clamp01(-direction.y * 4.0f);
         sky = core::mix(sky, a.skyHorizon * 0.55f, below);

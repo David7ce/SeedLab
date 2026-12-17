@@ -76,11 +76,14 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(base.version == seed::VERSION);
-    CHECK(base.version == 2);
+    CHECK(seed::VERSION == 3);
+    CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
     CHECK(seed::canonicalJson(base).size() > 200);
+    CHECK(seed::canonicalJson(base).find("clouds") == std::string::npos);
+    CHECK(seed::canonicalJson(base).find("animation") == std::string::npos);
+    CHECK(seed::canonicalJson(base).find("ecosystem") == std::string::npos);
 
     // Canonical and pretty serialization round-trip to the same seed id.
     const seed::LoadResult fromCanonical = seed::loadSeedString(seed::canonicalJson(base));
@@ -109,8 +112,14 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":3"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":4"));
         expectInvalid("version", text, "version");
+    }
+    {
+        // A legacy v2 seed may not use the v3 sections.
+        std::string text = canonical;
+        text.insert(text.size() - 1, ",\"clouds\":{\"enabled\":true}");
+        expectInvalid("v2-new-section", text, "unknown field");
     }
     {
         // Version 1 seeds remain loadable: no samples field, single sample per pixel, canonical v1 output.
@@ -194,6 +203,59 @@ int main() {
     expectInvalid("malformed", "{", "JSON parse error");
     expectInvalid("not-object", "[]", "object");
     expectInvalid("duplicate-key", "{\"a\":1,\"a\":2}", "duplicate key");
+
+    // Version 3: coast seed with animation, clouds and ecosystem.
+    const std::filesystem::path coastPath = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "coast.seed.json";
+    const seed::LoadResult coast = seed::loadSeedFile(coastPath);
+    CHECK(coast.ok());
+    if (coast.ok()) {
+        const seed::Seed& c = *coast.seed;
+        CHECK(c.version == seed::VERSION);
+        CHECK(c.clouds.enabled);
+        CHECK(c.ecosystem.type == "auto");
+        CHECK(c.animation.cameraOrbitDegrees > 0.0f);
+        CHECK(c.animation.waterSpeed > 0.0f);
+        const std::string coastId = seed::seedId(c);
+        CHECK(isHex64(coastId));
+        const std::string coastCanonical = seed::canonicalJson(c);
+        CHECK(coastCanonical.find("\"animation\":{") != std::string::npos);
+        CHECK(coastCanonical.find("\"clouds\":{") != std::string::npos);
+        CHECK(coastCanonical.find("\"ecosystem\":{\"type\":\"auto\"}") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(coastCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == coastId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(c));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == coastId);
+
+        {
+            std::string text = coastCanonical;
+            CHECK(replaceOnce(text, "\"coverage\":0.58", "\"coverage\":2"));
+            expectInvalid("cloud-coverage", text, "coverage");
+        }
+        {
+            std::string text = coastCanonical;
+            CHECK(replaceOnce(text, "\"fps\":30", "\"fps\":0"));
+            expectInvalid("animation-fps", text, "fps");
+        }
+        {
+            std::string text = coastCanonical;
+            CHECK(replaceOnce(text, "\"type\":\"auto\"", "\"type\":\"lava\""));
+            expectInvalid("ecosystem-type", text, "ecosystem.type");
+        }
+        {
+            std::string text = coastCanonical;
+            CHECK(replaceOnce(text, "\"height\":80", "\"height\":0"));
+            expectInvalid("cloud-height", text, "height");
+        }
+        {
+            std::string text = coastCanonical;
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":4"));
+            expectInvalid("coast-version", text, "version");
+        }
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "%d seed test(s) failed\n", failures);

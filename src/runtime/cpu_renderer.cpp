@@ -62,7 +62,7 @@ RenderOutcome renderCpu(const seed::Seed& seed, const RenderOptions& options) {
     image.height = resolution.height;
     image.rgba.assign(static_cast<std::size_t>(resolution.width) * resolution.height * 4, 255);
 
-    const synthesis::CompiledScene scene = synthesis::compileScene(seed, resolution.width, resolution.height);
+    const synthesis::CompiledScene scene = synthesis::compileScene(seed, resolution.width, resolution.height, options.time);
 
     unsigned threads = options.threads;
     if (threads == 0)
@@ -112,6 +112,7 @@ RenderOutcome renderCpu(const seed::Seed& seed, const RenderOptions& options) {
     outcome.report.width = resolution.width;
     outcome.report.height = resolution.height;
     outcome.report.samples = samples;
+    outcome.report.time = options.time;
     outcome.report.wallMs = std::chrono::duration<double, std::milli>(endTime - startTime).count();
     outcome.report.hostMemoryBytes = static_cast<std::uint64_t>(resolution.width) * resolution.height * 4u;
     outcome.report.deviceName = "CPU (" + std::to_string(threads) + (threads == 1 ? " thread)" : " threads)");

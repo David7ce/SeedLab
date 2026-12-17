@@ -6,15 +6,17 @@ public struct Globals
     public float4 camPos;     // xyz = eye, w = tan(fov / 2)
     public float4 camRight;   // xyz = right, w = aspect
     public float4 camUp;      // xyz = up, w = exposure
-    public float4 camFwd;     // xyz = forward
+    public float4 camFwd;     // xyz = forward, w = time (seconds)
     public float4 sunDir;     // xyz = direction to sun, w = intensity
     public float4 sunColor;   // rgb, w = ambient
     public float4 skyZenith;  // rgb, w = fog density
     public float4 skyHorizon; // rgb, w = fog height falloff
     public float4 terrainA;   // amplitude, base frequency, lacunarity, gain
     public float4 terrainB;   // ridge mix, warp, water level, water enabled
+    public float4 cloudsA;    // clouds enabled, coverage, scale, speed
+    public float4 cloudsB;    // clouds height, opacity, water speed, reserved
     public float4 misc;       // width, height, max steps, shadow steps
-    public uint4 info;        // seed, octaves, AA samples, reserved
+    public uint4 info;        // seed, octaves, AA samples, ecosystem id
 };
 
 [[vk::binding(0)]] public ConstantBuffer<Globals> G;

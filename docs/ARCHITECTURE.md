@@ -44,7 +44,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
                      |                                        |
              CPU reference path                      GPU path
    synthesis::compileScene + shadeSamplePixel  synthesis::compileScene + makeUniforms(..., samples)
-   samples x shadeLinear + one tone map        SceneUniforms (192 B UBO) + dispatch landscape.main.spv
+   samples x shadeLinear + one tone map        SceneUniforms (224 B UBO) + dispatch landscape.main.spv
    multi-threaded row striping                 samples x shadeLinear + one tone map per pixel
    RGBA8 Image                                 compute writes RGBA8 storage image (GENERAL layout)
                                                copy-image-to-buffer readback when requested
@@ -53,7 +53,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
                                          |
                              core::Image + RenderReport
                                          |
-                     PNG writer / metrics / benchmark / experiment record
+         PNG writer / metrics / benchmark / experiment / ffmpeg video pipe / preview swapchain
 ```
 
 ### Shared scene compilation
@@ -64,26 +64,45 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 - camera basis (`forward`, `right`, `up`), `tan(fov/2)` and aspect;
 - terrain height bounds `[minHeight, maxHeight]` used by both the CPU and GPU march.
 
-`makeUniforms` packs these into `SceneUniforms` (12 vectors of 4 × 32-bit words, 192 bytes), which is exactly
+`makeUniforms` packs these into `SceneUniforms` (14 vectors of 4 x 32-bit words, 224 bytes), which is exactly
 `Globals` in `shaders/common.slang`:
 
 | Uniform vector | xyz / rgb | w |
 | --- | --- | --- |
-| `camPos` | eye position | tan(fov/2) |
+| `camPos` | eye position at current time | tan(fov/2) |
 | `camRight` | camera right | aspect |
 | `camUp` | camera up | exposure |
-| `camFwd` | camera forward | unused |
+| `camFwd` | camera forward | simulation time (seconds) |
 | `sunDir` | direction to sun | sun intensity |
 | `sunColor` | sun colour | ambient |
 | `skyZenith` | zenith colour | fog density |
 | `skyHorizon` | horizon colour | fog height falloff |
 | `terrainA` | amplitude, base frequency, lacunarity, gain | |
 | `terrainB` | ridge mix, warp, water level, water enabled (0/1) | |
+| `cloudsA` | clouds enabled (0/1), coverage, scale, speed | |
+| `cloudsB` | clouds height, opacity, water speed, reserved | |
 | `misc` | width, height, max steps, shadow steps | |
-| `info` | seed, octaves, AA samples, reserved (uints) | |
+| `info` | seed, octaves, AA samples, resolved ecosystem id (uints) | |
 
-The `static_assert(sizeof(SceneUniforms) == 192)` in `src/synthesis/landscape.hpp` guards the layout size; field
-semantics must be kept in step manually with `shaders/common.slang`.
+The `static_assert(sizeof(SceneUniforms) == 224)` in `src/synthesis/landscape.hpp` guards the layout size; field
+semantics must be kept in step manually with `shaders/common.slang`. `compileScene` applies deterministic camera
+orbit sway for time `t` on the CPU before packing, so both backends use the same eye/basis values.
+
+### Time, clouds and ecosystems (v3)
+
+- **Time:** `compileScene(..., time)` stores `time`; CPU shading reads `scene.time`; the GPU reads `G.camFwd.w`.
+  Time drives camera orbit sway around `camera.target`, cloud advection (wind `(1, 0.6) · speed · t`) and water
+  ripple advection (`p.x += t·waterSpeed·2`, `p.z -= t·waterSpeed·1.1`). `time=0` and static settings leave
+  legacy v2 pixels unchanged.
+- **Clouds:** when `clouds.enabled`, `skyColor` projects the ray onto a horizontal cloud plane (`t = height /
+  max(dir.y, 0.05)`), samples 5-octave value-noise fBm `cloudNoise` at `(worldXZ·scale + wind·time)`, thresholds
+  by `1 - coverage`, fades near the horizon and opacity, shades with sun/ambient lit and thickness-blended shadow
+  colours, and blends over the sky; sun glow/disk are attenuated by cloud coverage. The clear-sky path is kept
+  verbatim when clouds are disabled. Because `skyColor` is also called by water reflection and fog, clouds appear
+  in reflections; fog uses a nearly horizontal direction and does not sample the cloud plane.
+- **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
+  grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent
+  in `Globals.info.w`; `synthesis::ecosystemPalette` and Slang `ecosystemPalette` mirror the table case by case.
 
 ## Procedural landscape model
 
@@ -169,14 +188,16 @@ as unmeasured.
 
 - `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
   rejection, `\u` escapes, nesting limit).
-- `src/seed/seed.*` holds the versioned structs. Current format version is 2; version 1 seeds are loaded as
-  `execution.samples = 1` and canonicalized without the `samples` field so old ids survive. The loader requires
-  every v2 field except `description`; unknown fields, wrong types, non-integers for integer fields, and
-  out-of-range values produce explicit error strings with field paths. Ranges and the full schema are in
-  [`SEED_FORMAT.md`](SEED_FORMAT.md).
+- `src/seed/seed.*` holds the versioned structs. Current format version is 3; legacy v2 seeds load with static
+  defaults for the v3 sections (clouds disabled, alpine palette, no sway/water speed) and canonicalize without
+  those sections; v1 seeds load as `execution.samples = 1` without the v3 sections. Older-version seeds containing
+  newer sections/fields are rejected. The loader requires every v3 field except `description`; unknown fields,
+  wrong types, non-integers for integer fields, and out-of-range values produce explicit error strings with field
+  paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
 - `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
   `prettyJson` is for humans and preserving best candidates. `seed::Seed` carries an `execution` section (backend,
-  max steps, shadow steps, samples for v2, render scale) that is also part of the seed id.
+  max steps, shadow steps, samples for v2+, render scale) plus v3 `animation`, `clouds` and `ecosystem`, all part
+  of the seed id when present for that version.
 
 ## Optimization layer
 
@@ -196,11 +217,25 @@ as unmeasured.
 | CTest name | Source | What it covers |
 | --- | --- | --- |
 | `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
-| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, samples range errors, invalid seeds rejected with field errors |
+| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), invalid seeds rejected with field errors |
 | `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, resolution and sample rules, backend parsing |
 | `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
-| `backend-cpu-gpu-match` | `tests/backend_check.cpp` | renders 128×72 with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU is available |
+| `backend-cpu-gpu-match` | `tests/backend_check.cpp` | lake v2 seed at 128×72: renders with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU |
+| `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, animated water, auto ecosystem) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
+
+### Video and live preview frontends
+
+- **Video (`seedlab video`):** resolves output resolution (rounded down to even for H.264 yuv420p), defaults
+  duration/fps from `animation.duration_seconds`/`fps` (CLI overrides available), starts a `Session`, renders
+  each frame at `t = start + frame/fps` with readback, writes raw RGBA frames to `ffmpeg`'s stdin pipe
+  (`libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart`, no audio), waits for close, and
+  reports elapsed/average frame time. Requires an external `ffmpeg` (`--ffmpeg PATH` overrides).
+- **Preview (`seedlab preview`):** opens an SDL3 Vulkan window/swapchain, creates `Device` + `GpuRenderer`, and
+  renders the current seed. For seeds with clouds/camera sway/water speed it advances `previewTime` from the SDL
+  performance counter (clamped dt, looped by `animation.duration_seconds`) and re-renders each frame; Space
+  toggles pause, R resets time/seed, S saves `preview.png`, arrows change sun, +/- exposure. Static v2 seeds render
+  only on edits/resize. Preview is never part of benchmark timings.
 
 ## Deliberately absent
 

@@ -85,6 +85,9 @@ void testSceneCompile(const seed::Seed& sample) {
     CHECK(u.info[0] == sample.seed);
     CHECK(u.info[1] == sample.terrain.octaves);
     CHECK(u.info[2] == 4);
+    CHECK(u.info[3] == 0); // alpine palette for legacy v2
+    CHECK(u.camFwd[3] == 0.0f);
+    CHECK(u.cloudsA[0] == 0.0f); // clouds disabled by default for legacy v2
     CHECK(near(u.misc[0], 1280.0f) && near(u.misc[1], 720.0f));
     CHECK(near(u.misc[2], static_cast<float>(sample.execution.maxSteps)));
     CHECK(near(u.misc[3], static_cast<float>(sample.execution.shadowSteps)));
@@ -161,6 +164,60 @@ void testPixelAndCpu(const seed::Seed& sample) {
     CHECK(std::string(runtime::backendName(runtime::Backend::Gpu)) == "gpu");
 }
 
+void testCoastDynamics() {
+    using namespace seedlab;
+    const std::filesystem::path coastPath = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "coast.seed.json";
+    const seed::LoadResult loaded = seed::loadSeedFile(coastPath);
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& coast = *loaded.seed;
+    const auto scene0 = synthesis::compileScene(coast, 1280, 720, 0.0f);
+    const auto sceneT = synthesis::compileScene(coast, 1280, 720, 6.0f);
+    CHECK(scene0.ecosystem == 1); // seed 20 + auto resolves to tropical
+    CHECK(scene0.time == 0.0f && sceneT.time == 6.0f);
+    // Camera orbit moves the eye around the target but keeps the target fixed.
+    CHECK(core::length(scene0.camPosition - coast.camera.position) < 1e-4f);
+    CHECK(core::length(sceneT.camPosition - coast.camera.position) > 0.1f);
+    const auto u = synthesis::makeUniforms(coast, sceneT, 1280, 720, 2);
+    CHECK(near(u.camFwd[3], 6.0f));
+    CHECK(u.info[3] == 1);
+    CHECK(u.cloudsA[0] == 1.0f);
+    CHECK(near(u.cloudsA[1], coast.clouds.coverage));
+    CHECK(near(u.cloudsB[2], coast.animation.waterSpeed));
+
+    // Clouds alter sky pixels; time changes the scene deterministically.
+    const core::Vec3 probe = core::normalize(core::Vec3{0.1f, 0.5f, -1.0f});
+    seed::Seed fullClouds = coast;
+    fullClouds.clouds.coverage = 1.0f;
+    fullClouds.clouds.opacity = 1.0f;
+    const auto sceneFull0 = synthesis::compileScene(fullClouds, 1280, 720, 0.0f);
+    const auto sceneFullT = synthesis::compileScene(fullClouds, 1280, 720, 6.0f);
+    const core::Vec3 cloudSky = synthesis::skyColor(fullClouds, sceneFull0, probe);
+    seed::Seed noClouds = fullClouds;
+    noClouds.clouds.enabled = false;
+    const auto sceneNoClouds = synthesis::compileScene(noClouds, 1280, 720, 0.0f);
+    const core::Vec3 clearSky = synthesis::skyColor(noClouds, sceneNoClouds, probe);
+    CHECK(cloudSky.x != clearSky.x || cloudSky.y != clearSky.y || cloudSky.z != clearSky.z);
+    CHECK(synthesis::skyColor(fullClouds, sceneFull0, probe).x == cloudSky.x);
+    const core::Vec3 skyT = synthesis::skyColor(fullClouds, sceneFullT, probe);
+    CHECK(skyT.x != cloudSky.x || skyT.y != cloudSky.y || skyT.z != cloudSky.z);
+
+    runtime::RenderOptions options;
+    options.width = 32;
+    options.height = 18;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.0f;
+    const auto a0 = runtime::renderCpu(coast, options);
+    const auto a0b = runtime::renderCpu(coast, options);
+    CHECK(a0.image.rgba == a0b.image.rgba);
+    options.time = 2.0f;
+    const auto a2 = runtime::renderCpu(coast, options);
+    CHECK(a0.image.rgba != a2.image.rgba);
+    CHECK(a0.report.time == 0.0f && a2.report.time == 2.0f);
+}
+
 } // namespace
 
 int main() {
@@ -176,6 +233,7 @@ int main() {
     testTerrain();
     testSceneCompile(seed);
     testPixelAndCpu(seed);
+    testCoastDynamics();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

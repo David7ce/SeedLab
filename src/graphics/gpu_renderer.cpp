@@ -118,11 +118,11 @@ void GpuRenderer::ensureTargets(std::uint32_t width, std::uint32_t height) {
     vkUpdateDescriptorSets(device_->handle, 1, &imageWrite, 0, nullptr);
 }
 
-GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
+GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height, float time,
                                    std::uint32_t samples, core::Image* readback) {
     ensureTargets(width, height);
 
-    const synthesis::CompiledScene scene = synthesis::compileScene(seed, width, height);
+    const synthesis::CompiledScene scene = synthesis::compileScene(seed, width, height, time);
     const synthesis::SceneUniforms uniforms = synthesis::makeUniforms(seed, scene, width, height, samples);
     std::memcpy(uniformBuffer_.mapped, &uniforms, sizeof uniforms);
 

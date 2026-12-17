@@ -27,8 +27,8 @@ public:
 
     // Renders one frame into the internal output image. If readback is non-null the pixels
     // are copied back to host memory. Timings are measured with Vulkan timestamps when available.
-    GpuRenderStats render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height, std::uint32_t samples,
-                          core::Image* readback);
+    GpuRenderStats render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height, float time,
+                          std::uint32_t samples, core::Image* readback);
 
     [[nodiscard]] const Image& output() const { return target_; }
     [[nodiscard]] std::uint64_t allocatedBytes() const { return allocatedBytes_; }

@@ -20,6 +20,8 @@ struct CompiledScene {
     float aspect = 1.0f;
     float minHeight = -10.0f;
     float maxHeight = 20.0f;
+    float time = 0.0f;
+    int ecosystem = 0; // resolved palette id: 0 alpine, 1 tropical, 2 temperate, 3 volcanic
 };
 
 // Mirror of Globals in shaders/common.slang (12 x vec4, 192 bytes).
@@ -34,12 +36,15 @@ struct SceneUniforms {
     float skyHorizon[4];
     float terrainA[4];
     float terrainB[4];
+    float cloudsA[4]; // enabled (0/1), coverage, scale, speed
+    float cloudsB[4]; // height, opacity, water speed, reserved
     float misc[4];
     std::uint32_t info[4];
 };
-static_assert(sizeof(SceneUniforms) == 192, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 224, "SceneUniforms must stay in step with shaders/common.slang");
 
-[[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height);
+[[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
+                                         float time = 0.0f);
 [[nodiscard]] SceneUniforms makeUniforms(const seed::Seed& seed, const CompiledScene& scene, std::uint32_t width,
                                          std::uint32_t height, std::uint32_t samples);
 

@@ -22,6 +22,7 @@ struct RenderOptions {
     float scale = 0.0f;       // <= 0 = use seed execution.render_scale
     unsigned threads = 0;     // CPU backend: 0 = hardware concurrency
     std::uint32_t samples = 0; // 0 = use seed execution.samples (1..16)
+    float time = 0.0f;        // simulation time in seconds (static render at t=0)
 };
 
 struct Resolution {
@@ -37,6 +38,7 @@ struct RenderReport {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t samples = 1;
+    float time = 0.0f;
     double wallMs = 0.0;
     double gpuMs = 0.0;
     bool gpuTimingValid = false;

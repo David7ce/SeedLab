@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, seed id `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`) |
+| Seed | `seeds/landscape.seed.json` (v2, seed id `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`) for lake measurements; `seeds/coast.seed.json` (v3, seed id `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448`) for coast/video measurements |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -38,11 +38,17 @@ build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --warmup 1 -
 # CPU reference, same seed, single sample
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --samples 1 --warmup 1 --frames 3
 
-# Cross-backend correctness (also CTest backend-cpu-gpu-match)
+# Cross-backend correctness (CTest backend-cpu-gpu-match / backend-cpu-gpu-coast)
 build\backend-check.exe seeds\landscape.seed.json
+build\backend-check.exe seeds\coast.seed.json
 
 # AA error vs 16-sample reference at 96x54 (also CTest aa-quality-check)
 build\aa-check.exe seeds\landscape.seed.json
+
+# Coast benchmark and video export
+build\seedlab.exe benchmark seeds\coast.seed.json --warmup 5 --frames 30
+build\seedlab.exe render seeds\coast.seed.json --output coast.png
+build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
 ```
 
 ## Methodology
@@ -177,6 +183,36 @@ VRAM figure includes device/context runtime overhead and varies with other GPU w
 SeedLab's targets. `vramUsedMiB` can be `-1` (`unavailable`) when the device does not expose the memory budget
 extension.
 
+### Coast v3 seed — 1280×720, 2 AA samples, animated, clouds + auto ecosystem
+
+Seed: `seeds/coast.seed.json` (v3, seed id `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448`,
+seed 20 → auto ecosystem resolves to tropical; clouds enabled; camera orbit 10°/24 s; water speed 0.35). Static
+time `t=0`; the still image hash is `ef54fe15fa1ec848222063bb58c5cb89525bdb2b06cdc5742c498f4159797501`.
+
+| Metric (warmup 5, frames 30) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 8.157 | 7.532 | 10.902 | 7.059 | 11.511 |
+| GPU ms (timestamp) | 8.006 | 7.146 | 10.764 | 6.939 | 11.365 |
+
+- Throughput: **112.98 MPix/s** (≈122.6 fps from mean wall time at 1280×720).
+- Process VRAM: 8.1 MiB; deterministic: yes. Compared with the lake v2 seed, the coast scene uses 2 AA samples and
+  adds 5-octave cloud noise, animated ripples and the tropical palette; GPU mean is 8.0 ms.
+- CPU/GPU agreement (`backend-check` on coast, 128×72, 2 samples): MAE **0.0312/255**, RMSE 0.1768/255,
+  PSNR **63.18 dB**, GPU deterministic. (Thresholds remain MAE ≤ 3/255, PSNR ≥ 28 dB.)
+- Live preview smoke test: `preview seeds\coast.seed.json --width 960 --height 540` runs an animated window
+  (Space pause/play added) and was verified alive after 4 s; not benchmarked as a present-mode measurement.
+
+### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
+
+Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
+
+- 240 frames rendered at `t = frame/30` and piped as raw RGBA to `ffmpeg` (libx264, yuv420p, CRF 18, veryfast).
+- Elapsed **7.53 s** end-to-end → **31.38 ms/frame** average including GPU render, readback, pipe copy and
+  ffmpeg encoding; output **2,519,112 bytes** (H.264, 1280×720, 8.0 s, yuv420p).
+- A 1 s / 10 fps / 320×180 / 1-sample smoke clip also passed (43,102 bytes, 10 frames).
+- Video requires external `ffmpeg`; timings vary with encoder load/disk and are end-to-end numbers, not pure GPU
+  pass time.
+
 ## First experiment run (M1, baseline samples=4, warmup 2, frames 5, 6 candidates, experiment seed 1)
 
 Command:
@@ -235,3 +271,7 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   measured by MAE/RMSE/PSNR rather than byte equality.
 - AA quality uses pixel error (MAE/RMSE/PSNR) against a finite 16-sample CPU reference at 96×54; it does not yet
   measure perceptual/structural quality or temporal stability.
+- Video timings include external ffmpeg encoding, pipe I/O and readback; they are not comparable to the GPU-only
+  benchmark loop. `coast.mp4`/`coast.png` are generated artifacts.
+- The coast scene is animated; all coast numbers above use static time `t=0` except the video run. Animated
+  frames vary with time but per-frame cost is essentially constant (camera/cloud/water math does not branch on t).
