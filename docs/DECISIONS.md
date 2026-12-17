@@ -363,23 +363,24 @@ physics steps: nonlinear terms/topography/wet-dry or water optics.
 
 ## D19 — Built-in preview HUD and terminal-friendly launch (tiny, dependency-free)
 
-**Decision.** `seedlab preview` (alias `seedlab play`) draws a HUD panel in the top-left of the window using a
+**Decision.** `seedlab preview` (alias `seedlab play`) draws a small HUD in the top-left of the window using a
 header-only 5×7 bitmap font (`src/cli/hud.hpp`, ASCII uppercase/digits/symbols, 2× scale) rasterized on the CPU
-into a host-visible buffer (width = min(window, 1020), height = 96) and copied into the swapchain image after the
-main blit via `vkCmdCopyBufferToImage`. The panel shows seed name, time, FPS, PLAY/PAUSE, the available keys and
-the last key pressed with its effect; `H`/`Tab` toggles it, `--no-hud` starts hidden. Preview startup prints a
-compact terminal summary (seed id, GPU, window/samples, keys) instead of the full usage text. Shallow/spectral
-water now count as animated in preview even without clouds/orbit.
+into a host-visible buffer (width = min(window, 1020); height 52 px for 2 lines, 30 px for 1 line) and copied into
+the swapchain image after the main blit via `vkCmdCopyBufferToImage`. Normal mode shows a compact status line
+(seed name, time, FPS, PLAY/PAUSE) plus one line of available keys; no last-key echo (it adds state/complexity
+without value). `H`/`Tab` cycles normal (2 lines) → minimized (1 status line + `H: AYUDA`) → hidden; `--no-hud`
+starts hidden. Preview startup prints a compact terminal summary (seed id, GPU, window/samples, keys) instead of
+the full usage text. Shallow/spectral water now count as animated in preview even without clouds/orbit.
 
 **Why.** The user launches from Windows Terminal and wants immediate feedback about which keys exist and what was
 pressed without adding a UI framework, font files or a separate text renderer. An opaque dark panel avoids alpha
 blending/pipeline work; copying a small host buffer to the swapchain needs no new pipeline/layout and no external
 dependency.
 
-**Measured footprint.** `seedlab.exe` grew by ~9.7 KiB (3,242,496 → 3,252,224 bytes = 3.10 MiB); shader payload
-unchanged at 123.1 KiB; total app ≈3.22 MiB. HUD rendering writes ~1020×96×4 ≈ 383 KiB mapped memory only when
-the HUD/status changes (animated seeds redraw each frame; copy is small relative to the full-frame blit).
-`hud-tests` covers layout, non-empty glyph rendering, RGBA/BGRA order and clipping.
+**Measured footprint.** `seedlab.exe` grew by ~6.5 KiB (3,242,496 → 3,249,152 bytes = 3.10 MiB); shader payload
+unchanged at 123.1 KiB; total app ≈3.22 MiB. HUD rendering fills ~1020×52×4 ≈ 212 KiB (or 122 KiB minimized)
+only when the render/status updates; the copy is small relative to the full-frame blit. `hud-tests` covers layout,
+non-empty glyph rendering, RGBA/BGRA order and clipping.
 
 **Consequences.** Bitmap font covers uppercase ASCII/digits/common punctuation; lowercase is uppercased and
 accented characters are not supported (HUD labels use ASCII Spanish). HUD is preview-only and never affects render

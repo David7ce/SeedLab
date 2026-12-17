@@ -151,13 +151,13 @@ Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (
 
 `preview` (alias `play`) opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and
 animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It shows a
-built-in on-screen HUD (no external font or GUI library): top line with seed name, time, FPS and PLAY/PAUSE, the
-available keys, and the **last key pressed with its effect**. Keys: `Space` pause/play, `←`/`→` sun azimuth,
-`↑`/`↓` sun elevation, `+`/`-` exposure, `R` reset (time 0), `S` save `preview.png` at the current time, `H`/`Tab`
-toggle HUD, `Esc` quit. `--no-hud` starts with the panel hidden; `--samples 1` is the fastest live preview.
-Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not persisted.
-The HUD is a 5×7 bitmap font drawn into a small host buffer and copied into the swapchain image (≈10 KiB of
-executable growth, no dependency).
+small built-in HUD (no external font or GUI library): one status line (seed name, time, FPS, PLAY/PAUSE) plus one
+compact line of available keys. No last-key echo. Keys: `Space` pause/play, `←`/`→` sun azimuth, `↑`/`↓` sun
+elevation, `+`/`-` exposure, `R` reset (time 0), `S` save `preview.png` at the current time, `H`/`Tab` cycle HUD
+(normal two-line → minimized one-line status → hidden), `Esc` quit. `--no-hud` starts hidden; `--samples 1` is the
+fastest live preview. Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are
+not persisted. The HUD is a 5×7 bitmap font drawn into a small host buffer and copied into the swapchain image
+(≈6.5 KiB of executable growth, no dependency).
 
 ## Reproducibility
 

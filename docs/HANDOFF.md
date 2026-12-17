@@ -44,9 +44,10 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 - CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, `version`, `help`.
 - `seedlab video` renderiza frames deterministas `t = start + frame/fps` y los envía por pipe a `ffmpeg` externo
   (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5 en tiempo real
-  (Space pausa/continúa, flechas sol, +/- exposición, R reset, S guarda `preview.png`, H/Tab muestra/oculta HUD,
-  Esc salir). El HUD integrado (fuente bitmap 5×7 propia, sin dependencias) muestra estado/tiempo/FPS, controles y
-  la última tecla pulsada. Alias de terminal: `seedlab play <seed.json>`; `--no-hud` para ocultarlo al inicio.
+  (Space pausa/continúa, flechas sol, +/- exposición, R reset, S guarda `preview.png`, H/Tab cicla HUD
+  normal/minimizado/oculto, Esc salir). HUD compacto integrado (fuente bitmap 5×7 propia, sin dependencias): línea de
+  estado/tiempo/FPS + línea de teclas disponibles, sin eco de última tecla. Alias: `seedlab play <seed.json>`;
+  `--no-hud` arranca oculto.
 - Muestras generadas (ignoradas por git): `landscape.png`, `coast.png`, `swell.png`, `shallow.png`,
   `coast.mp4`, `swell.mp4`, `shallow.mp4`, `experiments/run/`.
 - Seeds vigentes: `landscape.seed.json` (v2 legacy), `coast.seed.json` (v3 plana), `swell.seed.json` (v4
@@ -136,8 +137,9 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 | Vídeo coast, 720p, 2 AA, 30 fps, 240 frames | - | - | - | 31.4 ms/frame (7.53 s total) | - |
 | Vídeo shallow, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 34.0 ms/frame (4.08 s total) | - |
 
-- App ejecutable: `seedlab.exe` 3,10 MiB (3.252.224 bytes, HUD incluido: +9,7 KiB) + shaders `landscape.main.spv` +
-  `shallow.simulate.spv` 123,1 KiB (126.032 bytes) ≈ **3,22 MiB**, sin DLLs propias (SDL3 estática, Vulkan con volk).
+- App ejecutable: `seedlab.exe` 3,10 MiB (3.249.152 bytes, HUD compacto incluido: +6,5 KiB) + shaders
+  `landscape.main.spv` + `shallow.simulate.spv` 123,1 KiB (126.032 bytes) ≈ **3,22 MiB**, sin DLLs propias (SDL3
+  estática, Vulkan con volk).
 - Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se
   usa `-Validation`) y `fetchcontent` ~136 MiB. Son herramientas de compilación/validación, no parte de la app y
   no viven en la carpeta sincronizada; `tools/` ya no existe en el repo (se migró a la caché).

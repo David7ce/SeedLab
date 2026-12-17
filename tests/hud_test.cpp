@@ -30,10 +30,8 @@ int main(int argc, char** argv) {
     CHECK(hudWidthForLines({"A VERY LONG LINE THAT EXCEEDS THE WIDTH"}, 100) == 100);
 
     const std::vector<std::string> lines{
-        "SEEDLAB PREVIEW | COAST-SHALLOW | T 1.2S | 60 FPS | PLAY",
-        "ESPACIO PAUSA/PLAY | FLECHAS SOL | +/- EXPOSICION | R RESET",
-        "S GUARDAR PNG | H AYUDA | ESC SALIR",
-        "ULTIMA TECLA: ESPACIO -> PAUSA",
+        "SEEDLAB | COAST-SHALLOW | T 1.2S | 60 FPS | PLAY",
+        "ESPACIO PAUSA | FLECHAS SOL | +/- EXPOSICION | R RESET | S PNG | H HUD | ESC",
     };
     const int width = 1020;
     const int height = hudHeightForLines(lines.size());
