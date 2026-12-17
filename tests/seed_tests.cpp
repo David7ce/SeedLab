@@ -76,7 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 3);
+    CHECK(seed::VERSION == 4);
+    CHECK(seed::LEGACY_VERSION == 3);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -112,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":4"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":5"));
         expectInvalid("version", text, "version");
     }
     {
@@ -210,17 +211,20 @@ int main() {
     CHECK(coast.ok());
     if (coast.ok()) {
         const seed::Seed& c = *coast.seed;
-        CHECK(c.version == seed::VERSION);
+        CHECK(c.version == 3);
         CHECK(c.clouds.enabled);
         CHECK(c.ecosystem.type == "auto");
         CHECK(c.animation.cameraOrbitDegrees > 0.0f);
         CHECK(c.animation.waterSpeed > 0.0f);
+        CHECK(c.water.model == "flat");
         const std::string coastId = seed::seedId(c);
         CHECK(isHex64(coastId));
         const std::string coastCanonical = seed::canonicalJson(c);
         CHECK(coastCanonical.find("\"animation\":{") != std::string::npos);
         CHECK(coastCanonical.find("\"clouds\":{") != std::string::npos);
         CHECK(coastCanonical.find("\"ecosystem\":{\"type\":\"auto\"}") != std::string::npos);
+        CHECK(coastCanonical.find("\"model\"") == std::string::npos);
+        CHECK(coastCanonical.find("\"spectral\"") == std::string::npos);
         const seed::LoadResult trip = seed::loadSeedString(coastCanonical);
         CHECK(trip.ok());
         if (trip.ok())
@@ -252,8 +256,71 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":4"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":5"));
             expectInvalid("coast-version", text, "version");
+        }
+    }
+
+    // Version 4: spectral ocean (swell) seed.
+    const std::filesystem::path swellPath = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "swell.seed.json";
+    const seed::LoadResult swell = seed::loadSeedFile(swellPath);
+    CHECK(swell.ok());
+    if (swell.ok()) {
+        const seed::Seed& w = *swell.seed;
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 4);
+        CHECK(w.water.model == "spectral");
+        CHECK(w.water.spectral.waves == 12);
+        CHECK(w.water.spectral.depth > 0.0f);
+        const std::string swellId = seed::seedId(w);
+        CHECK(isHex64(swellId));
+        const std::string swellCanonical = seed::canonicalJson(w);
+        CHECK(swellCanonical.find("\"model\":\"spectral\"") != std::string::npos);
+        CHECK(swellCanonical.find("\"spectral\":{") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(swellCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == swellId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == swellId);
+
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"waves\":12", "\"waves\":0"));
+            expectInvalid("spectral-waves-low", text, "waves");
+        }
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"waves\":12", "\"waves\":99"));
+            expectInvalid("spectral-waves-high", text, "waves");
+        }
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"amplitude\":1.8", "\"amplitude\":-1"));
+            expectInvalid("spectral-amplitude", text, "amplitude");
+        }
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"wavelength_min\":10", "\"wavelength_min\":120"));
+            expectInvalid("spectral-wavelength-order", text, "wavelength_max");
+        }
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"model\":\"spectral\"", "\"model\":\"waves\""));
+            expectInvalid("water-model", text, "water.model");
+        }
+        {
+            // v3 seeds may not use the v4 water model fields.
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":3"));
+            expectInvalid("v3-water-model", text, "unknown field");
+        }
+        {
+            std::string text = swellCanonical;
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":5"));
+            expectInvalid("swell-version", text, "version");
         }
     }
 

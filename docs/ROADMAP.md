@@ -26,6 +26,49 @@ Delivered:
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
 are reproducible, measurements recorded, docs sufficient to continue.
 
+## Track transversal - Física y matemáticas (iniciado en v4)
+
+Mapa de referencia (no es un checklist de "asignaturas": cada bloque entra solo cuando una operación/seed concreta
+lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benchmark):
+
+| Área | Uso en SeedLab | Estado / prioridad |
+| --- | --- | --- |
+| Álgebra lineal y geometría | vectores, bases de cámara, normales, transformaciones | ya usado; base permanente |
+| Cálculo vectorial (gradiente, divergencia, rotacional) | normales, gradiente del agua espectral, campos de viento/fluidos | parcial; alta para fluidos |
+| EDO / EDP y métodos numéricos | integradores estables, paso fijo, CFL, convergencia, rejillas | pendiente; **alta** (shallow water) |
+| Transformadas (Fourier) | espectro de olas, síntesis espectral, filtros | **hecho**: océano espectral v4 (suma de ondas) |
+| Probabilidad / estadística | RNG determinista, métricas/benchmarks; falta incertidumbre | parcial; media-alta |
+| Cinemática y mecánica clásica | cámara, órbitas, `time` | cubierto parcialmente; ampliar con partículas |
+| Dinámica de fluidos | agua plana procedural (sin conservación) + océano espectral (puro `t`) | **siguiente**: shallow water 2D determinista |
+| Ondas (propagación, interferencia) | olas direccionales con dispersión de profundidad finita (`omega = sqrt(g·k·tanh(k·depth))`) | **hecho** fase 1 |
+| Termodinámica (difusión, convección, cambios de estado) | nubes volumétricas/evaporación/niebla térmica | diferido hasta caso de uso visual claro |
+| Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; refracción/absorción Beer-Lambert pendiente | media-alta |
+| Electromagnetismo | rayos/plasma/auroras (no necesario para paisaje) | diferido hasta caso concreto |
+
+Fases:
+
+- [x] **Fase 1 - Océano espectral (v4, puro `t`):** `water.model: "spectral"`, 1–16 olas direccionales,
+      dispersión de profundidad finita, tabla de olas determinista en CPU + `StructuredBuffer<Wave>` en GPU,
+      intersección de superficie desplazada, normales analíticas, CPU/GPU paridad (PSNR 63.13 dB), invariantes
+      (`amplitude=0` ⇒ plano en `water.level` con gradiente nulo; altura acotada por `±amplitude`; evolución
+      temporal determinista), benchmark y seed `swell.seed.json`.
+- [ ] **Fase 2 - Shallow water 2D determinista:** rejilla + solver de aguas someras con paso fijo determinista
+      (estado/replay, no función pura de `t`), condiciones periódicas/abiertas, amortiguación, tests de equilibrio
+      hidrostático (sin forzamiento ⇒ plano y quieto), conservación de masa, CFL/estabilidad y convergencia,
+      CPU/GPU, benchmark; decidir integración en seed v5 como `water.model: "shallow"`.
+- [ ] **Fase 3 - Óptica del agua y la atmósfera:** refracción, absorción Beer-Lambert por profundidad, Fresnel
+      correcto, scattering atmosférico; tests contra referencias analíticas.
+- [ ] **Fase 4 - Termodinámica / volumétricos:** difusión de calor, convección, evaporación/nubes volumétricas
+      cuando el coste esté medido y haya caso de uso.
+- [ ] **Fase 5 - Electromagnetismo / mecánica de cuerpos:** solo con un seed/dominio que lo requiera (efectos
+      especiales, partículas con colisiones) y sin convertir SeedLab en un motor físico universal.
+
+Regla de diseño: los modelos con estado (PDE/partículas) deben reproducirse con `seed + dt fijo + pasos +
+condiciones iniciales/frontera`; el `preview` no debe usar `dt` variable del reloj de pared para simulación con
+estado (usar pasos fijos/substeps). Los modelos analíticos puros de `t` (como el océano espectral) siguen siendo la
+opción preferida cuando la física requerida puede expresarse de forma cerrada.
+
+
 ## M1 — Rendering fidelity and robustness (in progress)
 
 Goal: make the landscape result visibly solid and portable before expanding the seed/optimization complexity.

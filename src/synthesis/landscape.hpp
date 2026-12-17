@@ -9,6 +9,28 @@
 
 namespace seedlab::synthesis {
 
+inline constexpr std::uint32_t MAX_SPECTRAL_WAVES = 16;
+
+// One directional wave component in the spectral ocean table.
+struct WaveComponent {
+    float kx = 0.0f;        // k * direction.x
+    float kz = 0.0f;        // k * direction.z
+    float amplitude = 0.0f; // per-wave displacement amplitude
+    float omega = 0.0f;     // angular frequency from finite-depth dispersion
+    float phase = 0.0f;     // phase offset (radians)
+};
+
+struct WaveTable {
+    std::uint32_t count = 0;
+    WaveComponent waves[MAX_SPECTRAL_WAVES]{};
+};
+
+struct WaterSample {
+    float height = 0.0f;
+    float gradX = 0.0f;
+    float gradZ = 0.0f;
+};
+
 // Values derived once from a seed and shared by the CPU backend and the GPU uniform buffer.
 struct CompiledScene {
     core::Vec3 sunDirection{};
@@ -22,9 +44,10 @@ struct CompiledScene {
     float maxHeight = 20.0f;
     float time = 0.0f;
     int ecosystem = 0; // resolved palette id: 0 alpine, 1 tropical, 2 temperate, 3 volcanic
+    WaveTable waveTable;
 };
 
-// Mirror of Globals in shaders/common.slang (12 x vec4, 192 bytes).
+// Mirror of Globals in shaders/common.slang (16 x vec4, 256 bytes).
 struct SceneUniforms {
     float camPos[4];
     float camRight[4];
@@ -38,10 +61,12 @@ struct SceneUniforms {
     float terrainB[4];
     float cloudsA[4]; // enabled (0/1), coverage, scale, speed
     float cloudsB[4]; // height, opacity, water speed, reserved
+    float waterA[4];  // model id (0 flat, 1 spectral), wave count, amplitude, wavelength min
+    float waterB[4];  // wavelength max, wind direction degrees, spread degrees, depth
     float misc[4];
     std::uint32_t info[4];
 };
-static_assert(sizeof(SceneUniforms) == 224, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 256, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
                                          float time = 0.0f);
@@ -54,6 +79,10 @@ static_assert(sizeof(SceneUniforms) == 224, "SceneUniforms must stay in step wit
 [[nodiscard]] core::Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, float x, float z,
                                        float eps);
 [[nodiscard]] core::Vec3 skyColor(const seed::Seed& seed, const CompiledScene& scene, core::Vec3 direction);
+
+[[nodiscard]] WaveTable buildWaveTable(const seed::Seed& seed);
+// Analytic spectral water surface at (x, z) and its gradient, using scene.time.
+[[nodiscard]] WaterSample waterSurface(const seed::Seed& seed, const CompiledScene& scene, float x, float z);
 
 // Shading at continuous pixel coordinates (pixel edges at integer values), before tone mapping.
 [[nodiscard]] core::Vec3 shadeLinear(const seed::Seed& seed, const CompiledScene& scene, float pixelX, float pixelY,

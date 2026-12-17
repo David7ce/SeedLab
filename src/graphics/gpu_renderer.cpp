@@ -13,10 +13,13 @@ namespace seedlab::graphics {
 GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&device), shaderDir_(std::move(shaderDir)) {
     uniformBuffer_ = device_->buffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    waveBuffer_ = device_->buffer(512, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
-    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -28,9 +31,10 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     layoutInfo.pSetLayouts = &setLayout_;
     VK_CHECK(vkCreatePipelineLayout(device_->handle, &layoutInfo, nullptr, &pipelineLayout_));
 
-    const std::array<VkDescriptorPoolSize, 2> sizes{{
+    const std::array<VkDescriptorPoolSize, 3> sizes{{
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
     }};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
@@ -51,7 +55,15 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     uniformWrite.descriptorCount = 1;
     uniformWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     uniformWrite.pBufferInfo = &bufferInfo;
-    vkUpdateDescriptorSets(device_->handle, 1, &uniformWrite, 0, nullptr);
+    const VkDescriptorBufferInfo waveBufferInfo{waveBuffer_.handle, 0, 512};
+    VkWriteDescriptorSet waveWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    waveWrite.dstSet = descriptorSet_;
+    waveWrite.dstBinding = 2;
+    waveWrite.descriptorCount = 1;
+    waveWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    waveWrite.pBufferInfo = &waveBufferInfo;
+    const std::array<VkWriteDescriptorSet, 2> writes{uniformWrite, waveWrite};
+    vkUpdateDescriptorSets(device_->handle, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
     VkCommandPoolCreateInfo commandPoolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     commandPoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -126,6 +138,22 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
     const synthesis::SceneUniforms uniforms = synthesis::makeUniforms(seed, scene, width, height, samples);
     std::memcpy(uniformBuffer_.mapped, &uniforms, sizeof uniforms);
 
+    // Spectral ocean wave table (16 x 32-byte records), mirrored by StructuredBuffer<Wave> in Slang.
+    struct GpuWave {
+        float kx, kz, amplitude, omega, phase, pad0, pad1, pad2;
+    };
+    struct GpuWaveTable {
+        GpuWave waves[synthesis::MAX_SPECTRAL_WAVES];
+    };
+    static_assert(sizeof(GpuWaveTable) == 512);
+    GpuWaveTable waveGpu{};
+    const std::uint32_t waveCount = std::min(scene.waveTable.count, synthesis::MAX_SPECTRAL_WAVES);
+    for (std::uint32_t i = 0; i < waveCount; ++i) {
+        const auto& w = scene.waveTable.waves[i];
+        waveGpu.waves[i] = {w.kx, w.kz, w.amplitude, w.omega, w.phase, 0.0f, 0.0f, 0.0f};
+    }
+    std::memcpy(waveBuffer_.mapped, &waveGpu, sizeof waveGpu);
+
     VK_CHECK(vkResetCommandPool(device_->handle, commandPool_, 0));
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -199,6 +227,7 @@ void GpuRenderer::destroy() {
     vkDeviceWaitIdle(device_->handle);
     destroyTargets();
     device_->destroy(uniformBuffer_);
+    device_->destroy(waveBuffer_);
     if (pipeline_)
         vkDestroyPipeline(device_->handle, pipeline_, nullptr);
     if (queryPool_)

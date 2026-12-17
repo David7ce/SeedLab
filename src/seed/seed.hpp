@@ -13,8 +13,8 @@
 namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
-inline constexpr int VERSION = 3;
-inline constexpr int LEGACY_VERSION = 2;
+inline constexpr int VERSION = 4;
+inline constexpr int LEGACY_VERSION = 3;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -55,9 +55,23 @@ struct AtmosphereParams {
     core::Vec3 skyHorizon{0.72f, 0.80f, 0.90f};
 };
 
+// v4: deterministic spectral (sum-of-waves) ocean surface.
+// Deep/finite-depth dispersion: omega = sqrt(g * k * tanh(k * depth)).
+struct SpectralWaterParams {
+    std::uint32_t waves = 8;          // 1..16 directional wave components
+    float amplitude = 1.5f;           // maximum total surface displacement (world units)
+    float wavelengthMin = 12.0f;      // shortest wavelength (world units)
+    float wavelengthMax = 90.0f;      // longest wavelength (>= wavelengthMin)
+    float windDirectionDegrees = 200.0f; // mean travel direction (0 = +Z, 90 = +X)
+    float spreadDegrees = 35.0f;      // angular spread around wind direction
+    float depth = 30.0f;              // water depth for finite-depth dispersion
+};
+
 struct WaterParams {
     bool enabled = true;
     float level = 0.0f;
+    std::string model = "flat"; // "flat" (legacy ripple plane) | "spectral" (v4+)
+    SpectralWaterParams spectral;
 };
 
 // v3: temporal evolution and camera drift (used by video/preview; static renders use time 0).

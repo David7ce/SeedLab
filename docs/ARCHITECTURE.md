@@ -44,7 +44,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
                      |                                        |
              CPU reference path                      GPU path
    synthesis::compileScene + shadeSamplePixel  synthesis::compileScene + makeUniforms(..., samples)
-   samples x shadeLinear + one tone map        SceneUniforms (224 B UBO) + dispatch landscape.main.spv
+   samples x shadeLinear + one tone map        SceneUniforms (256 B UBO) + wave table + landscape.main.spv
    multi-threaded row striping                 samples x shadeLinear + one tone map per pixel
    RGBA8 Image                                 compute writes RGBA8 storage image (GENERAL layout)
                                                copy-image-to-buffer readback when requested
@@ -64,7 +64,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 - camera basis (`forward`, `right`, `up`), `tan(fov/2)` and aspect;
 - terrain height bounds `[minHeight, maxHeight]` used by both the CPU and GPU march.
 
-`makeUniforms` packs these into `SceneUniforms` (14 vectors of 4 x 32-bit words, 224 bytes), which is exactly
+`makeUniforms` packs these into `SceneUniforms` (16 vectors of 4 x 32-bit words, 256 bytes), which is exactly
 `Globals` in `shaders/common.slang`:
 
 | Uniform vector | xyz / rgb | w |
@@ -81,11 +81,15 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 | `terrainB` | ridge mix, warp, water level, water enabled (0/1) | |
 | `cloudsA` | clouds enabled (0/1), coverage, scale, speed | |
 | `cloudsB` | clouds height, opacity, water speed, reserved | |
+| `waterA` | water model id (0 flat, 1 spectral), wave count, amplitude, wavelength min | |
+| `waterB` | wavelength max, wind direction degrees, spread degrees, depth | |
 | `misc` | width, height, max steps, shadow steps | |
 | `info` | seed, octaves, AA samples, resolved ecosystem id (uints) | |
 
-The `static_assert(sizeof(SceneUniforms) == 224)` in `src/synthesis/landscape.hpp` guards the layout size; field
-semantics must be kept in step manually with `shaders/common.slang`. `compileScene` applies deterministic camera
+The `static_assert(sizeof(SceneUniforms) == 256)` in `src/synthesis/landscape.hpp` guards the layout size; field
+semantics must be kept in step manually with `shaders/common.slang`. Binding 2 is a storage buffer of up to 16
+`Wave` records (32 bytes each: `kx, kz, amplitude, omega, phase` + padding), filled by `GpuRenderer` from
+`CompiledScene::waveTable`. `compileScene` applies deterministic camera
 orbit sway for time `t` on the CPU before packing, so both backends use the same eye/basis values.
 
 ### Time, clouds and ecosystems (v3)
@@ -100,6 +104,17 @@ orbit sway for time `t` on the CPU before packing, so both backends use the same
   colours, and blends over the sky; sun glow/disk are attenuated by cloud coverage. The clear-sky path is kept
   verbatim when clouds are disabled. Because `skyColor` is also called by water reflection and fog, clouds appear
   in reflections; fog uses a nearly horizontal direction and does not sample the cloud plane.
+- **Spectral ocean (v4):** `water.model = "spectral"` builds `CompiledScene::waveTable` on the CPU
+  (`buildWaveTable`): `waves` (1..16) components from `hash1(seed + i*const + constant)` choose a log-uniform
+  wavelength in `[wavelength_min, wavelength_max]`, a direction around `wind_direction_degrees` with
+  `spread_degrees`, a phase, per-wave amplitude `amplitude / waves`, wave vector `k = 2π/λ` and angular frequency
+  `omega = sqrt(9.81 * k * tanh(k * depth))` (finite-depth dispersion). Both backends evaluate
+  `height = water.level + Σ amp·cos(kx·x + kz·z − omega·t + phase)` and analytic gradients (`waterSample` in
+  Slang, `waterSurface` in C++). Rays intersect the displaced surface with a damped fixed-point iteration (5 steps,
+  half-step damping) around the flat plane; shading uses the analytic normal instead of noise ripples. The model is
+  a pure function of `time`, deterministic, bounded by `water.level ± amplitude`; `amplitude = 0` is the flat
+  equilibrium invariant (level surface, zero gradient at every `t`). Legacy `flat` model keeps the old ripple path
+  verbatim. This is not a Navier–Stokes/shallow-water solver yet (roadmap physics track).
 - **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
   grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent
   in `Globals.info.w`; `synthesis::ecosystemPalette` and Slang `ecosystemPalette` mirror the table case by case.
@@ -156,7 +171,8 @@ samples vs 16-sample reference: MAE 3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/3
   `shadeSamplePixel` (samples × `shadeLinear`, one tone map); results are independent of thread count. Time is
   steady-clock wall time around the whole render.
 - **GPU:** creates one headless `graphics::Device` and one `graphics::GpuRenderer` at session construction.
-  `GpuRenderer` owns a descriptor set layout (binding 0 uniform buffer, binding 1 storage image), compute pipeline,
+  `GpuRenderer` owns a descriptor set layout (binding 0 uniform buffer, binding 1 storage image, binding 2 wave
+  storage buffer), compute pipeline,
   command pool/buffer, fence, query pool (2 timestamps when supported), 256-byte host-visible UBO, RGBA8 storage
   target (`STORAGE | TRANSFER_SRC`) and host-visible readback buffer. Each `render` uploads uniforms, records one
   dispatch (`ceil(w/8) × ceil(h/8) × 1`), writes timestamps before/after dispatch with `ALL_COMMANDS` stage,
@@ -189,16 +205,16 @@ as unmeasured.
 
 - `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
   rejection, `\u` escapes, nesting limit).
-- `src/seed/seed.*` holds the versioned structs. Current format version is 3; legacy v2 seeds load with static
-  defaults for the v3 sections (clouds disabled, alpine palette, no sway/water speed) and canonicalize without
-  those sections; v1 seeds load as `execution.samples = 1` without the v3 sections. Older-version seeds containing
-  newer sections/fields are rejected. The loader requires every v3 field except `description`; unknown fields,
+- `src/seed/seed.*` holds the versioned structs. Current format version is 4; legacy v2/v3 seeds load with static
+  defaults for newer sections (v3 clouds/animation/ecosystem, v4 flat water model) and canonicalize without those
+  sections; v1 seeds load as `execution.samples = 1` without samples/v3/v4 sections. Older-version seeds
+  containing newer sections/fields are rejected. The loader requires every v3 field except `description`; unknown fields,
   wrong types, non-integers for integer fields, and out-of-range values produce explicit error strings with field
   paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
 - `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
   `prettyJson` is for humans and preserving best candidates. `seed::Seed` carries an `execution` section (backend,
-  max steps, shadow steps, samples for v2+, render scale) plus v3 `animation`, `clouds` and `ecosystem`, all part
-  of the seed id when present for that version.
+  max steps, shadow steps, samples for v2+, render scale), v3 `animation`/`clouds`/`ecosystem`, and v4 water
+  `model`/`spectral`, all part of the seed id when present for that version.
 
 ## Optimization layer
 
@@ -219,10 +235,11 @@ as unmeasured.
 | --- | --- | --- |
 | `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
 | `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), invalid seeds rejected with field errors |
-| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, resolution and sample rules, backend parsing |
+| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), resolution/sample rules, backend parsing |
 | `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
 | `backend-cpu-gpu-match` | `tests/backend_check.cpp` | lake v2 seed at 128×72: renders with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU |
-| `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, animated water, auto ecosystem) |
+| `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, flat water, auto ecosystem) |
+| `backend-cpu-gpu-swell` | `tests/backend_check.cpp` | same check on the swell v4 seed (spectral ocean waves + clouds + auto ecosystem) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
 
 ### Video and live preview frontends

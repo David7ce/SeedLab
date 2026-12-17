@@ -52,7 +52,7 @@ and is not part of benchmarks.
 **Decision.** Implement the landscape model once in C++ (`synthesis::landscape.cpp`) and mirror it in
 `shaders/landscape.slang`, using the same PCG hash (`pcgHash`), lattice hash (`hash2`), quintic value noise, fBm
 loop, adaptive march, shading order, ACES fit and gamma. Both consume the same compiled scene values; the CPU
-packs uniforms identically (`SceneUniforms` ↔ `Globals`, 224 bytes since D15; 192 before). A CTest executable
+packs uniforms identically (`SceneUniforms` ↔ `Globals`, 256 bytes since D17; 224 in D15, 192 before). A CTest executable
 renders 128×72 on both
 backends and enforces tolerance.
 
@@ -189,10 +189,10 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 ## D13 — Build and test workflow
 
 **Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
-renders the sample seed. Tests are standalone executables with no test framework. CTest registers seven tests
+renders the sample seed. Tests are standalone executables with no test framework. CTest registers eight tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
-`backend-cpu-gpu-coast`, `aa-quality-check`); backend tests exit 77 to request skip when no Vulkan device is
-available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
+`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `aa-quality-check`); backend tests exit 77 to request skip when
+no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
 **Why.** Minimizes dependencies and keeps tests fast (total run ≈0.5 s on the reference machine) and readable.
@@ -266,8 +266,8 @@ details and limitations are in `docs/BENCHMARKS.md`, `docs/ARCHITECTURE.md`, `do
 message explains how to pass `--ffmpeg`); video has no audio and rounds odd dimensions down to even for yuv420p.
 Clouds are a 2D layer (not volumetric); water is still a flat reflective plane. `preview` re-renders each frame
 for animated seeds (cost scales with window pixels/samples). Changing `seed` changes both terrain and auto
-ecosystem, so high-fidelity comparisons must fix both. `SceneUniforms` is now 224 bytes and `Globals` must be
-updated together (static_assert). Future animation/temporal AA should extend `time` semantics and seed v4+ with
+ecosystem, so high-fidelity comparisons must fix both. `SceneUniforms` grew to 224 bytes in D15 (now 256 since
+D17) and `Globals` must be updated together (static_assert). Future animation/temporal AA should extend `time` semantics and seed v4+ with
 the same compatibility discipline.
 
 ## D16 — Regenerable tool/dependency cache outside the synced repo tree
@@ -292,6 +292,37 @@ into the cache; offline builds require a pre-populated `SEEDLAB_CACHE_DIR`). The
 longer at `tools/VulkanSDK/Bin`; docs use the cache path. Cache size is ~170 MiB minimum, ~1.5 GiB with validation
 layers and FetchContent builds. If a future tool cannot be fetched from a pinned URL, it will need an explicit
 cache/bootstrap entry; do not commit binaries into the repo.
+
+## D17 — Physics/math track; spectral ocean via sum-of-waves (seed v4)
+
+**Decision.** Treat physics and mathematics as a capability map/roadmap track rather than a universal simulator
+(see `docs/ROADMAP.md`). First implementation step: add `water.model` (`flat` legacy | `spectral`) plus
+`water.spectral` in seed **v4**, using a deterministic sum of 1–16 directional sine waves with log-uniform
+wavelengths, angular spread around wind, per-wave amplitude `amplitude/waves`, and finite-depth dispersion
+`omega = sqrt(9.81·k·tanh(k·depth))`. `buildWaveTable` generates the table on the CPU from `hash1(seed + i·const +
+constant)`; CPU shading uses it directly and the GPU receives it in a 512-byte storage buffer (binding 2,
+`StructuredBuffer<Wave>`, 16 × 32 B). `SceneUniforms` grows to 16 vec4 = 256 B (`waterA`/`waterB`). Rays intersect
+the displaced surface with a damped fixed-point iteration (5 steps, 0.5 damping) and shade with analytic normals
+(`waterSample` / `waterSurface`). `flat` water keeps the old ripple path verbatim and legacy v1–v3 seeds keep
+identical canonical bytes/hashes. Invariants are tested: amplitude 0 ⇒ flat at `water.level` with zero gradient
+for all t; displacement bounded by ±amplitude; deterministic wave table; CPU/GPU agreement.
+
+**Why.** Waves are the most relevant physics block for the landscape domain and a closed-form spectral ocean is
+pure `f(seed, t)`: cheap, deterministic, streamable to video/preview, and keeps the existing CPU reference/GPU
+mirroring discipline without introducing stateful PDE replay yet. It validates the physics track with an
+inspectable model and gives a concrete invariant (flat equilibrium with zero forcing) before tackling a solver
+with state.
+
+**Measured results.** Swell v4 at 1280×720, 2 AA, 30 frames: wall 8.897 ms / GPU 8.740 ms mean (p95 11.60 ms),
+103.59 MPix/s, 7.9 MiB process VRAM; vs flat coast v3 8.16 ms wall. CPU/GPU check at 128×72: MAE 0.0316/255,
+PSNR 63.13 dB. Legacy lake/coast hashes unchanged (3f38e410…, ef54fe15…). Seed `swell.seed.json` id `fab22c99…`.
+
+**Consequences.** This is a visual/kinematic sum-of-waves model, not Navier–Stokes or shallow water: no mass or
+momentum conservation, no breaking waves/wet-dry shore coupling, and the surface is still intersected
+approximately. Next physics phase (roadmap): deterministic 2D shallow-water solver with fixed-step state/replay,
+hydrostatic equilibrium/mass-conservation/CFL/convergence tests; then water optics (refraction/Beer–Lambert) and
+later thermodynamics/volumetrics; electromagnetism deferred. Avoid implementing physics subjects without a
+concrete seed operation, test invariant and benchmark.
 
 ## Open questions / revisit triggers
 

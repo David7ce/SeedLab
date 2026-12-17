@@ -1,13 +1,16 @@
-# Seed Format v3 (`seedlab.seed`)
+# Seed Format v4 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 3 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v2 it adds:
+A seed describes a computational process, not the resulting image. Version 4 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v3 it adds the `water.model` selector and `water.spectral` block
+for the deterministic spectral ocean (sum of directional waves with finite-depth dispersion).
+
+Version 3 added:
 
 - `animation`: duration, fps, deterministic camera orbit sway and water advection speed;
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Version 1 and 2 seeds remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1, 2 and 3 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -81,6 +84,25 @@ The checked-in coastal seed is [`seeds/coast.seed.json`](../seeds/coast.seed.jso
 The checked-in lake seed [`seeds/landscape.seed.json`](../seeds/landscape.seed.json) is a valid **v2** seed (no
 animation/clouds/ecosystem sections, 4 AA samples) and remains supported unchanged.
 
+The checked-in v4 spectral ocean seed is [`seeds/swell.seed.json`](../seeds/swell.seed.json); its water block is:
+
+```json
+"water": {
+  "enabled": true,
+  "level": 15.5,
+  "model": "spectral",
+  "spectral": {
+    "waves": 12,
+    "amplitude": 1.8,
+    "wavelength_min": 10,
+    "wavelength_max": 90,
+    "wind_direction_degrees": 190,
+    "spread_degrees": 40,
+    "depth": 35
+  }
+}
+```
+
 ## Field reference
 
 All fields are required except `description`. Unknown fields anywhere in the document are errors. Input field
@@ -91,7 +113,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`, `2` or `3` | format version; unsupported versions rejected |
+| `version` | integer | `1`, `2`, `3` or `4` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -193,6 +215,8 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
 
 - Always: format, version, id, description, domain, seed, resolution, camera, sun, terrain, atmosphere, water.
 - v3 only (after water): `animation`, `clouds`, `ecosystem` (with fields in the order of the tables/examples).
+- v4 water: inside `water` for version ≥ 4, after `enabled`/`level`: `model` and `spectral` with fields in the
+  order waves, amplitude, wavelength_min, wavelength_max, wind_direction_degrees, spread_degrees, depth.
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -211,17 +235,44 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `version` (only 1, 2, 3), `domain`, backend, or ecosystem type.
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–4);
+- bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
+- missing required fields (including v3 sections in v1/v2, samples in v1, or v4 water model/spectral in older
+  versions where those fields are unknown).
+
+### Water model and spectral ocean (v4 only)
+
+| Field | Type | Valid range | Meaning |
+| --- | --- | --- | --- |
+| `water.model` | string | `"flat"` or `"spectral"` | `flat` = legacy noise-ripple plane; `spectral` = sum-of-waves ocean |
+| `water.spectral.waves` | integer | 1..16 | number of directional wave components |
+| `water.spectral.amplitude` | float | 0..20 | total maximum displacement (each wave gets `amplitude / waves`); 0 = flat equilibrium |
+| `water.spectral.wavelength_min` | float | 0.5..500 | shortest wavelength (world units) |
+| `water.spectral.wavelength_max` | float | 0.5..2000, ≥ min | longest wavelength; wavelengths are log-uniform between min and max |
+| `water.spectral.wind_direction_degrees` | float | finite | mean travel direction (0 = +Z, 90 = +X) |
+| `water.spectral.spread_degrees` | float | 0..180 | angular spread around wind direction |
+| `water.spectral.depth` | float | 0.5..500 | water depth for finite-depth dispersion |
+
+Wave components are generated deterministically from `seed` and index with `hash1(seed + i·const + constant)`
+(see `buildWaveTable` in `src/synthesis/landscape.cpp` and `README`/`BENCHMARKS` for the seed sample). For each
+wave: `k = 2π/λ`, direction around wind, dispersion `omega = sqrt(9.81·k·tanh(k·depth))`, phase in `[0, 2π)`.
+Surface: `height(x,z,t) = level + Σ amp·cos(kx·x + kz·z - omega·t + phase)` with analytic gradient; both CPU and
+GPU evaluate the same wave table (GPU receives it in binding 2, `StructuredBuffer<Wave>`). `amplitude = 0` is the
+equilibrium invariant: flat surface at `water.level`, zero gradient for all `t`. Displacement is bounded by
+`level ± amplitude`. v4 requires the `spectral` block even when `model = "flat"` (ignored by the flat renderer).
 
 ## Versioning policy
 
-- Current version is `3`; supported versions are `1`, `2`, `3`.
+- Current version is `4`; supported versions are `1`, `2`, `3`, `4`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
   (camera sway 0, water speed 0, clouds disabled, alpine palette) and canonical v2 omits the new sections, keeping
   their ids. A v2 seed containing v3 sections is rejected as an unknown field. No automatic v2→v3 rewrite is
   performed; copy/migrate explicitly when you want the new features.
+- **v3 → v4:** adds required `water.model` and `water.spectral`. v1/v2/v3 seeds load with `model = "flat"` and
+  default spectral params (unused) and canonical v1/v2/v3 omit the v4 water fields, keeping their ids. An older
+  seed containing `water.model` or `water.spectral` is rejected as an unknown field; copy/migrate explicitly.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

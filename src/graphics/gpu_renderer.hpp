@@ -52,6 +52,7 @@ private:
     VkQueryPool queryPool_ = VK_NULL_HANDLE;
 
     Buffer uniformBuffer_;
+    Buffer waveBuffer_;
     Buffer readbackBuffer_;
     Image target_;
     std::uint32_t targetWidth_ = 0;

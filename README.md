@@ -8,11 +8,11 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v3**; v1/v2 seeds remain loadable) with validation, canonical serialization and a
-  SHA-256 seed identifier.
+- A versioned JSON seed format (**v4**; v1/v2/v3 seeds remain loadable) with validation, canonical serialization
+  and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
-  ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat reflective ocean/lake water, procedural
-  clouds and ecosystem palettes.
+  ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
+ocean water with finite-depth dispersion (v4)**, procedural clouds and ecosystem palettes.
 - Temporal evolution: deterministic camera orbit sway, animated water ripples and drifting clouds driven by a
   simulation time `t` (`--time`).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
@@ -85,12 +85,14 @@ build\seedlab.exe validate seeds\landscape.seed.json
 
 # Static renders (GPU default; --backend cpu for reference)
 build\seedlab.exe render seeds\coast.seed.json --output coast.png
-build\seedlab.exe render seeds\coast.seed.json --time 3.5 --output coast_t3.png
+build\seedlab.exe render seeds\swell.seed.json --output swell.png
+build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
 
 # Benchmark
 build\seedlab.exe benchmark seeds\coast.seed.json
+build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\coast.seed.json --samples 1 --warmup 5 --frames 30 --json build\bench.json
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 --height 360 --frames 3
 
@@ -115,7 +117,12 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
-- [`seeds/coast.seed.json`](seeds/coast.seed.json) — **v3 coast scene**: coastal mountain range over an ocean,
+- [`seeds/swell.seed.json`](seeds/swell.seed.json) — **v4 spectral ocean**: same coastal mountain range and auto
+  ecosystem, now with `water.model: "spectral"` (12 directional waves, 1.8 world-unit amplitude, wavelengths
+  10–90, finite-depth dispersion `omega = sqrt(g·k·tanh(k·depth))`, wind 190°, spread 40°). Seed id
+  `fab22c99a9862eae8c7031653a18d93f268e3ee31d941974edcbb2aa4abc5b64`; rendered still `swell.png` hash
+  `ab686d20e84853d9d4ba31556b115f3ec822705e266959d11036bfd4083893cb`.
+- [`seeds/coast.seed.json`](seeds/coast.seed.json) — **v3 coast scene** (flat legacy water): coastal mountain range over an ocean,
   low sun, animated procedural clouds, drifting water ripples, slow camera orbit and `"ecosystem": "auto"`
   (randomly chosen deterministic palette; seed 20 resolves to tropical). Seed id
   `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448`; rendered still `coast.png` (1280×720,
@@ -144,10 +151,12 @@ quit. Static v2 seeds simply show the still frame and update on key edits. Shade
   image bytes (`benchmark` verifies by double render + hash; `video` frames are pure functions of `t`).
 - CPU and GPU agree closely but not byte-identically due to floating-point rounding: measured 128×72
   `backend-check` with the coast seed (clouds, water motion, auto ecosystem): MAE 0.0312/255, RMSE 0.1768/255,
-  PSNR 63.18 dB; landscape v2 seed (4 samples): MAE 0.0288/255, PSNR 63.29 dB. The cross-backend tests
-  (`backend-cpu-gpu-match`, `backend-cpu-gpu-coast`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB.
-- Seed format v3 adds required `animation`/`clouds`/`ecosystem`; v1/v2 seeds load unchanged with static defaults
-  (no clouds, alpine palette, one sample for v1, four for v2) and keep their canonical bytes/ids.
+  PSNR 63.18 dB; swell v4 spectral ocean: MAE 0.0316/255, RMSE 0.1779/255, PSNR 63.13 dB; landscape v2 seed
+  (4 samples): MAE 0.0288/255, PSNR 63.29 dB. The cross-backend tests (`backend-cpu-gpu-match`,
+  `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB.
+- Seed format v4 adds `water.model` plus `water.spectral` (waves, amplitude, wavelength range, wind, spread,
+  depth) for the spectral ocean; the flat model is unchanged and `amplitude = 0` is the equilibrium flat-surface
+  invariant. v1/v2/v3 seeds load unchanged with legacy flat water and keep their canonical bytes/ids.
 - AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
   PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
 
@@ -155,6 +164,7 @@ quit. Static v2 seeds simply show the still frame and update on key edits. Shade
 
 | Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
+| Swell v4 spectral ocean, 1280x720, 2 samples (30 frames) | 8.90 ms | 8.74 ms | 11.60 ms | 103.59 MPix/s | 7.9 MiB |
 | Coast v3, 1280×720, 2 samples (30 frames) | 8.16 ms | 8.01 ms | 10.76 ms | 112.98 MPix/s | 8.1 MiB |
 | Landscape v2, 1280×720, 4 samples (60 frames) | 18.87 ms | 18.70 ms | 20.34 ms | 48.84 MPix/s | 9.8 MiB |
 | Landscape v2, 1280×720, 1 sample (60 frames) | 4.64 ms | 4.50 ms | 5.13 ms | 198.79 MPix/s | 9.8 MiB |
@@ -167,7 +177,8 @@ Full methodology, memory figures, backend agreement, experiment results and opti
 ## Project layout
 
 ```
-seeds/coast.seed.json           v3 sample: coast mountains, ocean, sun, clouds, animation, auto ecosystem
+seeds/swell.seed.json           v4 sample: coast + spectral ocean (sum of waves, finite-depth dispersion)
+seeds/coast.seed.json           v3 sample: coast mountains, flat ocean, clouds, animation, auto ecosystem
 seeds/landscape.seed.json       v2 sample legacy: alpine lake, 4 AA samples
 shaders/common.slang            shared Globals layout (224 B) + deterministic hashes/noise
 shaders/landscape.slang         GPU compute shader (mirrors CPU reference math)
@@ -187,9 +198,11 @@ experiments/run/                generated example experiment (ignored by git)
 
 ## Known limitations
 
-- Animation is time-parametric procedural motion (camera sway, cloud drift, water advection), not a full fluid or
-  weather simulation; there is no motion blur or temporal AA accumulation (spatial AA only). The fixed landscape v2
-  seed remains static by design; coast v3 is animated.
+- Water has two models: legacy flat procedural ripples (lake v2 / coast v3, no mass/momentum conservation) and the
+  v4 spectral ocean (sum of 1–16 directional waves with finite-depth dispersion, pure function of time, no full
+  PDE/shallow-water solver yet). Animation is time-parametric motion (camera sway, cloud drift, water advection or
+  spectral waves), not a full fluid or weather simulation; there is no motion blur or temporal AA accumulation
+  (spatial AA only). The fixed landscape v2 seed remains static by design.
 - Spatial AA costs nearly linearly with sample count (~4× at 4 samples at 720p); grazing silhouettes can still
   show crest skipping within a single sample.
 - The CPU reference is single-threaded per pixel, includes AA/cloud work, and is much slower than the GPU

@@ -88,6 +88,7 @@ void testSceneCompile(const seed::Seed& sample) {
     CHECK(u.info[3] == 0); // alpine palette for legacy v2
     CHECK(u.camFwd[3] == 0.0f);
     CHECK(u.cloudsA[0] == 0.0f); // clouds disabled by default for legacy v2
+    CHECK(u.waterA[0] == 0.0f); // flat legacy water model
     CHECK(near(u.misc[0], 1280.0f) && near(u.misc[1], 720.0f));
     CHECK(near(u.misc[2], static_cast<float>(sample.execution.maxSteps)));
     CHECK(near(u.misc[3], static_cast<float>(sample.execution.shadowSteps)));
@@ -218,6 +219,69 @@ void testCoastDynamics() {
     CHECK(a0.report.time == 0.0f && a2.report.time == 2.0f);
 }
 
+void testSpectralWater() {
+    using namespace seedlab;
+    const std::filesystem::path swellPath = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "swell.seed.json";
+    const seed::LoadResult loaded = seed::loadSeedFile(swellPath);
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& swell = *loaded.seed;
+    const auto scene = synthesis::compileScene(swell, 1280, 720, 0.0f);
+    CHECK(scene.waveTable.count == 12);
+    const auto sceneT = synthesis::compileScene(swell, 1280, 720, 2.0f);
+    CHECK(sceneT.waveTable.count == 12);
+
+    // Determinism and bounded displacement: sum of component amplitudes <= configured amplitude.
+    const auto a = synthesis::waterSurface(swell, scene, 12.5f, -4.25f);
+    const auto b = synthesis::waterSurface(swell, scene, 12.5f, -4.25f);
+    CHECK(a.height == b.height && a.gradX == b.gradX && a.gradZ == b.gradZ);
+    CHECK(a.height >= swell.water.level - swell.water.spectral.amplitude - 1e-4f);
+    CHECK(a.height <= swell.water.level + swell.water.spectral.amplitude + 1e-4f);
+    bool finite = true;
+    for (int i = 0; i < 64; ++i) {
+        const auto s = synthesis::waterSurface(swell, scene, static_cast<float>(i) * 3.1f - 40.0f,
+                                               static_cast<float>(i) * -2.3f + 15.0f);
+        finite = finite && std::isfinite(s.height) && std::isfinite(s.gradX) && std::isfinite(s.gradZ);
+        finite = finite && std::fabs(s.height - swell.water.level) <= swell.water.spectral.amplitude + 1e-3f;
+    }
+    CHECK(finite);
+    const auto moved = synthesis::waterSurface(swell, sceneT, 12.5f, -4.25f);
+    CHECK(moved.height != a.height); // waves evolve with time
+
+    // Equilibrium invariant: zero amplitude => flat surface at water.level and zero gradient for all t.
+    seed::Seed calm = swell;
+    calm.water.spectral.amplitude = 0.0f;
+    const auto calmScene0 = synthesis::compileScene(calm, 320, 180, 0.0f);
+    const auto calmSceneT = synthesis::compileScene(calm, 320, 180, 7.5f);
+    bool flat = true;
+    for (int i = 0; i < 25; ++i) {
+        const auto c0 = synthesis::waterSurface(calm, calmScene0, static_cast<float>(i) * 7.0f, static_cast<float>(i) * -3.0f);
+        const auto ct = synthesis::waterSurface(calm, calmSceneT, static_cast<float>(i) * 7.0f, static_cast<float>(i) * -3.0f);
+        flat = flat && c0.height == calm.water.level && ct.height == calm.water.level;
+        flat = flat && c0.gradX == 0.0f && c0.gradZ == 0.0f && ct.gradX == 0.0f && ct.gradZ == 0.0f;
+    }
+    CHECK(flat);
+
+    const auto u = synthesis::makeUniforms(swell, scene, 1280, 720, 2);
+    CHECK(u.waterA[0] == 1.0f); // spectral model id
+    CHECK(u.waterA[1] == 12.0f); // wave count
+    CHECK(near(u.waterA[2], swell.water.spectral.amplitude));
+    CHECK(near(u.waterB[3], swell.water.spectral.depth));
+
+    // CPU render is deterministic and changes with time.
+    runtime::RenderOptions options;
+    options.width = 32;
+    options.height = 18;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.0f;
+    const auto r0 = runtime::renderCpu(swell, options);
+    CHECK(r0.image.rgba == runtime::renderCpu(swell, options).image.rgba);
+    options.time = 2.0f;
+    CHECK(r0.image.rgba != runtime::renderCpu(swell, options).image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -234,6 +298,7 @@ int main() {
     testSceneCompile(seed);
     testPixelAndCpu(seed);
     testCoastDynamics();
+    testSpectralWater();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

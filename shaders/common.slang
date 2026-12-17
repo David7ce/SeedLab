@@ -15,12 +15,27 @@ public struct Globals
     public float4 terrainB;   // ridge mix, warp, water level, water enabled
     public float4 cloudsA;    // clouds enabled, coverage, scale, speed
     public float4 cloudsB;    // clouds height, opacity, water speed, reserved
+    public float4 waterA;     // water model (0 flat/1 spectral), wave count, amplitude, wavelength min
+    public float4 waterB;     // wavelength max, wind direction deg, spread deg, depth
     public float4 misc;       // width, height, max steps, shadow steps
     public uint4 info;        // seed, octaves, AA samples, ecosystem id
 };
 
+public struct Wave
+{
+    public float kx;
+    public float kz;
+    public float amplitude;
+    public float omega;
+    public float phase;
+    public float pad0;
+    public float pad1;
+    public float pad2;
+};
+
 [[vk::binding(0)]] public ConstantBuffer<Globals> G;
 [[vk::binding(1)]] public RWTexture2D<float4> outputImage;
+[[vk::binding(2)]] public StructuredBuffer<Wave> waves;
 
 public uint pcg(uint v)
 {

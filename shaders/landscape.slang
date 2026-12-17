@@ -234,20 +234,48 @@ float3 shadeTerrain(float3 p, float maxHeight)
     return albedo * (ambient + direct);
 }
 
+// Spectral water sample: height and surface gradient (d/dx, d/dz).
+float3 waterSample(float x, float z)
+{
+    float3 result = float3(G.terrainB.z, 0.0, 0.0);
+    uint count = uint(G.waterA.y + 0.5);
+    float t = G.camFwd.w;
+    for (uint i = 0; i < count; ++i)
+    {
+        Wave w = waves[i];
+        float theta = w.kx * x + w.kz * z - w.omega * t + w.phase;
+        float s = sin(theta);
+        float c = cos(theta);
+        result.x += w.amplitude * c;
+        result.y -= w.amplitude * w.kx * s;
+        result.z -= w.amplitude * w.kz * s;
+    }
+    return result;
+}
+
 float3 shadeWater(float3 p, float3 rd)
 {
     uint seed = G.info.x;
     float3 grass, rock, snow, shore, deepWater, reflectionTint;
     float snowLineFactor;
     ecosystemPalette(G.info.w, grass, rock, snow, shore, deepWater, reflectionTint, snowLineFactor);
-    float rippleScale = 0.35;
-    float animate = G.camFwd.w * G.cloudsB.z;
-    float px = p.x + animate * 2.0;
-    float pz = p.z - animate * 1.1;
-    float n0 = valueNoise(px * rippleScale, pz * rippleScale, seed + 91u);
-    float nx = valueNoise((px + 0.5) * rippleScale, pz * rippleScale, seed + 91u) - n0;
-    float nz = valueNoise(px * rippleScale, (pz + 0.5) * rippleScale, seed + 91u) - n0;
-    float3 wn = normalize(float3(-nx * 2.0, 1.0, -nz * 2.0));
+    float3 wn;
+    if (G.waterA.x > 0.5)
+    {
+        float3 ws = waterSample(p.x, p.z);
+        wn = normalize(float3(-ws.y, 1.0, -ws.z));
+    }
+    else
+    {
+        float rippleScale = 0.35;
+        float animate = G.camFwd.w * G.cloudsB.z;
+        float px = p.x + animate * 2.0;
+        float pz = p.z - animate * 1.1;
+        float n0 = valueNoise(px * rippleScale, pz * rippleScale, seed + 91u);
+        float nx = valueNoise((px + 0.5) * rippleScale, pz * rippleScale, seed + 91u) - n0;
+        float nz = valueNoise(px * rippleScale, (pz + 0.5) * rippleScale, seed + 91u) - n0;
+        wn = normalize(float3(-nx * 2.0, 1.0, -nz * 2.0));
+    }
 
     float dn = dot(rd, wn);
     float3 reflDir = rd - wn * (2.0 * dn);
@@ -389,7 +417,24 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     bool waterHit = false;
     if (G.terrainB.w > 0.5 && rd.y < -1e-6)
     {
-        float tw = (G.terrainB.z - ro.y) / rd.y;
+        float tw;
+        if (G.waterA.x > 0.5)
+        {
+            tw = (G.terrainB.z - ro.y) / rd.y;
+            for (int iteration = 0; iteration < 5; ++iteration)
+            {
+                float3 q = ro + rd * tw;
+                float h = waterSample(q.x, q.z).x;
+                float next = (h - ro.y) / rd.y;
+                tw = 0.5 * tw + 0.5 * next;
+                if (!(tw > 0.01) || tw > MAX_RAY_DISTANCE)
+                    break;
+            }
+        }
+        else
+        {
+            tw = (G.terrainB.z - ro.y) / rd.y;
+        }
         if (tw > 0.0 && tw < MAX_RAY_DISTANCE)
         {
             tWater = tw;

@@ -126,14 +126,20 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
 
 Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
     const EcosystemPalette palette = ecosystemPalette(cs.ecosystem);
-    const float rippleScale = 0.35f;
-    const float animate = cs.time * s.animation.waterSpeed;
-    const float px = p.x + animate * 2.0f;
-    const float pz = p.z - animate * 1.1f;
-    const float n0 = valueNoise(px * rippleScale, pz * rippleScale, s.seed + 91u);
-    const float nx = valueNoise((px + 0.5f) * rippleScale, pz * rippleScale, s.seed + 91u) - n0;
-    const float nz = valueNoise(px * rippleScale, (pz + 0.5f) * rippleScale, s.seed + 91u) - n0;
-    const Vec3 wn = core::normalize(Vec3{-nx * 2.0f, 1.0f, -nz * 2.0f});
+    Vec3 wn;
+    if (s.water.model == "spectral") {
+        const WaterSample ws = waterSurface(s, cs, p.x, p.z);
+        wn = core::normalize(Vec3{-ws.gradX, 1.0f, -ws.gradZ});
+    } else {
+        const float rippleScale = 0.35f;
+        const float animate = cs.time * s.animation.waterSpeed;
+        const float px = p.x + animate * 2.0f;
+        const float pz = p.z - animate * 1.1f;
+        const float n0 = valueNoise(px * rippleScale, pz * rippleScale, s.seed + 91u);
+        const float nx = valueNoise((px + 0.5f) * rippleScale, pz * rippleScale, s.seed + 91u) - n0;
+        const float nz = valueNoise(px * rippleScale, (pz + 0.5f) * rippleScale, s.seed + 91u) - n0;
+        wn = core::normalize(Vec3{-nx * 2.0f, 1.0f, -nz * 2.0f});
+    }
 
     const float dn = core::dot(rd, wn);
     Vec3 reflDir = rd - wn * (2.0f * dn);
@@ -297,6 +303,7 @@ CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32
     scene.maxHeight = 0.65f * s.terrain.amplitude + 0.01f;
     scene.time = time;
     scene.ecosystem = resolveEcosystem(s.ecosystem, s.seed);
+    scene.waveTable = buildWaveTable(s);
     return scene;
 }
 
@@ -333,6 +340,15 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.cloudsB[1] = s.clouds.opacity;
     u.cloudsB[2] = s.animation.waterSpeed;
     u.cloudsB[3] = 0.0f;
+    const bool spectral = s.water.model == "spectral";
+    u.waterA[0] = spectral ? 1.0f : 0.0f;
+    u.waterA[1] = static_cast<float>(scene.waveTable.count);
+    u.waterA[2] = s.water.spectral.amplitude;
+    u.waterA[3] = s.water.spectral.wavelengthMin;
+    u.waterB[0] = s.water.spectral.wavelengthMax;
+    u.waterB[1] = s.water.spectral.windDirectionDegrees;
+    u.waterB[2] = s.water.spectral.spreadDegrees;
+    u.waterB[3] = s.water.spectral.depth;
     u.misc[0] = static_cast<float>(width);
     u.misc[1] = static_cast<float>(height);
     u.misc[2] = static_cast<float>(s.execution.maxSteps);
@@ -342,6 +358,48 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.info[2] = samples;
     u.info[3] = static_cast<std::uint32_t>(scene.ecosystem);
     return u;
+}
+
+WaveTable buildWaveTable(const seed::Seed& s) {
+    WaveTable table;
+    if (s.water.model != "spectral")
+        return table;
+    const auto& spec = s.water.spectral;
+    const std::uint32_t count = std::clamp(spec.waves, 1u, MAX_SPECTRAL_WAVES);
+    table.count = count;
+    const float wind = core::radians(spec.windDirectionDegrees);
+    const float spread = core::radians(spec.spreadDegrees);
+    const float wavelengthRatio = spec.wavelengthMax / spec.wavelengthMin;
+    const float amplitudePerWave = spec.amplitude / static_cast<float>(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const float a = core::hash1(s.seed + i * 0x9e3779b9u + 101u);
+        const float b = core::hash1(s.seed + i * 0x85ebca6bu + 211u);
+        const float c = core::hash1(s.seed + i * 0xc2b2ae35u + 307u);
+        const float wavelength = spec.wavelengthMin * std::pow(wavelengthRatio, a);
+        const float angle = wind + (b - 0.5f) * spread;
+        const float dirX = std::sin(angle);
+        const float dirZ = std::cos(angle);
+        const float k = 2.0f * core::PI / wavelength;
+        const float omega = std::sqrt(9.81f * k * std::tanh(k * spec.depth));
+        table.waves[i] = {k * dirX, k * dirZ, amplitudePerWave, omega, c * 2.0f * core::PI};
+    }
+    return table;
+}
+
+WaterSample waterSurface(const seed::Seed& s, const CompiledScene& scene, float x, float z) {
+    WaterSample sample;
+    sample.height = s.water.level;
+    const WaveTable& table = scene.waveTable;
+    for (std::uint32_t i = 0; i < table.count; ++i) {
+        const WaveComponent& w = table.waves[i];
+        const float theta = w.kx * x + w.kz * z - w.omega * scene.time + w.phase;
+        const float sine = std::sin(theta);
+        const float cosine = std::cos(theta);
+        sample.height += w.amplitude * cosine;
+        sample.gradX -= w.amplitude * w.kx * sine;
+        sample.gradZ -= w.amplitude * w.kz * sine;
+    }
+    return sample;
 }
 
 float valueNoise(float x, float z, std::uint32_t noiseSeed) {
@@ -458,10 +516,27 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
     float tWater = 1e30f;
     bool waterHit = false;
     if (s.water.enabled && rd.y < -1e-6f) {
-        const float tw = (s.water.level - ro.y) / rd.y;
-        if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
-            tWater = tw;
-            waterHit = true;
+        if (s.water.model == "spectral") {
+            // Fixed-point intersection with the displaced surface, damped for grazing rays.
+            float tw = (s.water.level - ro.y) / rd.y;
+            for (int iteration = 0; iteration < 5; ++iteration) {
+                const Vec3 q = ro + rd * tw;
+                const float h = waterSurface(s, scene, q.x, q.z).height;
+                const float next = (h - ro.y) / rd.y;
+                tw = 0.5f * tw + 0.5f * next;
+                if (!(tw > 0.01f) || tw > MAX_RAY_DISTANCE)
+                    break;
+            }
+            if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
+                tWater = tw;
+                waterHit = true;
+            }
+        } else {
+            const float tw = (s.water.level - ro.y) / rd.y;
+            if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
+                tWater = tw;
+                waterHit = true;
+            }
         }
     }
 

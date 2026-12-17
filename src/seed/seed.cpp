@@ -221,8 +221,7 @@ LoadResult loadSeedString(std::string_view text) {
     readInt(root, "version", "", result.errors, s.version);
     if (s.version < OLDEST_VERSION || s.version > VERSION) {
         result.errors.push_back("unsupported seed version " + std::to_string(s.version) + " (supported: " +
-                                std::to_string(OLDEST_VERSION) + ", " + std::to_string(LEGACY_VERSION) + ", " +
-                                std::to_string(VERSION) + ")");
+                                std::to_string(OLDEST_VERSION) + "-" + std::to_string(VERSION) + ")");
         return result;
     }
     if (s.version >= 3)
@@ -280,9 +279,34 @@ LoadResult loadSeedString(std::string_view text) {
         readVec3(*atmosphere, "sky_horizon", "atmosphere", result.errors, s.atmosphere.skyHorizon);
     }
     if (const Json::Object* water = nullptr; (readObject(root, "water", "", result.errors, water), water)) {
-        checkKeys(*water, {"enabled", "level"}, "water", result.errors);
-        readBool(*water, "enabled", "water", result.errors, s.water.enabled);
-        readNumber(*water, "level", "water", result.errors, s.water.level);
+        if (s.version >= 4) {
+            checkKeys(*water, {"enabled", "level", "model", "spectral"}, "water", result.errors);
+            readBool(*water, "enabled", "water", result.errors, s.water.enabled);
+            readNumber(*water, "level", "water", result.errors, s.water.level);
+            readString(*water, "model", "water", result.errors, s.water.model);
+            if (const Json::Object* spectral = nullptr;
+                (readObject(*water, "spectral", "water", result.errors, spectral), spectral)) {
+                checkKeys(*spectral, {"waves", "amplitude", "wavelength_min", "wavelength_max",
+                                      "wind_direction_degrees", "spread_degrees", "depth"},
+                          "water.spectral", result.errors);
+                readUInt(*spectral, "waves", "water.spectral", result.errors, s.water.spectral.waves);
+                readNumber(*spectral, "amplitude", "water.spectral", result.errors, s.water.spectral.amplitude);
+                readNumber(*spectral, "wavelength_min", "water.spectral", result.errors,
+                           s.water.spectral.wavelengthMin);
+                readNumber(*spectral, "wavelength_max", "water.spectral", result.errors,
+                           s.water.spectral.wavelengthMax);
+                readNumber(*spectral, "wind_direction_degrees", "water.spectral", result.errors,
+                           s.water.spectral.windDirectionDegrees);
+                readNumber(*spectral, "spread_degrees", "water.spectral", result.errors,
+                           s.water.spectral.spreadDegrees);
+                readNumber(*spectral, "depth", "water.spectral", result.errors, s.water.spectral.depth);
+            }
+        } else {
+            checkKeys(*water, {"enabled", "level"}, "water", result.errors);
+            readBool(*water, "enabled", "water", result.errors, s.water.enabled);
+            readNumber(*water, "level", "water", result.errors, s.water.level);
+            s.water.model = "flat";
+        }
     }
     if (s.version >= 3) {
         if (const Json::Object* animation = nullptr;
@@ -362,8 +386,7 @@ ValidationResult validateSeed(const Seed& s) {
         errors.push_back("format must be '" + std::string(FORMAT) + "' (got '" + s.format + "')");
     if (s.version < OLDEST_VERSION || s.version > VERSION)
         errors.push_back("unsupported seed version " + std::to_string(s.version) + " (supported: " +
-                         std::to_string(OLDEST_VERSION) + ", " + std::to_string(LEGACY_VERSION) + ", " +
-                         std::to_string(VERSION) + ")");
+                         std::to_string(OLDEST_VERSION) + "-" + std::to_string(VERSION) + ")");
     if (s.id.empty() || s.id.size() > 128)
         errors.push_back("id must be a non-empty string of at most 128 characters");
     if (s.description.size() > 1024)
@@ -433,6 +456,22 @@ ValidationResult validateSeed(const Seed& s) {
                              s.ecosystem.type + "')");
     }
 
+    if (s.version >= 4) {
+        const auto& water = s.water;
+        if (water.model != "flat" && water.model != "spectral")
+            errors.push_back("water.model must be 'flat' or 'spectral' (got '" + water.model + "')");
+        const auto& spectral = water.spectral;
+        checkRangeU(spectral.waves, "water.spectral.waves", 1, 16, errors);
+        checkRange(spectral.amplitude, "water.spectral.amplitude", 0.0f, 20.0f, errors);
+        checkRange(spectral.wavelengthMin, "water.spectral.wavelength_min", 0.5f, 500.0f, errors);
+        checkRange(spectral.wavelengthMax, "water.spectral.wavelength_max", 0.5f, 2000.0f, errors);
+        if (spectral.wavelengthMax < spectral.wavelengthMin)
+            errors.push_back("water.spectral.wavelength_max must be >= water.spectral.wavelength_min");
+        checkFinite(spectral.windDirectionDegrees, "water.spectral.wind_direction_degrees", errors);
+        checkRange(spectral.spreadDegrees, "water.spectral.spread_degrees", 0.0f, 180.0f, errors);
+        checkRange(spectral.depth, "water.spectral.depth", 0.5f, 500.0f, errors);
+    }
+
     return result;
 }
 
@@ -465,8 +504,21 @@ std::string canonicalJson(const Seed& s) {
            ",\"exposure\":" + core::formatFloat(s.atmosphere.exposure) +
            ",\"sky_zenith\":" + vec3Json(s.atmosphere.skyZenith) +
            ",\"sky_horizon\":" + vec3Json(s.atmosphere.skyHorizon) + "}";
-    out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
-           ",\"level\":" + core::formatFloat(s.water.level) + "}";
+    if (s.version >= 4) {
+        const auto& spectral = s.water.spectral;
+        out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
+               ",\"level\":" + core::formatFloat(s.water.level) + ",\"model\":" + quoteString(s.water.model) +
+               ",\"spectral\":{\"waves\":" + std::to_string(spectral.waves) +
+               ",\"amplitude\":" + core::formatFloat(spectral.amplitude) +
+               ",\"wavelength_min\":" + core::formatFloat(spectral.wavelengthMin) +
+               ",\"wavelength_max\":" + core::formatFloat(spectral.wavelengthMax) +
+               ",\"wind_direction_degrees\":" + core::formatFloat(spectral.windDirectionDegrees) +
+               ",\"spread_degrees\":" + core::formatFloat(spectral.spreadDegrees) +
+               ",\"depth\":" + core::formatFloat(spectral.depth) + "}}";
+    } else {
+        out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
+               ",\"level\":" + core::formatFloat(s.water.level) + "}";
+    }
     if (s.version >= 3) {
         out += ",\"animation\":{\"duration_seconds\":" + core::formatFloat(s.animation.durationSeconds) +
                ",\"fps\":" + std::to_string(s.animation.fps) +

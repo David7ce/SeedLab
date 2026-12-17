@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, seed id `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`) for lake measurements; `seeds/coast.seed.json` (v3, seed id `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448`) for coast/video measurements |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) for lake measurements; `seeds/coast.seed.json` (v3, `ca42b3af…`) for coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`) for swell measurements |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -41,6 +41,9 @@ build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --samples 1 
 # Cross-backend correctness (CTest backend-cpu-gpu-match / backend-cpu-gpu-coast)
 build\backend-check.exe seeds\landscape.seed.json
 build\backend-check.exe seeds\coast.seed.json
+build\backend-check.exe seeds\swell.seed.json
+build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
+build\seedlab.exe render seeds\swell.seed.json --output swell.png
 
 # AA error vs 16-sample reference at 96x54 (also CTest aa-quality-check)
 build\aa-check.exe seeds\landscape.seed.json
@@ -202,6 +205,27 @@ time `t=0`; the still image hash is `ef54fe15fa1ec848222063bb58c5cb89525bdb2b06c
 - Live preview smoke test: `preview seeds\coast.seed.json --width 960 --height 540` runs an animated window
   (Space pause/play added) and was verified alive after 4 s; not benchmarked as a present-mode measurement.
 
+### Swell v4 seed — spectral ocean, 1280×720, 2 AA samples
+
+Seed: `seeds/swell.seed.json` (v4, seed id `fab22c99a9862eae8c7031653a18d93f268e3ee31d941974edcbb2aa4abc5b64`,
+seed 20 → tropical; 12 directional waves, amplitude 1.8, wavelengths 10–90, wind 190°, spread 40°, depth 35;
+clouds enabled; time 0). Still image hash:
+`ab686d20e84853d9d4ba31556b115f3ec822705e266959d11036bfd4083893cb`.
+
+| Metric (warmup 5, frames 30) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 8.897 | 8.046 | 11.790 | 7.739 | 12.223 |
+| GPU ms (timestamp) | 8.740 | 7.918 | 11.602 | 7.590 | 12.058 |
+
+- Throughput: **103.59 MPix/s** (≈112.4 fps from mean wall time), process VRAM 7.9 MiB, deterministic: yes.
+- Cost vs flat coast v3 (8.16 ms wall): +0.74 ms mean for 12-wave spectral evaluation + 5-step surface
+  intersection (runtime depends on how many pixels hit water).
+- CPU/GPU agreement (`backend-check` on swell, 128×72, 2 samples): MAE **0.0316/255**, RMSE 0.1779/255,
+  PSNR **63.13 dB**, GPU deterministic.
+- Legacy hashes rechecked after v4: `landscape.png` still `3f38e410…`; `coast.png` still `ef54fe15…`.
+- Invariants tested in `synthesis-tests`: displacement bounded by amplitude; `amplitude=0` gives flat
+  `water.level` and zero gradient for all `t`; deterministic wave table and time evolution.
+
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
 Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
@@ -275,3 +299,5 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   benchmark loop. `coast.mp4`/`coast.png` are generated artifacts.
 - The coast scene is animated; all coast numbers above use static time `t=0` except the video run. Animated
   frames vary with time but per-frame cost is essentially constant (camera/cloud/water math does not branch on t).
+- The spectral ocean is a sum-of-waves model (pure function of time), not a PDE/shallow-water solver; no mass or
+  momentum conservation is claimed for either water model yet. See the physics/math track in `docs/ROADMAP.md`.
