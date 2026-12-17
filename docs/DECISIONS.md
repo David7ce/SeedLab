@@ -192,7 +192,7 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
 `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-`backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `aa-quality-check`, `hud-tests`);
+`backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`, `aa-quality-check`, `hud-tests`);
 backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
@@ -523,6 +523,49 @@ an overridden 2D fBm layer with darkening. Terrain height loops all ops in every
 second march, so v8 is ~1.7–2× the v7 cost; further ops should be batched/typed and benchmarked. Next slices:
 caves/local 3D SDF, geometry primitives (polygons/polyhedra/ellipsoids/hyperboloids/CSG), forests/instancing,
 lava/eruption/fire, phase-field water/snow/glacier and hydrology coupling, or nonlinear wet-dry shallow water.
+
+## D23 — SDF/CSG geometry primitives (seed v9, slice 2)
+
+**Decision.** Add required `world.geometry` in seed **v9** (≤12 shapes, strict fields/ranges): `geom.sphere`,
+`geom.ellipsoid`, `geom.box`, `geom.prism` (n-gonal prism/frustum), `geom.pyramid` (n-gonal pyramid),
+`geom.polygon` (flat n-gon plate), `geom.torus`, `geom.capsule`, `geom.hyperboloid`, and regular polyhedra
+`geom.tetrahedron|octahedron|dodecahedron|icosahedron` (unit halfspace sets embedded with 4/8/12/20 planes).
+Each shape has `combine` (`union`/`subtract`/`intersect`, first must be `union`) and `center` plus kind-specific
+dimensions (`sides` 3..32 covers triangles..14+ and penta/heptahedral prisms/pyramids; cube = box/prism sides 4;
+ellipsoid radii; etc.). Shapes combine sequentially (`union=min`, `subtract=max(acc,-d)`, `intersect=max(acc,d)`).
+A third shader variant `landscape_geo.main.spv` (`-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1`) is selected for
+seed version ≥ 9; `landscape.main.spv` and `landscape_world.main.spv` source paths stay untouched so v1–v8 hashes
+stay bit-identical. `SceneUniforms` grows to 24 vec4 = **384 B** (`geomA`: count + bounds center; `geomB`: bounds
+radius); binding 6 holds `GeomShape` records (12 × 64 B). `makeUniforms`/`geometryBounds` compute an enclosing sphere;
+the pixel shader sphere-traces the combined SDF (80 steps, step `0.75·d`, hit eps 0.002) within that sphere, computes
+normals by central differences (eps 0.01), and shades geometry with albedo `(0.82,0.79,0.73)`, Lambert sun +
+terrain shadow, rim 0.28 and fog; depth competes with objects/water/terrain. CPU mirrors every SDF/constant in
+`landscape.cpp`.
+
+**Why.** Geometry is the second vertical slice of the world-program plan. SDF + CSG gives an unbounded family of
+parametric 2D/3D shapes (polygon/polyhedra families, curved surfaces, combinations) with tiny code and no mesh
+pipeline/assets/textures, preserving SeedLab's small footprint and deterministic CPU reference/GPU parity.
+
+**Measured results.** `seeds/geometry.seed.json` (v9 = world scene + 10 shapes: sphere, box minus sphere, hex
+prism, pent pyramid, pentagon plate, ellipsoid, hyperboloid, torus, icosahedron; seed id
+`aaef2919d38362dd026176cf9a558647e914539e2bbe60cdeeff95baf927e735`, rendered t=3 s hash
+`c60fd09660e01d76ed3f0a43db923ddef900014b154f61a9f85698bc4fd42f3e`). Backend check 128×72 t=3 s (90 steps):
+MAE **0.0323/255**, RMSE 0.1798/255, PSNR **63.03 dB**, GPU deterministic. Benchmark 1280×720, 2 AA, t=0,
+30 frames: wall mean **32.956 ms** (median 32.686, p95 34.581), GPU mean **32.693 ms** (p95 34.339), **27.96
+MPix/s**, process VRAM 10.8 MiB; an earlier run before reshaping shapes showed heavy variance (mean 47.8 ms, p95
+82.2, median 33.6). Footprint: `seedlab.exe` 3,323,392 B (3.17 MiB; +25,600 B vs v8); shaders 854,208 B
+(834.2 KiB: `landscape_geo` 348,016 + `landscape_world` 260,788 + `landscape.main` 223,228 + shallow 12,940 +
+objects 9,236); total ≈4.00 MiB; no new dependencies. 14/14 CTest pass with new `backend-cpu-gpu-geometry`,
+geometry unit tests covering all 13 shape kinds + CSG subtract, and seed validation tests; all legacy hashes
+including v8 world `4666b056…` unchanged.
+
+**Consequences.** Shapes are axis-aligned local primitives (no arbitrary rotations/anisotropic transforms beyond
+ellipsoid radii/box sizes/prism radii), combined linearly (no CSG tree with parentheses), sphere-traced without
+shadows cast onto the terrain/water and without geometry–geometry physics. Conservative halfspace SDFs understate
+corner distances (slower sphere tracing, faceted corner normals); CSG subtraction with approximate SDFs uses a
+0.75 step factor. Geometry adds ~25% over the world scene cost on the sample; shape loops are evaluated only for
+pixels inside the global bounding sphere. Next slice 3 items: local 3D cave volumes, forests/instancing, lava/
+eruption/fire, phase fields (snow/ice/rain coupling), rotations/transforms and CSG trees if needed.
 
 ## Open questions / revisit triggers
 

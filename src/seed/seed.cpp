@@ -428,7 +428,10 @@ LoadResult loadSeedString(std::string_view text) {
     }
     if (s.version >= 8) {
         if (const Json::Object* world = nullptr; (readObject(root, "world", "", result.errors, world), world)) {
-            checkKeys(*world, {"operations"}, "world", result.errors);
+            if (s.version >= 9)
+                checkKeys(*world, {"operations", "geometry"}, "world", result.errors);
+            else
+                checkKeys(*world, {"operations"}, "world", result.errors);
             if (const Json* ops = requireField(*world, "operations", "world", result.errors)) {
                 if (!ops->isArray()) {
                     result.errors.push_back("'world.operations' must be an array");
@@ -515,6 +518,111 @@ LoadResult loadSeedString(std::string_view text) {
                             continue;
                         }
                         s.world.operations.push_back(op);
+                    }
+                }
+            }
+            if (s.version >= 9) {
+                if (const Json* shapes = requireField(*world, "geometry", "world", result.errors)) {
+                    if (!shapes->isArray()) {
+                        result.errors.push_back("'world.geometry' must be an array");
+                    } else if (shapes->asArray().size() > MAX_GEOMETRY) {
+                        result.errors.push_back("'world.geometry' must contain at most " +
+                                                std::to_string(MAX_GEOMETRY) + " items");
+                    } else {
+                        for (std::size_t i = 0; i < shapes->asArray().size(); ++i) {
+                            const std::string path = "world.geometry[" + std::to_string(i) + "]";
+                            if (!shapes->asArray()[i].isObject()) {
+                                result.errors.push_back("'" + path + "' must be an object");
+                                continue;
+                            }
+                            const Json::Object& item = shapes->asArray()[i].asObject();
+                            GeomShape shape;
+                            std::string opName;
+                            std::string combineName;
+                            readString(item, "op", path, result.errors, opName);
+                            readString(item, "combine", path, result.errors, combineName);
+                            if (combineName == "union")
+                                shape.combine = GeomCombine::Union;
+                            else if (combineName == "subtract")
+                                shape.combine = GeomCombine::Subtract;
+                            else if (combineName == "intersect")
+                                shape.combine = GeomCombine::Intersect;
+                            else
+                                result.errors.push_back("'" + path + ".combine' must be 'union', 'subtract' or "
+                                                        "'intersect'");
+                            readVec3(item, "center", path, result.errors, shape.center);
+                            if (opName == "geom.sphere") {
+                                shape.kind = GeomKind::Sphere;
+                                checkKeys(item, {"op", "combine", "center", "radius"}, path, result.errors);
+                                readNumber(item, "radius", path, result.errors, shape.radius);
+                            } else if (opName == "geom.ellipsoid") {
+                                shape.kind = GeomKind::Ellipsoid;
+                                checkKeys(item, {"op", "combine", "center", "radii"}, path, result.errors);
+                                readVec3(item, "radii", path, result.errors, shape.radii);
+                            } else if (opName == "geom.box") {
+                                shape.kind = GeomKind::Box;
+                                checkKeys(item, {"op", "combine", "center", "size"}, path, result.errors);
+                                readVec3(item, "size", path, result.errors, shape.size);
+                            } else if (opName == "geom.prism" || opName == "geom.pyramid" ||
+                                       opName == "geom.polygon") {
+                                if (opName == "geom.prism") {
+                                    shape.kind = GeomKind::Prism;
+                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "top_radius",
+                                                     "height"},
+                                              path, result.errors);
+                                    readNumber(item, "top_radius", path, result.errors, shape.topRadius);
+                                    readNumber(item, "height", path, result.errors, shape.height);
+                                } else if (opName == "geom.pyramid") {
+                                    shape.kind = GeomKind::Pyramid;
+                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "height"}, path,
+                                              result.errors);
+                                    shape.topRadius = 0.0f;
+                                    readNumber(item, "height", path, result.errors, shape.height);
+                                } else {
+                                    shape.kind = GeomKind::Polygon;
+                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "thickness"},
+                                              path, result.errors);
+                                    readNumber(item, "thickness", path, result.errors, shape.thickness);
+                                    shape.topRadius = shape.radius;
+                                    shape.height = shape.thickness;
+                                }
+                                readUInt(item, "sides", path, result.errors, shape.sides);
+                                readNumber(item, "radius", path, result.errors, shape.radius);
+                            } else if (opName == "geom.torus") {
+                                shape.kind = GeomKind::Torus;
+                                checkKeys(item, {"op", "combine", "center", "major_radius", "minor_radius"}, path,
+                                          result.errors);
+                                readNumber(item, "major_radius", path, result.errors, shape.majorRadius);
+                                readNumber(item, "minor_radius", path, result.errors, shape.minorRadius);
+                            } else if (opName == "geom.capsule") {
+                                shape.kind = GeomKind::Capsule;
+                                checkKeys(item, {"op", "combine", "center", "radius", "height"}, path, result.errors);
+                                readNumber(item, "radius", path, result.errors, shape.radius);
+                                readNumber(item, "height", path, result.errors, shape.height);
+                            } else if (opName == "geom.hyperboloid") {
+                                shape.kind = GeomKind::Hyperboloid;
+                                checkKeys(item, {"op", "combine", "center", "radius", "top_radius", "height"}, path,
+                                          result.errors);
+                                readNumber(item, "radius", path, result.errors, shape.radius);
+                                readNumber(item, "top_radius", path, result.errors, shape.topRadius);
+                                readNumber(item, "height", path, result.errors, shape.height);
+                            } else if (opName == "geom.tetrahedron" || opName == "geom.octahedron" ||
+                                       opName == "geom.dodecahedron" || opName == "geom.icosahedron") {
+                                shape.kind = opName == "geom.tetrahedron"
+                                                 ? GeomKind::Tetrahedron
+                                                 : (opName == "geom.octahedron"
+                                                        ? GeomKind::Octahedron
+                                                        : (opName == "geom.dodecahedron" ? GeomKind::Dodecahedron
+                                                                                         : GeomKind::Icosahedron));
+                                checkKeys(item, {"op", "combine", "center", "radius"}, path, result.errors);
+                                readNumber(item, "radius", path, result.errors, shape.radius);
+                            } else {
+                                result.errors.push_back("'" + path + ".op' unknown geometry operation '" + opName +
+                                                        "'");
+                                continue;
+                            }
+                            s.world.geometry.push_back(shape);
+                        }
                     }
                 }
             }
@@ -735,6 +843,67 @@ ValidationResult validateSeed(const Seed& s) {
         }
     }
 
+    if (s.version >= 9) {
+        if (s.world.geometry.size() > MAX_GEOMETRY)
+            errors.push_back("world.geometry must contain at most " + std::to_string(MAX_GEOMETRY) + " items");
+        if (!s.world.geometry.empty() && s.world.geometry[0].combine != GeomCombine::Union)
+            errors.push_back("world.geometry[0].combine must be 'union'");
+        for (std::size_t i = 0; i < s.world.geometry.size(); ++i) {
+            const std::string path = "world.geometry[" + std::to_string(i) + "]";
+            const GeomShape& shape = s.world.geometry[i];
+            checkVec3Range(shape.center, path + ".center", -5000.0f, 5000.0f, errors);
+            switch (shape.kind) {
+                case GeomKind::Sphere:
+                    checkRange(shape.radius, path + ".radius", 0.01f, 1000.0f, errors);
+                    break;
+                case GeomKind::Ellipsoid:
+                    checkVec3Range(shape.radii, path + ".radii", 0.01f, 1000.0f, errors);
+                    break;
+                case GeomKind::Box:
+                    checkVec3Range(shape.size, path + ".size", 0.01f, 2000.0f, errors);
+                    break;
+                case GeomKind::Prism:
+                case GeomKind::Pyramid:
+                case GeomKind::Polygon:
+                    checkRangeU(shape.sides, path + ".sides", 3, 32, errors);
+                    checkRange(shape.radius, path + ".radius", 0.01f, 1000.0f, errors);
+                    if (shape.kind == GeomKind::Polygon) {
+                        checkRange(shape.thickness, path + ".thickness", 0.01f, 500.0f, errors);
+                    } else {
+                        if (shape.kind == GeomKind::Prism)
+                            checkRange(shape.topRadius, path + ".top_radius", 0.0f, 1000.0f, errors);
+                        checkRange(shape.height, path + ".height", 0.01f, 2000.0f, errors);
+                    }
+                    break;
+                case GeomKind::Torus:
+                    checkRange(shape.majorRadius, path + ".major_radius", 0.01f, 1000.0f, errors);
+                    checkRange(shape.minorRadius, path + ".minor_radius", 0.005f, 1000.0f, errors);
+                    if (shape.minorRadius > shape.majorRadius)
+                        errors.push_back("'" + path + ".minor_radius' must be <= major_radius");
+                    break;
+                case GeomKind::Capsule:
+                    checkRange(shape.radius, path + ".radius", 0.01f, 500.0f, errors);
+                    checkRange(shape.height, path + ".height", 0.02f, 2000.0f, errors);
+                    if (shape.height < 2.0f * shape.radius)
+                        errors.push_back("'" + path + ".height' must be >= 2*radius for capsule");
+                    break;
+                case GeomKind::Hyperboloid:
+                    checkRange(shape.radius, path + ".radius", 0.01f, 1000.0f, errors);
+                    checkRange(shape.topRadius, path + ".top_radius", 0.01f, 2000.0f, errors);
+                    checkRange(shape.height, path + ".height", 0.02f, 2000.0f, errors);
+                    if (shape.topRadius < shape.radius)
+                        errors.push_back("'" + path + ".top_radius' must be >= radius for hyperboloid");
+                    break;
+                case GeomKind::Tetrahedron:
+                case GeomKind::Octahedron:
+                case GeomKind::Dodecahedron:
+                case GeomKind::Icosahedron:
+                    checkRange(shape.radius, path + ".radius", 0.01f, 1000.0f, errors);
+                    break;
+            }
+        }
+    }
+
     if (s.version >= 7) {
         const auto& optics = s.water.optics;
         checkVec3Range(optics.absorption, "water.optics.absorption", 0.0f, 10.0f, errors);
@@ -926,7 +1095,83 @@ std::string canonicalJson(const Seed& s) {
                 }
             }
         }
-        out += "]}";
+        out += "]";
+        if (s.version >= 9) {
+            out += ",\"geometry\":[";
+            for (std::size_t i = 0; i < s.world.geometry.size(); ++i) {
+                if (i != 0)
+                    out += ",";
+                const GeomShape& shape = s.world.geometry[i];
+                const char* combineName = shape.combine == GeomCombine::Union
+                                              ? "union"
+                                              : (shape.combine == GeomCombine::Subtract ? "subtract" : "intersect");
+                out += "{\"op\":\"";
+                switch (shape.kind) {
+                    case GeomKind::Sphere: out += "geom.sphere"; break;
+                    case GeomKind::Ellipsoid: out += "geom.ellipsoid"; break;
+                    case GeomKind::Box: out += "geom.box"; break;
+                    case GeomKind::Prism: out += "geom.prism"; break;
+                    case GeomKind::Pyramid: out += "geom.pyramid"; break;
+                    case GeomKind::Polygon: out += "geom.polygon"; break;
+                    case GeomKind::Torus: out += "geom.torus"; break;
+                    case GeomKind::Capsule: out += "geom.capsule"; break;
+                    case GeomKind::Hyperboloid: out += "geom.hyperboloid"; break;
+                    case GeomKind::Tetrahedron: out += "geom.tetrahedron"; break;
+                    case GeomKind::Octahedron: out += "geom.octahedron"; break;
+                    case GeomKind::Dodecahedron: out += "geom.dodecahedron"; break;
+                    case GeomKind::Icosahedron: out += "geom.icosahedron"; break;
+                }
+                out += "\",\"combine\":" + quoteString(combineName) +
+                       ",\"center\":" + vec3Json(shape.center);
+                switch (shape.kind) {
+                    case GeomKind::Sphere:
+                    case GeomKind::Tetrahedron:
+                    case GeomKind::Octahedron:
+                    case GeomKind::Dodecahedron:
+                    case GeomKind::Icosahedron:
+                        out += ",\"radius\":" + core::formatFloat(shape.radius);
+                        break;
+                    case GeomKind::Ellipsoid:
+                        out += ",\"radii\":" + vec3Json(shape.radii);
+                        break;
+                    case GeomKind::Box:
+                        out += ",\"size\":" + vec3Json(shape.size);
+                        break;
+                    case GeomKind::Prism:
+                        out += ",\"sides\":" + std::to_string(shape.sides) +
+                               ",\"radius\":" + core::formatFloat(shape.radius) +
+                               ",\"top_radius\":" + core::formatFloat(shape.topRadius) +
+                               ",\"height\":" + core::formatFloat(shape.height);
+                        break;
+                    case GeomKind::Pyramid:
+                        out += ",\"sides\":" + std::to_string(shape.sides) +
+                               ",\"radius\":" + core::formatFloat(shape.radius) +
+                               ",\"height\":" + core::formatFloat(shape.height);
+                        break;
+                    case GeomKind::Polygon:
+                        out += ",\"sides\":" + std::to_string(shape.sides) +
+                               ",\"radius\":" + core::formatFloat(shape.radius) +
+                               ",\"thickness\":" + core::formatFloat(shape.thickness);
+                        break;
+                    case GeomKind::Torus:
+                        out += ",\"major_radius\":" + core::formatFloat(shape.majorRadius) +
+                               ",\"minor_radius\":" + core::formatFloat(shape.minorRadius);
+                        break;
+                    case GeomKind::Capsule:
+                        out += ",\"radius\":" + core::formatFloat(shape.radius) +
+                               ",\"height\":" + core::formatFloat(shape.height);
+                        break;
+                    case GeomKind::Hyperboloid:
+                        out += ",\"radius\":" + core::formatFloat(shape.radius) +
+                               ",\"top_radius\":" + core::formatFloat(shape.topRadius) +
+                               ",\"height\":" + core::formatFloat(shape.height);
+                        break;
+                }
+                out += "}";
+            }
+            out += "]";
+        }
+        out += "}";
     }
     out += ",\"execution\":{\"backend\":" + quoteString(s.execution.backend) +
            ",\"max_steps\":" + std::to_string(s.execution.maxSteps) +

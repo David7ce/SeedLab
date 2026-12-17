@@ -1,0 +1,348 @@
+{
+  "format": "seedlab.seed",
+  "version": 9,
+  "id": "coast-geometry",
+  "description": "Coastal world with v9 SDF/CSG geometry: sphere, carved box, n-gonal prism, pyramid, polygon plate, ellipsoid, hyperboloid, torus and icosahedron plus world operations and water optics.",
+  "domain": "landscape",
+  "seed": 20,
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "camera": {
+    "position": [
+      60,
+      20.5,
+      100
+    ],
+    "target": [
+      60,
+      14.5,
+      -60
+    ],
+    "fov_degrees": 60
+  },
+  "sun": {
+    "azimuth_degrees": 200,
+    "elevation_degrees": 18,
+    "intensity": 1.25,
+    "color": [
+      1.0,
+      0.76,
+      0.48
+    ]
+  },
+  "terrain": {
+    "octaves": 6,
+    "amplitude": 55,
+    "base_frequency": 0.012,
+    "lacunarity": 2.03,
+    "gain": 0.5,
+    "ridge_mix": 0.75,
+    "warp": 0.4
+  },
+  "atmosphere": {
+    "fog_density": 0.003,
+    "fog_height_falloff": 0.04,
+    "ambient": 0.22,
+    "exposure": 1.05,
+    "sky_zenith": [
+      0.03,
+      0.12,
+      0.48
+    ],
+    "sky_horizon": [
+      0.5,
+      0.62,
+      0.76
+    ]
+  },
+  "water": {
+    "enabled": true,
+    "level": 15.5,
+    "model": "shallow",
+    "spectral": {
+      "waves": 12,
+      "amplitude": 1.8,
+      "wavelength_min": 10,
+      "wavelength_max": 90,
+      "wind_direction_degrees": 190,
+      "spread_degrees": 40,
+      "depth": 35
+    },
+    "shallow": {
+      "grid": 128,
+      "domain_size": 320,
+      "center_x": 50,
+      "center_z": 0,
+      "dt": 0.0333333,
+      "depth": 8,
+      "initial_amplitude": 0.9,
+      "damping": 0.08,
+      "boundary": "periodic"
+    },
+    "optics": {
+      "enabled": true,
+      "absorption": [
+        0.55,
+        0.16,
+        0.07
+      ],
+      "ior": 1.333,
+      "fresnel": 0.02
+    }
+  },
+  "animation": {
+    "duration_seconds": 10,
+    "fps": 30,
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "water_speed": 0.35
+  },
+  "clouds": {
+    "enabled": true,
+    "coverage": 0.58,
+    "scale": 0.008,
+    "speed": 0.12,
+    "height": 80,
+    "opacity": 0.9
+  },
+  "ecosystem": {
+    "type": "auto"
+  },
+  "fields": {
+    "gravity": 9.81,
+    "wind": [
+      3.5,
+      0,
+      -2.0
+    ],
+    "wind_gust": 0.65,
+    "wind_period": 8,
+    "electric": [
+      0.4,
+      0,
+      0
+    ],
+    "magnetic": [
+      0,
+      0,
+      0.35
+    ],
+    "object_drag": 0.15,
+    "water_wind_coupling": 0.06,
+    "water_electric_coupling": 0.02
+  },
+  "objects": [
+    {
+      "position": [
+        48,
+        42,
+        8
+      ],
+      "velocity": [
+        0,
+        0,
+        0
+      ],
+      "radius": 1.8,
+      "mass": 1.2,
+      "charge": 2.0
+    },
+    {
+      "position": [
+        66,
+        48,
+        4
+      ],
+      "velocity": [
+        1,
+        0,
+        0
+      ],
+      "radius": 2.0,
+      "mass": 1.5,
+      "charge": -2.0
+    }
+  ],
+  "world": {
+    "operations": [
+      {
+        "op": "terrain.valley",
+        "center_x": 35,
+        "width": 24,
+        "depth": 15,
+        "meander": 14,
+        "wavelength": 180
+      },
+      {
+        "op": "hydrology.river",
+        "center_x": 35,
+        "width": 12,
+        "depth": 11,
+        "meander": 14,
+        "wavelength": 180,
+        "wetness": 0.7
+      },
+      {
+        "op": "terrain.volcano",
+        "center_x": 112,
+        "center_z": -35,
+        "height": 58,
+        "radius": 38,
+        "crater_radius": 10,
+        "crater_depth": 14
+      },
+      {
+        "op": "material.snow",
+        "min_height": 34,
+        "max_height": 140,
+        "slope_max": 0.55,
+        "blend": 0.85
+      },
+      {
+        "op": "material.glacier",
+        "min_height": 22,
+        "max_height": 48,
+        "slope_max": 0.28,
+        "blend": 0.7
+      },
+      {
+        "op": "weather.clouds",
+        "coverage": 0.78,
+        "opacity": 0.93,
+        "darkness": 0.35,
+        "scale": 0.007,
+        "speed": 0.16,
+        "height": 72
+      }
+    ],
+    "geometry": [
+      {
+        "op": "geom.sphere",
+        "combine": "union",
+        "center": [
+          24,
+          27,
+          50
+        ],
+        "radius": 3.4
+      },
+      {
+        "op": "geom.box",
+        "combine": "union",
+        "center": [
+          36,
+          26,
+          45
+        ],
+        "size": [
+          5.5,
+          5.5,
+          5.5
+        ]
+      },
+      {
+        "op": "geom.sphere",
+        "combine": "subtract",
+        "center": [
+          37,
+          27.5,
+          48.2
+        ],
+        "radius": 2.1
+      },
+      {
+        "op": "geom.prism",
+        "combine": "union",
+        "center": [
+          48,
+          27,
+          44
+        ],
+        "sides": 6,
+        "radius": 3.2,
+        "top_radius": 3.2,
+        "height": 6.5
+      },
+      {
+        "op": "geom.pyramid",
+        "combine": "union",
+        "center": [
+          60,
+          27,
+          44
+        ],
+        "sides": 5,
+        "radius": 3.6,
+        "height": 6.5
+      },
+      {
+        "op": "geom.polygon",
+        "combine": "union",
+        "center": [
+          38,
+          23.5,
+          62
+        ],
+        "sides": 5,
+        "radius": 2.8,
+        "thickness": 1.0
+      },
+      {
+        "op": "geom.ellipsoid",
+        "combine": "union",
+        "center": [
+          72,
+          27.5,
+          48
+        ],
+        "radii": [
+          3.6,
+          2.2,
+          2.8
+        ]
+      },
+      {
+        "op": "geom.hyperboloid",
+        "combine": "union",
+        "center": [
+          84,
+          27,
+          48
+        ],
+        "radius": 1.8,
+        "top_radius": 3.8,
+        "height": 7.5
+      },
+      {
+        "op": "geom.torus",
+        "combine": "union",
+        "center": [
+          54,
+          23.5,
+          64
+        ],
+        "major_radius": 3.4,
+        "minor_radius": 0.9
+      },
+      {
+        "op": "geom.icosahedron",
+        "combine": "union",
+        "center": [
+          70,
+          26,
+          64
+        ],
+        "radius": 3.4
+      }
+    ]
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 256,
+    "shadow_steps": 12,
+    "samples": 2,
+    "render_scale": 1
+  }
+}

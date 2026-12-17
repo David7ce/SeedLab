@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 8);
-    CHECK(seed::LEGACY_VERSION == 7);
+    CHECK(seed::VERSION == 9);
+    CHECK(seed::LEGACY_VERSION == 8);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":9"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":10"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":9"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":10"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":9"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":10"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -505,8 +505,8 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":9"));
-            expectInvalid("v9-unsupported", text, "version");
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":10"));
+            expectInvalid("v10-unsupported", text, "version");
         }
     }
 
@@ -517,8 +517,8 @@ int main() {
     CHECK(world.ok());
     if (world.ok()) {
         const seed::Seed& w = *world.seed;
-        CHECK(w.version == seed::VERSION);
         CHECK(w.version == 8);
+        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.world.operations.size() == 7);
         CHECK(w.objects.size() == 3);
         CHECK(w.water.optics.enabled);
@@ -572,8 +572,76 @@ int main() {
         }
         {
             std::string text = worldCanonical;
-            CHECK(replaceOnce(text, "\"version\":8", "\"version\":9"));
-            expectInvalid("world-v9", text, "version");
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":10"));
+            expectInvalid("world-v10", text, "version");
+        }
+    }
+
+    // Version 9: SDF/CSG geometry primitives.
+    const std::filesystem::path geometryPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "geometry.seed.json";
+    const seed::LoadResult geometryLoaded = seed::loadSeedFile(geometryPath);
+    CHECK(geometryLoaded.ok());
+    if (geometryLoaded.ok()) {
+        const seed::Seed& w = *geometryLoaded.seed;
+        CHECK(w.version == 9);
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.world.geometry.size() == 10);
+        CHECK(w.world.operations.size() == 6);
+        CHECK(w.world.geometry[2].combine == seed::GeomCombine::Subtract);
+        const std::string geometryId = seed::seedId(w);
+        CHECK(isHex64(geometryId));
+        const std::string geometryCanonical = seed::canonicalJson(w);
+        CHECK(geometryCanonical.find("\"geometry\":[") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(geometryCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == geometryId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == geometryId);
+
+        {
+            // Legacy v8 world seed omits geometry and keeps its id.
+            if (world.ok()) {
+                const std::string worldCanonical = seed::canonicalJson(*world.seed);
+                CHECK(worldCanonical.find("\"geometry\"") == std::string::npos);
+                CHECK(seed::seedId(*world.seed) ==
+                      "fa89c49ed5e94e7047f54bc9bd60c6702c1cb66fe34777e32e410c09f0cabd68");
+            }
+        }
+        {
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"op\":\"geom.torus\"", "\"op\":\"geom.magic\""));
+            expectInvalid("geometry-unknown-op", text, "unknown geometry operation");
+        }
+        {
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"sides\":6", "\"sides\":2"));
+            expectInvalid("geometry-sides", text, "sides");
+        }
+        {
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"minor_radius\":0.9", "\"minor_radius\":5"));
+            expectInvalid("geometry-torus", text, "minor_radius");
+        }
+        {
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"op\":\"geom.sphere\",\"combine\":\"union\",\"center\":[24,27,50]",
+                              "\"op\":\"geom.sphere\",\"combine\":\"subtract\",\"center\":[24,27,50]"));
+            expectInvalid("geometry-first-subtract", text, "combine must be 'union'");
+        }
+        {
+            // v8 seeds must reject the v9 geometry array as an unknown field.
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":8"));
+            expectInvalid("v8-geometry", text, "unknown field");
+        }
+        {
+            std::string text = geometryCanonical;
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":10"));
+            expectInvalid("geometry-v10", text, "version");
         }
     }
 

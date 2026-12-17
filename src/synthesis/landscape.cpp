@@ -142,6 +142,31 @@ Vec3 applyWorldMaterials(const seed::Seed& s, Vec3 albedo, Vec3 p, Vec3 n) {
     return albedo;
 }
 
+float geometryShapeRadius(const seed::GeomShape& shape);
+
+void geometryBounds(const seed::Seed& seed, Vec3& center, float& bound) {
+    if (seed.world.geometry.empty()) {
+        center = {0.0f, 0.0f, 0.0f};
+        bound = 0.0f;
+        return;
+    }
+    Vec3 min{1e30f, 1e30f, 1e30f};
+    Vec3 max{-1e30f, -1e30f, -1e30f};
+    for (const seed::GeomShape& shape : seed.world.geometry) {
+        const float r = geometryShapeRadius(shape);
+        min.x = std::min(min.x, shape.center.x - r);
+        min.y = std::min(min.y, shape.center.y - r);
+        min.z = std::min(min.z, shape.center.z - r);
+        max.x = std::max(max.x, shape.center.x + r);
+        max.y = std::max(max.y, shape.center.y + r);
+        max.z = std::max(max.z, shape.center.z + r);
+    }
+    center = (min + max) * 0.5f;
+    bound = 0.0f;
+    for (const seed::GeomShape& shape : seed.world.geometry)
+        bound = std::max(bound, core::length(shape.center - center) + geometryShapeRadius(shape));
+}
+
 struct EffectiveClouds {
     bool enabled = false;
     float coverage = 0.55f;
@@ -151,6 +176,40 @@ struct EffectiveClouds {
     float speed = 0.05f;
     float height = 90.0f;
 };
+
+float geometryShapeRadius(const seed::GeomShape& shape) {
+    using seed::GeomKind;
+    switch (shape.kind) {
+        case GeomKind::Sphere:
+        case GeomKind::Tetrahedron:
+        case GeomKind::Octahedron:
+        case GeomKind::Dodecahedron:
+        case GeomKind::Icosahedron:
+        case GeomKind::Pyramid:
+            return shape.kind == GeomKind::Pyramid
+                       ? std::sqrt(shape.radius * shape.radius + 0.25f * shape.height * shape.height)
+                       : shape.radius;
+        case GeomKind::Ellipsoid:
+            return std::max(shape.radii.x, std::max(shape.radii.y, shape.radii.z));
+        case GeomKind::Box:
+            return 0.5f * std::sqrt(shape.size.x * shape.size.x + shape.size.y * shape.size.y +
+                                    shape.size.z * shape.size.z);
+        case GeomKind::Prism:
+        case GeomKind::Hyperboloid: {
+            const float r = std::max(shape.radius, shape.topRadius);
+            return std::sqrt(r * r + 0.25f * shape.height * shape.height);
+        }
+        case GeomKind::Polygon: {
+            const float r = shape.radius;
+            return std::sqrt(r * r + 0.25f * shape.thickness * shape.thickness);
+        }
+        case GeomKind::Torus:
+            return shape.majorRadius + shape.minorRadius;
+        case GeomKind::Capsule:
+            return 0.5f * shape.height;
+    }
+    return shape.radius;
+}
 
 EffectiveClouds effectiveClouds(const seed::Seed& s) {
     EffectiveClouds c;
@@ -631,6 +690,16 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.worldB[1] = precip ? precip->slant : 0.0f;
     u.worldB[2] = precip ? precip->fallSpeed : 0.0f;
     u.worldB[3] = 0.0f;
+    if (!s.world.geometry.empty()) {
+        Vec3 center;
+        float bound = 0.0f;
+        geometryBounds(s, center, bound);
+        u.geomA[0] = static_cast<float>(s.world.geometry.size());
+        u.geomA[1] = center.x;
+        u.geomA[2] = center.y;
+        u.geomA[3] = center.z;
+        u.geomB[0] = bound;
+    }
     return u;
 }
 
@@ -780,6 +849,218 @@ Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
     return sky;
 }
 
+// v9 geometry SDFs (mirrored under SEEDLAB_GEOMETRY in shaders/landscape.slang).
+const Vec3 TETRA_NORMALS[4] = {{-0.577350269f, -0.577350269f, -0.577350269f},
+                               {-0.577350269f, 0.577350269f, 0.577350269f},
+                               {0.577350269f, -0.577350269f, 0.577350269f},
+                               {0.577350269f, 0.577350269f, -0.577350269f}};
+const Vec3 DODECA_NORMALS[12] = {
+    {0.0f, -0.525731112f, -0.850650808f}, {-0.525731112f, -0.850650808f, 0.0f},
+    {-0.850650808f, 0.0f, -0.525731112f}, {0.0f, -0.525731112f, 0.850650808f},
+    {-0.525731112f, 0.850650808f, 0.0f},  {0.850650808f, 0.0f, -0.525731112f},
+    {0.0f, 0.525731112f, -0.850650808f},  {0.525731112f, -0.850650808f, 0.0f},
+    {-0.850650808f, 0.0f, 0.525731112f},  {0.0f, 0.525731112f, 0.850650808f},
+    {0.525731112f, 0.850650808f, 0.0f},   {0.850650808f, 0.0f, 0.525731112f}};
+const Vec3 ICOSA_NORMALS[20] = {
+    {-0.577350269f, -0.577350269f, -0.577350269f}, {0.0f, -0.934172359f, -0.356822090f},
+    {-0.356822090f, 0.0f, -0.934172359f},          {0.356822090f, 0.0f, -0.934172359f},
+    {0.577350269f, -0.577350269f, -0.577350269f},  {-0.934172359f, -0.356822090f, 0.0f},
+    {0.0f, -0.934172359f, 0.356822090f},           {-0.577350269f, -0.577350269f, 0.577350269f},
+    {-0.577350269f, 0.577350269f, -0.577350269f},  {-0.934172359f, 0.356822090f, 0.0f},
+    {0.577350269f, -0.577350269f, 0.577350269f},   {-0.356822090f, 0.0f, 0.934172359f},
+    {0.356822090f, 0.0f, 0.934172359f},            {0.0f, 0.934172359f, -0.356822090f},
+    {-0.577350269f, 0.577350269f, 0.577350269f},   {0.0f, 0.934172359f, 0.356822090f},
+    {0.577350269f, 0.577350269f, -0.577350269f},   {0.934172359f, -0.356822090f, 0.0f},
+    {0.934172359f, 0.356822090f, 0.0f},            {0.577350269f, 0.577350269f, 0.577350269f}};
+
+float sdSphere(Vec3 p, float r) { return core::length(p) - r; }
+
+float sdEllipsoid(Vec3 p, Vec3 r) {
+    const float k0 = core::length(Vec3{p.x / r.x, p.y / r.y, p.z / r.z});
+    const float k1 = core::length(Vec3{p.x / (r.x * r.x), p.y / (r.y * r.y), p.z / (r.z * r.z)});
+    return k0 * (k0 - 1.0f) / std::max(k1, 1e-6f);
+}
+
+float sdBox(Vec3 p, Vec3 size) {
+    const Vec3 q{std::fabs(p.x) - size.x * 0.5f, std::fabs(p.y) - size.y * 0.5f,
+                 std::fabs(p.z) - size.z * 0.5f};
+    const float ox = std::max(q.x, 0.0f);
+    const float oy = std::max(q.y, 0.0f);
+    const float oz = std::max(q.z, 0.0f);
+    return std::sqrt(ox * ox + oy * oy + oz * oz) +
+           std::min(std::max(q.x, std::max(q.y, q.z)), 0.0f);
+}
+
+float sdTorus(Vec3 p, float majorRadius, float minorRadius) {
+    const float q = std::sqrt(p.x * p.x + p.z * p.z) - majorRadius;
+    return std::sqrt(q * q + p.y * p.y) - minorRadius;
+}
+
+float sdCapsule(Vec3 p, float radius, float height) {
+    const float halfSegment = std::max(0.0f, height * 0.5f - radius);
+    const float y = p.y - std::clamp(p.y, -halfSegment, halfSegment);
+    return std::sqrt(p.x * p.x + p.z * p.z + y * y) - radius;
+}
+
+float sdRegularPolygon2D(float px, float pz, float sides, float radius) {
+    const float len = std::sqrt(px * px + pz * pz);
+    const float an = core::PI / sides;
+    const float apothem = radius * std::cos(an);
+    if (len < 1e-6f)
+        return -apothem;
+    const float seg = WORLD_TWO_PI / sides;
+    const float a = std::atan2(pz, px);
+    const float wrapped = a - seg * std::floor(a / seg + 0.5f);
+    const float qx = len * std::cos(wrapped);
+    const float qy = len * std::sin(wrapped);
+    const float halfEdge = radius * std::sin(an);
+    const float dx = qx - apothem;
+    const float dy = std::fabs(qy) - halfEdge;
+    const float ox = std::max(dx, 0.0f);
+    const float oy = std::max(dy, 0.0f);
+    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dx, dy), 0.0f);
+}
+
+float sdPrism(Vec3 p, std::uint32_t sides, float height, float rBottom, float rTop) {
+    const float halfH = height * 0.5f;
+    const float t = std::clamp((p.y + halfH) / height, 0.0f, 1.0f);
+    const float rAt = rBottom + (rTop - rBottom) * t;
+    const float d2 = sdRegularPolygon2D(p.x, p.z, static_cast<float>(sides), rAt);
+    const float slope = (rTop - rBottom) / height;
+    const float cosSlope = 1.0f / std::sqrt(1.0f + slope * slope);
+    return std::max(d2 * cosSlope, std::fabs(p.y) - halfH);
+}
+
+float sdHyperboloid(Vec3 p, float radius, float topRadius, float height) {
+    const float halfH = height * 0.5f;
+    const float k = (topRadius * topRadius - radius * radius) / (halfH * halfH);
+    const float y = std::clamp(p.y, -halfH, halfH);
+    const float rAt = std::sqrt(std::max(0.0f, radius * radius + k * y * y));
+    const float radial = std::sqrt(p.x * p.x + p.z * p.z) - rAt;
+    const float slope = (k * y) / std::max(rAt, 1e-4f);
+    const float dSide = radial / std::sqrt(1.0f + slope * slope);
+    return std::max(dSide * 0.7f, std::fabs(p.y) - halfH);
+}
+
+float sdHalfspaces(Vec3 p, const Vec3* normals, int count, float dist) {
+    float d = -1e30f;
+    for (int i = 0; i < count; ++i)
+        d = std::max(d, core::dot(p, normals[i]) - dist);
+    return d;
+}
+
+float geometryShapeSdf(const seed::GeomShape& shape, Vec3 local) {
+    using seed::GeomKind;
+    switch (shape.kind) {
+        case GeomKind::Sphere:
+            return sdSphere(local, shape.radius);
+        case GeomKind::Ellipsoid:
+            return sdEllipsoid(local, shape.radii);
+        case GeomKind::Box:
+            return sdBox(local, shape.size);
+        case GeomKind::Prism:
+            return sdPrism(local, shape.sides, shape.height, shape.radius, shape.topRadius);
+        case GeomKind::Pyramid:
+            return sdPrism(local, shape.sides, shape.height, shape.radius, 0.0f);
+        case GeomKind::Polygon:
+            return sdPrism(local, shape.sides, shape.thickness, shape.radius, shape.radius);
+        case GeomKind::Torus:
+            return sdTorus(local, shape.majorRadius, shape.minorRadius);
+        case GeomKind::Capsule:
+            return sdCapsule(local, shape.radius, shape.height);
+        case GeomKind::Hyperboloid:
+            return sdHyperboloid(local, shape.radius, shape.topRadius, shape.height);
+        case GeomKind::Tetrahedron: {
+            const Vec3 q = local / shape.radius;
+            return sdHalfspaces(q, TETRA_NORMALS, 4, 1.0f / 3.0f) * shape.radius;
+        }
+        case GeomKind::Octahedron: {
+            const Vec3 q = local / shape.radius;
+            return (std::fabs(q.x) + std::fabs(q.y) + std::fabs(q.z) - 1.0f) * (shape.radius / std::sqrt(3.0f));
+        }
+        case GeomKind::Dodecahedron: {
+            const Vec3 q = local / shape.radius;
+            return sdHalfspaces(q, DODECA_NORMALS, 12, 0.982246946f) * shape.radius;
+        }
+        case GeomKind::Icosahedron: {
+            const Vec3 q = local / shape.radius;
+            return sdHalfspaces(q, ICOSA_NORMALS, 20, 0.794654472f) * shape.radius;
+        }
+    }
+    return sdSphere(local, shape.radius);
+}
+
+float geometrySdf(const seed::Seed& s, Vec3 p) {
+    float acc = 0.0f;
+    bool first = true;
+    for (const seed::GeomShape& shape : s.world.geometry) {
+        const float d = geometryShapeSdf(shape, p - shape.center);
+        if (shape.combine == seed::GeomCombine::Union) {
+            acc = first ? d : std::min(acc, d);
+        } else if (shape.combine == seed::GeomCombine::Subtract) {
+            acc = std::max(acc, -d);
+        } else {
+            acc = std::max(acc, d);
+        }
+        first = false;
+    }
+    return acc;
+}
+
+bool intersectGeometry(const seed::Seed& s, Vec3 ro, Vec3 rd, float& tHit, Vec3& normal) {
+    if (s.version < 9 || s.world.geometry.empty())
+        return false;
+    Vec3 boundsCenter;
+    float boundsRadius = 0.0f;
+    geometryBounds(s, boundsCenter, boundsRadius);
+    const Vec3 oc = ro - boundsCenter;
+    const float b = core::dot(oc, rd);
+    const float c = core::dot(oc, oc) - boundsRadius * boundsRadius;
+    const float disc = b * b - c;
+    if (disc < 0.0f)
+        return false;
+    const float sq = std::sqrt(disc);
+    float t = std::max(-b - sq, 0.0f);
+    const float tEnd = -b + sq;
+    if (tEnd < t)
+        return false;
+    bool hit = false;
+    constexpr int MAX_STEPS = 80;
+    for (int i = 0; i < MAX_STEPS; ++i) {
+        const Vec3 p = ro + rd * t;
+        const float d = geometrySdf(s, p);
+        if (d < 0.002f) {
+            hit = true;
+            break;
+        }
+        t += std::max(d * 0.75f, 0.004f);
+        if (t > tEnd)
+            break;
+    }
+    if (!hit)
+        return false;
+    const Vec3 p = ro + rd * t;
+    const float e = 0.01f;
+    const Vec3 grad{geometrySdf(s, p + Vec3{e, 0.0f, 0.0f}) - geometrySdf(s, p - Vec3{e, 0.0f, 0.0f}),
+                    geometrySdf(s, p + Vec3{0.0f, e, 0.0f}) - geometrySdf(s, p - Vec3{0.0f, e, 0.0f}),
+                    geometrySdf(s, p + Vec3{0.0f, 0.0f, e}) - geometrySdf(s, p - Vec3{0.0f, 0.0f, e})};
+    normal = core::normalize(grad);
+    tHit = t;
+    return true;
+}
+
+Vec3 shadeGeometry(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, Vec3 n) {
+    const Vec3 albedo{0.82f, 0.79f, 0.73f};
+    const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
+    const float visibility = shadowVisibility(s, cs, p, cs.sunDirection);
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
+    Vec3 color = albedo * (ambient + direct);
+    const float rim = std::pow(1.0f - std::max(core::dot(n, -rd), 0.0f), 3.0f);
+    color = color + albedo * (rim * 0.28f);
+    return color;
+}
+
 Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, float pixelY, std::uint32_t width,
                  std::uint32_t height) {
     const float u = pixelX / static_cast<float>(width);
@@ -818,9 +1099,16 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
 
     ObjectHit objectHit;
     const bool hitObject = intersectObjects(s, scene, ro, rd, objectHit);
+    float tGeom = 0.0f;
+    Vec3 nGeom{0.0f, 1.0f, 0.0f};
+    const bool hitGeom = intersectGeometry(s, ro, rd, tGeom, nGeom);
 
     Vec3 color;
-    if (hitObject && objectHit.t < tWater && (!hit || objectHit.t < tHit)) {
+    if (hitGeom && tGeom < tWater && (!hit || tGeom < tHit) && (!hitObject || tGeom < objectHit.t)) {
+        const Vec3 p = ro + rd * tGeom;
+        color = shadeGeometry(s, scene, p, rd, nGeom);
+        color = applyFog(s, scene, color, rd, tGeom, p.y);
+    } else if (hitObject && objectHit.t < tWater && (!hit || objectHit.t < tHit)) {
         const Vec3 p = ro + rd * objectHit.t;
         color = shadeObject(s, scene, p, rd, objectHit);
         color = applyFog(s, scene, color, rd, objectHit.t, p.y);

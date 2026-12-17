@@ -703,6 +703,95 @@ void testWorldOps() {
     CHECK(finite);
 }
 
+void testGeometry() {
+    using namespace seedlab;
+    const seed::LoadResult loaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "geometry.seed.json");
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& geometry = *loaded.seed;
+    CHECK(geometry.version == 9);
+    CHECK(geometry.world.geometry.size() == 10);
+    const auto scene = synthesis::compileScene(geometry, 64, 36, 0.0f);
+    const auto uniforms = synthesis::makeUniforms(geometry, scene, 64, 36, 1);
+    CHECK(uniforms.geomA[0] == static_cast<float>(geometry.world.geometry.size()));
+    CHECK(uniforms.geomB[0] > 0.0f);
+
+    runtime::RenderOptions options;
+    options.width = 64;
+    options.height = 36;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.0f;
+    const auto full = runtime::renderCpu(geometry, options);
+    CHECK(full.image.rgba == runtime::renderCpu(geometry, options).image.rgba);
+    seed::Seed bareSeed = geometry;
+    bareSeed.world.geometry.clear();
+    CHECK(runtime::renderCpu(bareSeed, options).image.rgba != full.image.rgba);
+
+    // Each primitive kind renders visibly different from the bare scene and is deterministic.
+    seed::Seed base = bareSeed;
+    base.world.operations.clear();
+    base.objects.clear();
+    base.clouds.enabled = false;
+    base.water.optics.enabled = false;
+    base.water.shallow.initialAmplitude = 0.0f;
+    const auto bare = runtime::renderCpu(base, options);
+
+    auto makeShape = [](seed::GeomKind kind) {
+        seed::GeomShape shape;
+        shape.kind = kind;
+        shape.combine = seed::GeomCombine::Union;
+        shape.center = {60.0f, 23.0f, 65.0f};
+        shape.radius = 10.0f;
+        shape.radii = {10.0f, 6.0f, 8.0f};
+        shape.size = {18.0f, 18.0f, 18.0f};
+        shape.sides = 6;
+        shape.height = 14.0f;
+        shape.topRadius = 10.0f;
+        shape.majorRadius = 7.0f;
+        shape.minorRadius = 2.5f;
+        shape.thickness = 5.0f;
+        return shape;
+    };
+    const seed::GeomKind kinds[] = {
+        seed::GeomKind::Sphere,      seed::GeomKind::Ellipsoid, seed::GeomKind::Box,
+        seed::GeomKind::Prism,       seed::GeomKind::Pyramid,   seed::GeomKind::Polygon,
+        seed::GeomKind::Torus,       seed::GeomKind::Capsule,   seed::GeomKind::Hyperboloid,
+        seed::GeomKind::Tetrahedron, seed::GeomKind::Octahedron, seed::GeomKind::Dodecahedron,
+        seed::GeomKind::Icosahedron};
+    for (seed::GeomKind kind : kinds) {
+        seed::Seed variant = base;
+        seed::GeomShape shape = makeShape(kind);
+        if (kind == seed::GeomKind::Pyramid)
+            shape.topRadius = 0.0f;
+        if (kind == seed::GeomKind::Capsule)
+            shape.height = 16.0f;
+        if (kind == seed::GeomKind::Hyperboloid) {
+            shape.radius = 4.0f;
+            shape.topRadius = 8.0f;
+        }
+        variant.world.geometry.push_back(shape);
+        const auto img = runtime::renderCpu(variant, options);
+        CHECK(img.image.rgba != bare.image.rgba);
+        CHECK(img.image.rgba == runtime::renderCpu(variant, options).image.rgba);
+    }
+
+    // CSG: subtracting a sphere from the box changes the rendered result vs the box alone.
+    seed::Seed boxOnly = base;
+    seed::GeomShape box = makeShape(seed::GeomKind::Box);
+    boxOnly.world.geometry.push_back(box);
+    const auto boxImage = runtime::renderCpu(boxOnly, options);
+    seed::Seed csg = boxOnly;
+    seed::GeomShape cut = makeShape(seed::GeomKind::Sphere);
+    cut.combine = seed::GeomCombine::Subtract;
+    cut.center = {67.0f, 27.0f, 72.0f};
+    cut.radius = 9.0f;
+    csg.world.geometry.push_back(cut);
+    CHECK(runtime::renderCpu(csg, options).image.rgba != boxImage.image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -724,6 +813,7 @@ int main() {
     testUnifiedFields();
     testWaterOptics();
     testWorldOps();
+    testGeometry();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

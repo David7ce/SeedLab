@@ -74,8 +74,10 @@ struct SceneUniforms {
     float opticsB[4]; // v7 ior, fresnel F0, reserved, reserved
     float worldA[4]; // v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity
     float worldB[4]; // v8 precipitation rate (shallow source), slant, fall speed (px/s), reserved
+    float geomA[4]; // v9 geometry count, bounds center xyz
+    float geomB[4]; // v9 bounds radius, reserved xyz
 };
-static_assert(sizeof(SceneUniforms) == 352, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 384, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
                                          float time = 0.0f, bool simulateShallow = true);

@@ -25,6 +25,8 @@ public struct Globals
     public float4 opticsB;    // v7 ior, fresnel F0, reserved, reserved
     public float4 worldA;     // v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity
     public float4 worldB;     // v8 precipitation rate, slant, fall speed, reserved
+    public float4 geomA;      // v9 geometry count, bounds center xyz
+    public float4 geomB;      // v9 bounds radius, reserved xyz
 };
 
 #if SEEDLAB_WORLD
@@ -33,6 +35,16 @@ public struct WorldOp
     public float4 a; // type (0 valley, 1 volcano, 2 river, 3 snow, 4 glacier, 5 clouds, 6 precip), params...
     public float4 b; // params...
     public float4 c; // reserved
+};
+#endif
+
+#if SEEDLAB_GEOMETRY
+public struct GeomShape
+{
+    public float4 a; // kind, combine, sides, reserved
+    public float4 b; // center xyz, radius
+    public float4 c; // radii/size/top_radius/height/minorRadius/thickness...
+    public float4 d; // reserved
 };
 #endif
 
@@ -70,6 +82,9 @@ public struct SimCell
 [[vk::binding(4)]] public StructuredBuffer<SimObject> simObjects;
 #if SEEDLAB_WORLD
 [[vk::binding(5)]] public StructuredBuffer<WorldOp> worldOps;
+#endif
+#if SEEDLAB_GEOMETRY
+[[vk::binding(6)]] public StructuredBuffer<GeomShape> geomShapes;
 #endif
 
 public uint pcg(uint v)

@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -50,11 +50,13 @@ build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30
+build\seedlab.exe benchmark seeds\geometry.seed.json --warmup 10 --frames 30
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
 build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
+build\seedlab.exe render seeds\geometry.seed.json --time 3 --output geometry.png
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
 build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 
@@ -359,6 +361,36 @@ Commands: `build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frame
   `landscape_world.main.spv` 260,700 + `shallow.simulate.spv` 12,940 + `objects.simulate.spv` 9,236 = 506,016 B
   (494.2 KiB); total ≈3.63 MiB, no new dependencies.
 
+### Geometry v9 seed — SDF/CSG primitives, 1280×720, 2 AA samples
+
+Seed: `seeds/geometry.seed.json` (v9, seed id `aaef2919d38362dd026176cf9a558647e914539e2bbe60cdeeff95baf927e735`;
+world scene with 10 shapes: sphere, box minus sphere, hex prism, pent pyramid, pentagon plate, ellipsoid,
+hyperboloid, torus, icosahedron). Rendered at t=3 s (90 steps) still hash:
+`c60fd09660e01d76ed3f0a43db923ddef900014b154f61a9f85698bc4fd42f3e`.
+
+Command: `build\seedlab.exe benchmark seeds\geometry.seed.json --warmup 10 --frames 30`.
+
+| Metric (warmup 10, frames 30, t=0) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 32.956 | 32.686 | 34.581 | 30.622 | 35.433 |
+| GPU ms (timestamp) | 32.693 | 32.423 | 34.339 | 30.393 | 35.105 |
+
+- Throughput: **27.96 MPix/s** (≈30.3 fps mean wall), process VRAM 10.8 MiB, GPU allocated estimate 7.03 MiB,
+  deterministic: yes. An earlier run before reshaping the shapes showed high variance (wall mean 47.8 ms, p95
+  82.2, median 33.6; GPU mean 47.0 ms, p95 79.6 → 19.28 MPix/s); both recorded. Cost over world v8 is from
+  sphere-tracing geometry pixels + central-difference normals (SDF loops evaluate up to 10 shapes).
+- CPU/GPU parity (`backend-check geometry`, 128×72, t=3 s = 90 steps): MAE **0.0323/255**, RMSE 0.1798/255,
+  PSNR **63.03 dB**, GPU deterministic.
+- Invariants in `synthesis-tests`: every one of the 13 shape kinds renders differently from the bare scene and is
+  deterministic; CSG subtract sphere on box changes the render vs box alone; geometry uniforms carry shape count
+  and valid bounds; disabling geometry matches the bare world scene. `seed-tests`: v9 canonical round-trip/id,
+  unknown geometry op, sides/minor-radius/first-combine validation, v8 rejects `world.geometry`, v10 rejected.
+- Legacy pixel hashes rechecked after v9: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
+  `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…`, world `4666b056…` unchanged.
+- Footprint: `seedlab.exe` 3,323,392 bytes (3.17 MiB; +25,600 B vs v8); shaders `landscape_geo.main.spv`
+  348,016 + `landscape_world.main.spv` 260,788 + `landscape.main.spv` 223,228 + `shallow.simulate.spv` 12,940 +
+  `objects.simulate.spv` 9,236 = 854,208 B (834.2 KiB); total ≈4.00 MiB, no new dependencies.
+
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
 Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
@@ -442,4 +474,6 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   (single-ray geometric optics; no caustics, multiple scattering or total internal reflection). v8 world ops are
   phenomenological slice 1: valley/river height carve with wet river bed (no flow solver), volcano cone/crater,
   snow/glacier albedo caps, cloud coverage/opacity/darkness override, screen-space rain/hail/snow overlay and a
-  uniform shallow-water rain source. See the physics/math track in `docs/ROADMAP.md`.
+  uniform shallow-water rain source. v9 adds axis-aligned SDF/CSG shapes sphere-traced into the scene (13 kinds,
+  sequential union/subtract/intersect, bounding-sphere acceleration, lit shading, no shape rotations or shadow
+  casting onto terrain). See the physics/math track in `docs/ROADMAP.md`.

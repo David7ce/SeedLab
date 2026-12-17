@@ -26,7 +26,7 @@ Delivered:
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
 are reproducible, measurements recorded, docs sufficient to continue.
 
-## Track transversal - Física y matemáticas (fases 1–4: v4–v8)
+## Track transversal - Física y matemáticas (fases 1–5: v4–v9)
 
 Mapa de referencia (no es un checklist de "asignaturas": cada bloque entra solo cuando una operación/seed concreta
 lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benchmark):
@@ -44,7 +44,8 @@ lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benc
 | Termodinámica (difusión, convección, cambios de estado) | nubes volumétricas/evaporación/niebla térmica | diferido hasta caso de uso visual claro |
 | Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; **v7: refracción Snell del fondo, Beer-Lambert por profundidad, Fresnel Schlick, color por profundidad** | **hecho** base fase 3; falta caústicas/scattering y óptica atmosférica |
 | Electromagnetismo | **campos efectivos E/B v6**: fuerza de Lorentz en objetos, Coulomb entre cargas, acoplamiento E al agua; gravedad/viento como campos efectivos estilizados | **hecho** fase 2c; ampliar solo con operación/seed concreta |
-| Mundo procedural / operadores | **v8 slice 1**: `world.operations` declarativas (valle/río, volcán, nieve/glaciar, nubes densas/oscuras, lluvia/granizo/nieve + fuente de masa shallow); registro estricto y variante de shader `SEEDLAB_WORLD` | **hecho** slice 1; siguiente: cuevas 3D/SDF, geometría SDF/CSG, bosques, lava/erupción, fases termo/hidrología |
+| Mundo procedural / operadores | **v8 slice 1**: `world.operations` declarativas (valle/río, volcán, nieve/glaciar, nubes densas/oscuras, lluvia/granizo/nieve + fuente de masa shallow); registro estricto y variante de shader `SEEDLAB_WORLD` | **hecho** slice 1 |
+| Geometría / SDF-CSG | **v9 slice 2**: `world.geometry` (≤12): esfera, elipsoide, caja, prisma/pirámide/polygon n-gonal, toro, cápsula, hiperboloide, platónicos; union/subtract/intersect; sphere tracing + normales; `SEEDLAB_GEOMETRY` | **hecho** slice 2; falta rotaciones/transformaciones, CSG árbol, sombras proyectadas y cuevas 3D |
 
 Fases:
 
@@ -91,9 +92,12 @@ Fases:
       `landscape.main.spv` intacto + `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`); binding 5 `WorldOp`;
       uniforms 352 B (`worldA/worldB`). Invariantes y CPU/GPU a t=3 s PSNR 63.01 dB; benchmark 26.25 ms wall /
       35.11 MPix/s; seed `world.seed.json`; hashes v1–v7 sin cambios.
-- [ ] **Slice 2 - Geometría SDF/CSG:** polígonos regulares n lados (3..14+), prismas/pirámides n-gonales,
-      sólidos platónicos, esferas/elipsoides/hiperboloides, unión/intersección/resta e instancias; ray-march de
-      intersección/SDF, tests de distancias y paridad CPU/GPU.
+- [x] **Slice 2 - Geometría SDF/CSG (v9):** `world.geometry` (≤12 formas): esfera, elipsoide, caja, prisma/
+      pirámide/polygon n-gonal (3..32 lados), toro, cápsula, hiperboloide, tetraedro/octaedro/dodecaedro/
+      icosaedro; combine union/subtract/intersect secuencial; SDF + sphere tracing 80 pasos en esfera envolvente,
+      normales por diferencias centrales, sombreado Lambert+sombra+rim; tercer shader `landscape_geo.main.spv`
+      (`-DSEEDLAB_GEOMETRY=1`); binding 6 `GeomShape`; uniforms 384 B; invariantes de 13 formas y CSG; CPU/GPU a
+      t=3 s PSNR 63.03 dB; benchmark 32.96 ms wall / 27.96 MPix/s; seed `geometry.seed.json`; hashes v1–v8 intactos.
 - [ ] **Slice 3 - Cueva/volumen local, bosque/impostores, lava/erupción y acoplamientos de fases:** cuevas con
       SDF 3D local, vegetación por densidad + instancias LOD, lava/fuego/erupción, temperatura/fases agua-nieve-hielo,
       lluvia→shallow con impactos, hidrología de flujo; solo con operación concreta, invariantes y benchmark.

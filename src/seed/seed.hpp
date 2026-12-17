@@ -15,8 +15,9 @@ namespace seedlab::seed {
 inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
 inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
-inline constexpr int VERSION = 8;
-inline constexpr int LEGACY_VERSION = 7;
+inline constexpr std::uint32_t MAX_GEOMETRY = 12;
+inline constexpr int VERSION = 9;
+inline constexpr int LEGACY_VERSION = 8;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -203,8 +204,47 @@ struct WorldOp {
     float fallSpeed = 600.0f;
 };
 
+// v9: analytic/SDF geometry primitives with sequential CSG combinations, rendered into the raymarched scene.
+enum class GeomKind : std::uint32_t {
+    Sphere = 0,
+    Ellipsoid = 1,
+    Box = 2,
+    Prism = 3,
+    Pyramid = 4,
+    Polygon = 5,
+    Torus = 6,
+    Capsule = 7,
+    Hyperboloid = 8,
+    Tetrahedron = 9,
+    Octahedron = 10,
+    Dodecahedron = 11,
+    Icosahedron = 12,
+};
+
+enum class GeomCombine : std::uint32_t {
+    Union = 0,
+    Subtract = 1,
+    Intersect = 2,
+};
+
+struct GeomShape {
+    GeomKind kind = GeomKind::Sphere;
+    GeomCombine combine = GeomCombine::Union;
+    core::Vec3 center{0.0f, 0.0f, 0.0f};
+    float radius = 1.0f;                 // sphere, prism/pyramid/hyperboloid base, capsule, torus minor? no: radius field
+    core::Vec3 radii{1.0f, 1.0f, 1.0f}; // ellipsoid
+    core::Vec3 size{2.0f, 2.0f, 2.0f};  // box full extents
+    std::uint32_t sides = 6;            // prism/pyramid/polygon
+    float height = 2.0f;                // prism/pyramid/hyperboloid/capsule total height
+    float topRadius = 1.0f;             // prism top circumradius, hyperboloid top radius
+    float majorRadius = 1.0f;           // torus
+    float minorRadius = 0.25f;          // torus
+    float thickness = 0.5f;             // polygon plate thickness
+};
+
 struct WorldParams {
     std::vector<WorldOp> operations;
+    std::vector<GeomShape> geometry;
 };
 
 struct Seed {

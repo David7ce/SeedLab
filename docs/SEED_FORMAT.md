@@ -1,7 +1,12 @@
-# Seed Format v8 (`seedlab.seed`)
+# Seed Format v9 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 8 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v7 it adds the required `world` block with an ordered
+A seed describes a computational process, not the resulting image. Version 9 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v8 it adds the required `world.geometry` array (at most 12
+SDF/CSG shapes: sphere, ellipsoid, box, n-gonal prism/pyramid/polygon plate, torus, capsule, hyperboloid and
+tetrahedron/octahedron/dodecahedron/icosahedron, combined with union/subtract/intersect). Legacy v1–v8 seeds keep
+their canonical bytes/ids and pixels bit-identically.
+
+Version 8 added the required `world` block with an ordered
 `operations` array of declarative, strictly typed world operations (terrain valley/river carve, volcano
 cone/crater, snow/glacier materials, cloud overrides/darkness, rain/hail/snow overlay with shallow-water rain
 source). Legacy v1–v7 seeds keep their canonical bytes/ids and pixels bit-identically.
@@ -27,7 +32,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1–7 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–8 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -124,6 +129,27 @@ The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/sha
 }
 ```
 
+The checked-in v9 seed is [`seeds/geometry.seed.json`](../seeds/geometry.seed.json); it extends the world scene
+with this `world.geometry` array (snippet):
+
+```json
+"geometry": [
+  { "op": "geom.sphere", "combine": "union", "center": [24, 27, 50], "radius": 3.4 },
+  { "op": "geom.box", "combine": "union", "center": [36, 26, 45], "size": [5.5, 5.5, 5.5] },
+  { "op": "geom.sphere", "combine": "subtract", "center": [37, 27.5, 48.2], "radius": 2.1 },
+  { "op": "geom.prism", "combine": "union", "center": [48, 27, 44], "sides": 6, "radius": 3.2,
+    "top_radius": 3.2, "height": 6.5 },
+  { "op": "geom.pyramid", "combine": "union", "center": [60, 27, 44], "sides": 5, "radius": 3.6, "height": 6.5 },
+  { "op": "geom.polygon", "combine": "union", "center": [38, 23.5, 62], "sides": 5, "radius": 2.8,
+    "thickness": 1 },
+  { "op": "geom.ellipsoid", "combine": "union", "center": [72, 27.5, 48], "radii": [3.6, 2.2, 2.8] },
+  { "op": "geom.hyperboloid", "combine": "union", "center": [84, 27, 48], "radius": 1.8,
+    "top_radius": 3.8, "height": 7.5 },
+  { "op": "geom.torus", "combine": "union", "center": [54, 23.5, 64], "major_radius": 3.4, "minor_radius": 0.9 },
+  { "op": "geom.icosahedron", "combine": "union", "center": [70, 26, 64], "radius": 3.4 }
+]
+```
+
 The checked-in v8 world seed is [`seeds/world.seed.json`](../seeds/world.seed.json); it extends the v7 optics
 scene with this top-level `world` block (up to 16 ordered operations):
 
@@ -205,7 +231,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`..`8` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`9` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -372,6 +398,27 @@ step).
 Multiple weather ops: the last `weather.clouds`/`weather.precipitation` wins for rendering/rain source; material
 ops apply sequentially; terrain/hydrology ops accumulate in order. Validation enforces all ranges and field sets.
 
+### Geometry SDF/CSG (v9 only, required `world.geometry` array of at most 12 shapes)
+
+Shapes are evaluated as signed distance fields and combined sequentially in listed order (`union = min`,
+`subtract = max(acc,-d)`, `intersect = max(acc,d)`; the first shape must be `union`) within a bounding sphere;
+rays are sphere-traced (80 steps max, step `0.75·d`, hit eps 0.002) and shaded with a lit albedo
+`(0.82,0.79,0.73)` + rim. All shapes require `op`, `combine` (`"union"`/`"subtract"`/`"intersect"`), `center`
+(3 floats, each -5000..5000) plus:
+
+| `op` | Extra fields (ranges) |
+| --- | --- |
+| `geom.sphere` | `radius` [0.01,1000] |
+| `geom.ellipsoid` | `radii` [3 floats, each 0.01,1000] |
+| `geom.box` | `size` [3 floats full extents, each 0.01,2000] |
+| `geom.prism` | `sides` 3..32, `radius` [0.01,1000] bottom circumradius, `top_radius` [0,1000], `height` [0.01,2000] |
+| `geom.pyramid` | `sides` 3..32, `radius` [0.01,1000], `height` [0.01,2000] (top radius 0) |
+| `geom.polygon` | `sides` 3..32, `radius` [0.01,1000], `thickness` [0.01,500] (flat n-gon plate in XZ) |
+| `geom.torus` | `major_radius` [0.01,1000], `minor_radius` [0.005,1000], `minor_radius <= major_radius` |
+| `geom.capsule` | `radius` [0.01,500], `height` [0.02,2000], `height >= 2*radius` |
+| `geom.hyperboloid` | `radius` [0.01,1000] waist, `top_radius` [0.01,2000] (`>= radius`), `height` [0.02,2000] |
+| `geom.tetrahedron` / `geom.octahedron` / `geom.dodecahedron` / `geom.icosahedron` | `radius` [0.01,1000] (circumradius) |
+
 ### Execution
 
 | Field | Type | Valid range | Meaning |
@@ -403,6 +450,8 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
   ior, fresnel.
 - v8 only (after objects, before execution): `world` containing `operations`, an array of op objects in the field
   order of the op table (e.g. `op`, `center_x`, `width`, `depth`, `meander`, `wavelength`, `wetness`).
+- v9 world: after `operations`, `geometry` array with each shape in the order `op`, `combine`, `center` and the
+  op-specific fields of the geometry table.
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -421,16 +470,20 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–8);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–9);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
   versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water,
-  v7 `water.optics` in older versions or missing in v7, v8 `world` in older versions or missing in v8);
+  v7 `water.optics` in older versions or missing in v7, v8 `world` in older versions or missing in v8, v9
+  `world.geometry` missing in v9 or present in v1–v8);
 - v6 `fields` values outside their ranges, more than 8 objects, or object radius/mass/charge/position/velocity out
   of range, unknown `fields`/`objects[i]` keys, or invalid `objects` type/array shape;
 - v7 `water.optics` absorption/ior/fresnel out of range, unknown keys or wrong types;
 - v8 unknown `world.operations[i].op`, unknown/extraneous per-op keys, missing fields, >16 operations, invalid
-  precipitation `kind`/value ranges, or `max_height < min_height` on material ops.
+  precipitation `kind`/value ranges, or `max_height < min_height` on material ops;
+- v9 unknown geometry op/combine, wrong fields/types, >12 shapes, first shape not `union`, `sides` outside 3..32,
+  non-positive radii/sizes/heights, torus `minor_radius > major_radius`, capsule `height < 2*radius`, or
+  hyperboloid `top_radius < radius`.
 
 ### Water model and spectral ocean (v4 only)
 
@@ -479,7 +532,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `8`; supported versions are `1`..`8`.
+- Current version is `9`; supported versions are `1`..`9`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -502,6 +555,9 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 - **v7 → v8:** adds required top-level `world` with `operations`. v1–v7 seeds load with empty operations and
   canonical v1–v7 omit `world` so their bytes, ids and pixels stay identical; v1–v7 seeds containing `world` are
   rejected as an unknown field. v8 seeds use the `SEEDLAB_WORLD` shader variant; all previous ops remain valid.
+- **v8 → v9:** adds `world.geometry` (required in v9; rejected as an unknown field in v1–v8). v1–v8 seeds load
+  with empty geometry and canonical v1–v8 omit `geometry`, keeping bytes, ids and pixels identical. v9 seeds use
+  the `SEEDLAB_GEOMETRY` shader variant (which also includes v8 world operations).
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

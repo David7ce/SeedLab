@@ -701,6 +701,253 @@ float3 displayColor(float3 linearColor, float exposure)
     return float3(pow(mapped.x, invGamma), pow(mapped.y, invGamma), pow(mapped.z, invGamma));
 }
 
+#if SEEDLAB_GEOMETRY
+static const float3 TETRA_NORMALS[4] = {
+    float3(-0.577350269, -0.577350269, -0.577350269),
+    float3(-0.577350269, 0.577350269, 0.577350269),
+    float3(0.577350269, -0.577350269, 0.577350269),
+    float3(0.577350269, 0.577350269, -0.577350269),
+};
+static const float3 DODECA_NORMALS[12] = {
+    float3(0.0, -0.525731112, -0.850650808), float3(-0.525731112, -0.850650808, 0.0),
+    float3(-0.850650808, 0.0, -0.525731112), float3(0.0, -0.525731112, 0.850650808),
+    float3(-0.525731112, 0.850650808, 0.0),  float3(0.850650808, 0.0, -0.525731112),
+    float3(0.0, 0.525731112, -0.850650808),  float3(0.525731112, -0.850650808, 0.0),
+    float3(-0.850650808, 0.0, 0.525731112),  float3(0.0, 0.525731112, 0.850650808),
+    float3(0.525731112, 0.850650808, 0.0),   float3(0.850650808, 0.0, 0.525731112),
+};
+static const float3 ICOSA_NORMALS[20] = {
+    float3(-0.577350269, -0.577350269, -0.577350269), float3(0.0, -0.934172359, -0.356822090),
+    float3(-0.356822090, 0.0, -0.934172359),          float3(0.356822090, 0.0, -0.934172359),
+    float3(0.577350269, -0.577350269, -0.577350269),  float3(-0.934172359, -0.356822090, 0.0),
+    float3(0.0, -0.934172359, 0.356822090),           float3(-0.577350269, -0.577350269, 0.577350269),
+    float3(-0.577350269, 0.577350269, -0.577350269),  float3(-0.934172359, 0.356822090, 0.0),
+    float3(0.577350269, -0.577350269, 0.577350269),   float3(-0.356822090, 0.0, 0.934172359),
+    float3(0.356822090, 0.0, 0.934172359),            float3(0.0, 0.934172359, -0.356822090),
+    float3(-0.577350269, 0.577350269, 0.577350269),   float3(0.0, 0.934172359, 0.356822090),
+    float3(0.577350269, 0.577350269, -0.577350269),   float3(0.934172359, -0.356822090, 0.0),
+    float3(0.934172359, 0.356822090, 0.0),            float3(0.577350269, 0.577350269, 0.577350269),
+};
+
+float sdSphere(float3 p, float r) { return length(p) - r; }
+
+float sdEllipsoid(float3 p, float3 r)
+{
+    float k0 = length(p / r);
+    float k1 = length(p / (r * r));
+    return k0 * (k0 - 1.0) / max(k1, 1e-6);
+}
+
+float sdBox(float3 p, float3 size)
+{
+    float3 q = abs(p) - size * 0.5;
+    float3 qp = max(q, float3(0.0, 0.0, 0.0));
+    return length(qp) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdTorus(float3 p, float majorRadius, float minorRadius)
+{
+    float q = sqrt(p.x * p.x + p.z * p.z) - majorRadius;
+    return sqrt(q * q + p.y * p.y) - minorRadius;
+}
+
+float sdCapsule(float3 p, float radius, float height)
+{
+    float halfSegment = max(0.0, height * 0.5 - radius);
+    float y = p.y - clamp(p.y, -halfSegment, halfSegment);
+    return sqrt(p.x * p.x + p.z * p.z + y * y) - radius;
+}
+
+float sdRegularPolygon2D(float px, float pz, float sides, float radius)
+{
+    float len = sqrt(px * px + pz * pz);
+    float an = 3.14159265358979 / sides;
+    float apothem = radius * cos(an);
+    if (len < 1e-6)
+        return -apothem;
+    float seg = 6.28318530717959 / sides;
+    float a = atan2(pz, px);
+    float wrapped = a - seg * floor(a / seg + 0.5);
+    float qx = len * cos(wrapped);
+    float qy = len * sin(wrapped);
+    float halfEdge = radius * sin(an);
+    float dx = qx - apothem;
+    float dy = abs(qy) - halfEdge;
+    float ox = max(dx, 0.0);
+    float oy = max(dy, 0.0);
+    return sqrt(ox * ox + oy * oy) + min(max(dx, dy), 0.0);
+}
+
+float sdPrism(float3 p, uint sides, float height, float rBottom, float rTop)
+{
+    float halfH = height * 0.5;
+    float t = clamp((p.y + halfH) / height, 0.0, 1.0);
+    float rAt = rBottom + (rTop - rBottom) * t;
+    float d2 = sdRegularPolygon2D(p.x, p.z, float(sides), rAt);
+    float slope = (rTop - rBottom) / height;
+    float cosSlope = 1.0 / sqrt(1.0 + slope * slope);
+    return max(d2 * cosSlope, abs(p.y) - halfH);
+}
+
+float sdHyperboloid(float3 p, float radius, float topRadius, float height)
+{
+    float halfH = height * 0.5;
+    float k = (topRadius * topRadius - radius * radius) / (halfH * halfH);
+    float y = clamp(p.y, -halfH, halfH);
+    float rAt = sqrt(max(0.0, radius * radius + k * y * y));
+    float radial = sqrt(p.x * p.x + p.z * p.z) - rAt;
+    float slope = (k * y) / max(rAt, 1e-4);
+    float dSide = radial / sqrt(1.0 + slope * slope);
+    return max(dSide * 0.7, abs(p.y) - halfH);
+}
+
+float sdTetra(float3 p)
+{
+    float d = -1e30;
+    for (int i = 0; i < 4; ++i)
+        d = max(d, dot(p, TETRA_NORMALS[i]) - 1.0 / 3.0);
+    return d;
+}
+
+float sdDodeca(float3 p)
+{
+    float d = -1e30;
+    for (int i = 0; i < 12; ++i)
+        d = max(d, dot(p, DODECA_NORMALS[i]) - 0.982246946);
+    return d;
+}
+
+float sdIcosa(float3 p)
+{
+    float d = -1e30;
+    for (int i = 0; i < 20; ++i)
+        d = max(d, dot(p, ICOSA_NORMALS[i]) - 0.794654472);
+    return d;
+}
+
+float geometryShapeSdf(GeomShape shape, float3 local)
+{
+    uint kind = uint(shape.a.x + 0.5);
+    uint sides = uint(shape.a.z + 0.5);
+    if (kind == 0u)
+        return sdSphere(local, shape.b.w);
+    if (kind == 1u)
+        return sdEllipsoid(local, shape.c.xyz);
+    if (kind == 2u)
+        return sdBox(local, shape.c.xyz);
+    if (kind == 3u)
+        return sdPrism(local, sides, shape.c.y, shape.b.w, shape.c.x);
+    if (kind == 4u)
+        return sdPrism(local, sides, shape.c.y, shape.b.w, 0.0);
+    if (kind == 5u)
+        return sdPrism(local, sides, shape.c.y, shape.b.w, shape.b.w);
+    if (kind == 6u)
+        return sdTorus(local, shape.b.w, shape.c.x);
+    if (kind == 7u)
+        return sdCapsule(local, shape.b.w, shape.c.x);
+    if (kind == 8u)
+        return sdHyperboloid(local, shape.b.w, shape.c.x, shape.c.y);
+    if (kind == 9u)
+    {
+        float3 q = local / shape.b.w;
+        return sdTetra(q) * shape.b.w;
+    }
+    if (kind == 10u)
+    {
+        float3 q = local / shape.b.w;
+        return (abs(q.x) + abs(q.y) + abs(q.z) - 1.0) * (shape.b.w / sqrt(3.0));
+    }
+    if (kind == 11u)
+    {
+        float3 q = local / shape.b.w;
+        return sdDodeca(q) * shape.b.w;
+    }
+    {
+        float3 q = local / shape.b.w;
+        return sdIcosa(q) * shape.b.w;
+    }
+}
+
+float geometrySdf(float3 p)
+{
+    float acc = 0.0;
+    bool first = true;
+    uint count = uint(G.geomA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        GeomShape shape = geomShapes[i];
+        float d = geometryShapeSdf(shape, p - shape.b.xyz);
+        uint combine = uint(shape.a.y + 0.5);
+        if (combine == 0u)
+            acc = first ? d : min(acc, d);
+        else if (combine == 1u)
+            acc = max(acc, -d);
+        else
+            acc = max(acc, d);
+        first = false;
+    }
+    return acc;
+}
+
+bool intersectGeometry(float3 ro, float3 rd, out float tHit, out float3 normal)
+{
+    tHit = 0.0;
+    normal = float3(0.0, 1.0, 0.0);
+    if (G.geomA.x < 0.5)
+        return false;
+    float3 center = G.geomA.yzw;
+    float boundsRadius = G.geomB.x;
+    float3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - boundsRadius * boundsRadius;
+    float disc = b * b - c;
+    if (disc < 0.0)
+        return false;
+    float sq = sqrt(disc);
+    float t = max(-b - sq, 0.0);
+    float tEnd = -b + sq;
+    if (tEnd < t)
+        return false;
+    bool hit = false;
+    for (int i = 0; i < 80; ++i)
+    {
+        float3 p = ro + rd * t;
+        float d = geometrySdf(p);
+        if (d < 0.002)
+        {
+            hit = true;
+            break;
+        }
+        t += max(d * 0.75, 0.004);
+        if (t > tEnd)
+            break;
+    }
+    if (!hit)
+        return false;
+    float3 p = ro + rd * t;
+    float e = 0.01;
+    float3 grad = float3(geometrySdf(p + float3(e, 0.0, 0.0)) - geometrySdf(p - float3(e, 0.0, 0.0)),
+                         geometrySdf(p + float3(0.0, e, 0.0)) - geometrySdf(p - float3(0.0, e, 0.0)),
+                         geometrySdf(p + float3(0.0, 0.0, e)) - geometrySdf(p - float3(0.0, 0.0, e)));
+    normal = normalize(grad);
+    tHit = t;
+    return true;
+}
+
+float3 shadeGeometry(float3 p, float3 rd, float3 n, float maxH)
+{
+    float3 albedo = float3(0.82, 0.79, 0.73);
+    float ndl = max(dot(n, G.sunDir.xyz), 0.0);
+    float visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxH);
+    float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
+    float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
+    float3 color = albedo * (ambient + direct);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+    color = color + albedo * (rim * 0.28);
+    return color;
+}
+#endif
+
 float3 shadeLinear(float2 pixelPos, uint2 size)
 {
     float2 uv = pixelPos / float2(size);
@@ -744,7 +991,24 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     float objectCharge = 0.0;
     bool hitObject = intersectObjects(ro, rd, tObject, objectCenter, objectRadius, objectCharge);
 
+#if SEEDLAB_GEOMETRY
+    float tGeom = 0.0;
+    float3 nGeom = float3(0.0, 1.0, 0.0);
+    bool geomHit = false;
+    if (G.geomA.x > 0.5)
+        geomHit = intersectGeometry(ro, rd, tGeom, nGeom);
+#endif
+
     float3 color;
+#if SEEDLAB_GEOMETRY
+    if (geomHit && tGeom < tWater && (!hit || tGeom < tHit) && (!hitObject || tGeom < tObject))
+    {
+        float3 p = ro + rd * tGeom;
+        color = shadeGeometry(p, rd, nGeom, maxH);
+        color = applyFog(color, rd, tGeom, p.y);
+    }
+    else
+#endif
     if (hitObject && tObject < tWater && (!hit || tObject < tHit))
     {
         float3 p = ro + rd * tObject;
