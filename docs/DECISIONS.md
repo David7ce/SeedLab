@@ -189,10 +189,10 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 ## D13 — Build and test workflow
 
 **Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
-renders the sample seed. Tests are standalone executables with no test framework. CTest registers nine tests
+renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
-`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `aa-quality-check`); backend tests
-exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
+`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `aa-quality-check`, `hud-tests`);
+backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
 **Why.** Minimizes dependencies and keeps tests fast (total run ≈0.5 s on the reference machine) and readable.
@@ -360,6 +360,31 @@ deterministically; CPU replays from 0 every call). Same seed/time yields the sam
 progress. If the simulation grows (nonlinear SWE, larger grids, GPU-only state), seed v6+ should define
 substeps/checkpointing and consider a real time-integration API instead of per-render floor(time/dt). Next
 physics steps: nonlinear terms/topography/wet-dry or water optics.
+
+## D19 — Built-in preview HUD and terminal-friendly launch (tiny, dependency-free)
+
+**Decision.** `seedlab preview` (alias `seedlab play`) draws a HUD panel in the top-left of the window using a
+header-only 5×7 bitmap font (`src/cli/hud.hpp`, ASCII uppercase/digits/symbols, 2× scale) rasterized on the CPU
+into a host-visible buffer (width = min(window, 1020), height = 96) and copied into the swapchain image after the
+main blit via `vkCmdCopyBufferToImage`. The panel shows seed name, time, FPS, PLAY/PAUSE, the available keys and
+the last key pressed with its effect; `H`/`Tab` toggles it, `--no-hud` starts hidden. Preview startup prints a
+compact terminal summary (seed id, GPU, window/samples, keys) instead of the full usage text. Shallow/spectral
+water now count as animated in preview even without clouds/orbit.
+
+**Why.** The user launches from Windows Terminal and wants immediate feedback about which keys exist and what was
+pressed without adding a UI framework, font files or a separate text renderer. An opaque dark panel avoids alpha
+blending/pipeline work; copying a small host buffer to the swapchain needs no new pipeline/layout and no external
+dependency.
+
+**Measured footprint.** `seedlab.exe` grew by ~9.7 KiB (3,242,496 → 3,252,224 bytes = 3.10 MiB); shader payload
+unchanged at 123.1 KiB; total app ≈3.22 MiB. HUD rendering writes ~1020×96×4 ≈ 383 KiB mapped memory only when
+the HUD/status changes (animated seeds redraw each frame; copy is small relative to the full-frame blit).
+`hud-tests` covers layout, non-empty glyph rendering, RGBA/BGRA order and clipping.
+
+**Consequences.** Bitmap font covers uppercase ASCII/digits/common punctuation; lowercase is uppercased and
+accented characters are not supported (HUD labels use ASCII Spanish). HUD is preview-only and never affects render
+hashes/benchmarks. Resizing recreates the small HUD buffer; very small windows (<32 px) skip it. Keep font/code
+tiny; do not pull in SDL_ttf/ImGui for this.
 
 ## Open questions / revisit triggers
 

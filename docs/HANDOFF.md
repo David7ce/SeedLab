@@ -20,7 +20,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 - Render GPU + referencia CPU con la misma matemática (hash PCG, value noise, fBm, ray-march adaptativo, sombras
   solares suaves, cielo/nubes, agua plana con rizos, agua espectral v4, shallow water 2D v5 con estado/paso fijo,
   paletas de ecosistema, AA espacial R2).
-- **9/9 tests CTest pasan**:
+- **10/10 tests CTest pasan**:
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.
@@ -28,7 +28,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
   - `backend-cpu-gpu-shallow` (shallow v5 a t=1 s, 30 pasos): MAE 0.5399/255, RMSE 1.9362/255, PSNR 42.39 dB.
   - `aa-quality-check`: 96×54 CPU contra referencia de 16 muestras — samples 1/2/4/8 → MAE 3.103/2.306/1.336/0.725
     por 255 y PSNR 30.85/33.80/38.11/42.96 dB (determinista y monótono decreciente).
-  - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`.
+  - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `hud-tests`.
 
 ### Seeds y artefactos
 
@@ -44,7 +44,9 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 - CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, `version`, `help`.
 - `seedlab video` renderiza frames deterministas `t = start + frame/fps` y los envía por pipe a `ffmpeg` externo
   (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5 en tiempo real
-  (Space pausa/continúa, flechas sol, +/- exposición, R reset, S guarda `preview.png`, Esc salir).
+  (Space pausa/continúa, flechas sol, +/- exposición, R reset, S guarda `preview.png`, H/Tab muestra/oculta HUD,
+  Esc salir). El HUD integrado (fuente bitmap 5×7 propia, sin dependencias) muestra estado/tiempo/FPS, controles y
+  la última tecla pulsada. Alias de terminal: `seedlab play <seed.json>`; `--no-hud` para ocultarlo al inicio.
 - Muestras generadas (ignoradas por git): `landscape.png`, `coast.png`, `swell.png`, `shallow.png`,
   `coast.mp4`, `swell.mp4`, `shallow.mp4`, `experiments/run/`.
 - Seeds vigentes: `landscape.seed.json` (v2 legacy), `coast.seed.json` (v3 plana), `swell.seed.json` (v4
@@ -84,7 +86,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 ## Comandos
 
 ```powershell
-pwsh build.ps1                     # configure + build + 9 tests CTest
+pwsh build.ps1                     # configure + build + 10 tests CTest
 pwsh build.ps1 -Run                # ... y renderiza landscape.png
 pwsh build.ps1 -Clean
 build\seedlab.exe render seeds\coast.seed.json --output coast.png
@@ -96,6 +98,8 @@ build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscap
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
 build\seedlab.exe preview seeds\coast.seed.json
+build\seedlab.exe play seeds\shallow.seed.json
+build\seedlab.exe preview seeds\shallow.seed.json --samples 1 --no-hud
 build\seedlab.exe benchmark seeds\coast.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
@@ -132,8 +136,8 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 | Vídeo coast, 720p, 2 AA, 30 fps, 240 frames | - | - | - | 31.4 ms/frame (7.53 s total) | - |
 | Vídeo shallow, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 34.0 ms/frame (4.08 s total) | - |
 
-- App ejecutable: `seedlab.exe` 3,09 MiB (3.242.496 bytes) + shaders `landscape.main.spv` + `shallow.simulate.spv`
-  123,1 KiB (126.032 bytes) ≈ **3,21 MiB**, sin DLLs propias (SDL3 estática, Vulkan cargado con volk).
+- App ejecutable: `seedlab.exe` 3,10 MiB (3.252.224 bytes, HUD incluido: +9,7 KiB) + shaders `landscape.main.spv` +
+  `shallow.simulate.spv` 123,1 KiB (126.032 bytes) ≈ **3,22 MiB**, sin DLLs propias (SDL3 estática, Vulkan con volk).
 - Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se
   usa `-Validation`) y `fetchcontent` ~136 MiB. Son herramientas de compilación/validación, no parte de la app y
   no viven en la carpeta sincronizada; `tools/` ya no existe en el repo (se migró a la caché).

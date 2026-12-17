@@ -109,6 +109,7 @@ build\seedlab.exe video seeds\coast.seed.json --output coast_1080.mp4 --width 19
 
 # Live animated preview (Space pause/play)
 build\seedlab.exe preview seeds\coast.seed.json
+build\seedlab.exe play seeds\shallow.seed.json
 ```
 
 Run `build\seedlab.exe help` for all options. Common options: `--backend gpu|cpu`, `--width/--height`,
@@ -148,10 +149,15 @@ Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (
 
 ### Preview controls
 
-`preview` opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and animating
-deterministically when the seed has clouds/camera sway/water motion: `Space` pause/play, `←`/`→` sun azimuth,
-`↑`/`↓` sun elevation, `+`/`-` exposure, `R` reset (time 0), `S` save `preview.png` at the current time, `Esc`
-quit. Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not persisted.
+`preview` (alias `play`) opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and
+animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It shows a
+built-in on-screen HUD (no external font or GUI library): top line with seed name, time, FPS and PLAY/PAUSE, the
+available keys, and the **last key pressed with its effect**. Keys: `Space` pause/play, `←`/`→` sun azimuth,
+`↑`/`↓` sun elevation, `+`/`-` exposure, `R` reset (time 0), `S` save `preview.png` at the current time, `H`/`Tab`
+toggle HUD, `Esc` quit. `--no-hud` starts with the panel hidden; `--samples 1` is the fastest live preview.
+Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not persisted.
+The HUD is a 5×7 bitmap font drawn into a small host buffer and copied into the swapchain image (≈10 KiB of
+executable growth, no dependency).
 
 ## Reproducibility
 

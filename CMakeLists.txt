@@ -133,3 +133,8 @@ add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)
 seedlab_warnings(aa-check)
 add_test(NAME aa-quality-check COMMAND aa-check "${PROJECT_SOURCE_DIR}/seeds/landscape.seed.json")
+
+add_executable(hud-tests tests/hud_test.cpp)
+target_link_libraries(hud-tests PRIVATE seedlab_core)
+seedlab_warnings(hud-tests)
+add_test(NAME hud-tests COMMAND hud-tests)

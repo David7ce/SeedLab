@@ -106,7 +106,7 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
-`aa-quality-check`; the backend tests return 77 → CTest skip when no Vulkan device exists). Add tests for new core
+`aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no Vulkan device exists). Add tests for new core
 logic, seed rules, synthesis operations, physics invariants (flat equilibrium, mass conservation, CFL/stability)
 and backend consistency. `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0). Video export is not in CTest because it needs external `ffmpeg`; verify manually with a short clip
 (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
@@ -132,8 +132,10 @@ of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged 
 copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
-(libx264 → yuv420p MP4); `preview` advances `previewTime` from the SDL performance counter and re-renders each
-frame for animated seeds (Space toggles pause). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
+(libx264 → yuv420p MP4); `preview` (alias `play`) advances `previewTime` from the SDL performance counter and
+re-renders each frame for animated seeds (Space toggles pause). It draws a built-in HUD (`src/cli/hud.hpp`, 5×7
+bitmap font, no external libs) into a host buffer copied to the swapchain top-left: status/time/FPS, controls and
+last key action; `H`/`Tab` toggles it (`--no-hud` starts hidden). Keep the HUD dependency-free and tiny (~10 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
 buffers (`shallow.simulate.spv` pass) and advances to `floor(time/dt)` steps deterministically, reusing state when
 time increases and resetting to the initial state when the seed changes or time goes backwards. `renderCpu`
 replays from the initial state to `floor(time/dt)` on every call (reference; slower).

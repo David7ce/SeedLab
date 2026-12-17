@@ -264,6 +264,7 @@ as unmeasured.
 | `backend-cpu-gpu-swell` | `tests/backend_check.cpp` | same check on the swell v4 seed (spectral ocean waves + clouds + auto ecosystem) |
 | `backend-cpu-gpu-shallow` | `tests/backend_check.cpp` | same check on shallow v5 at t = 1 s (30 fixable steps CPU vs GPU state/step parity; MAE ~0.54/255, PSNR ~42.4 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
+| `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping |
 
 ### Video and live preview frontends
 
@@ -272,11 +273,15 @@ as unmeasured.
   each frame at `t = start + frame/fps` with readback, writes raw RGBA frames to `ffmpeg`'s stdin pipe
   (`libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart`, no audio), waits for close, and
   reports elapsed/average frame time. Requires an external `ffmpeg` (`--ffmpeg PATH` overrides).
-- **Preview (`seedlab preview`):** opens an SDL3 Vulkan window/swapchain, creates `Device` + `GpuRenderer`, and
-  renders the current seed. For seeds with clouds/camera sway/water speed it advances `previewTime` from the SDL
-  performance counter (clamped dt, looped by `animation.duration_seconds`) and re-renders each frame; Space
-  toggles pause, R resets time/seed, S saves `preview.png`, arrows change sun, +/- exposure. Static v2 seeds render
-  only on edits/resize. Preview is never part of benchmark timings.
+- **Preview (`seedlab preview`, alias `play`):** opens an SDL3 Vulkan window/swapchain, creates `Device` +
+  `GpuRenderer`, and renders the current seed. For seeds with clouds/camera sway/water speed/shallow-or-spectral
+  water it advances `previewTime` from the SDL performance counter (clamped dt, looped by
+  `animation.duration_seconds`) and re-renders each frame; Space toggles pause, R resets time/seed, S saves
+  `preview.png`, arrows change sun, +/- exposure, H/Tab toggles the HUD (`--no-hud` starts hidden), Esc quits.
+  Static v2 seeds render only on edits/resize. The HUD (`src/cli/hud.hpp`) is a header-only 5×7 bitmap font drawn
+  into a small host-visible buffer (width = min(window width, 1020), height 96) and copied over the top-left of the
+  swapchain image with `vkCmdCopyBufferToImage` after the blit; no extra font/GUI dependency. Preview is never part
+  of benchmark timings.
 
 ## Deliberately absent
 

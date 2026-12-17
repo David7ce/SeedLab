@@ -1,3 +1,4 @@
+#include "cli/hud.hpp"
 #include "core/hash.hpp"
 #include "core/json.hpp"
 #include "core/math.hpp"
@@ -41,7 +42,7 @@ Usage:
   seedlab benchmark <seed.json> [options]
   seedlab experiment <seed.json> [options]
   seedlab video <seed.json> [options]
-  seedlab preview <seed.json> [options]
+  seedlab preview|play <seed.json> [options]
   seedlab version
   seedlab help
 
@@ -77,9 +78,13 @@ Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
   --start S             start time in seconds (default 0)
   --ffmpeg PATH         ffmpeg executable to use (default: ffmpeg)
 
-Preview keys:
-  Space pause/play animation, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
-  R reset, S save preview.png, Esc quit
+Preview options:
+  --no-hud              start with the on-screen controls/status panel hidden
+  --samples N           override AA samples (e.g. 1 for fastest live preview)
+
+Preview keys (shown in the built-in HUD):
+  Space pause/play, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
+  R reset, S save preview.png, H/Tab toggle HUD, Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -727,6 +732,9 @@ struct PreviewContext {
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
+    graphics::Buffer hudBuffer;
+    int hudWidth = 0;
+    int hudHeight = 0;
 
     void cleanup() {
         if (device.handle)
@@ -735,6 +743,8 @@ struct PreviewContext {
         if (fence) vkDestroyFence(device.handle, fence, nullptr);
         if (acquired) vkDestroySemaphore(device.handle, acquired, nullptr);
         if (commandPool) vkDestroyCommandPool(device.handle, commandPool, nullptr);
+        if (hudBuffer.handle)
+            device.destroy(hudBuffer);
         device.destroy();
         if (window) SDL_DestroyWindow(window);
     }
@@ -742,12 +752,14 @@ struct PreviewContext {
 
 int cmdPreview(int argc, char** argv, const char* argv0) {
     CommonOptions common;
+    bool hudEnabled = true;
     std::uint32_t windowWidth = 0;
     std::uint32_t windowHeight = 0;
     std::vector<std::string> positional;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        if (arg == "--no-hud") { hudEnabled = false; continue; }
         if (needsValue(arg)) {
             if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
             const std::string value = argv[++i];
@@ -814,13 +826,24 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
         VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK_CHECK(vkCreateSemaphore(ctx.device.handle, &semaphoreInfo, nullptr, &ctx.acquired));
 
-        std::cout << "SeedLab preview: " << ctx.device.properties.deviceName << "\n"
-                  << "  " << USAGE << "\n";
+        runtime::RenderOptions startupOptions;
+        startupOptions.samples = common.samples;
+        std::cout << "SeedLab preview\n"
+                  << "  seed: " << positional[0] << " (id " << seed::seedId(initialSeed).substr(0, 16) << "...)\n"
+                  << "  gpu: " << ctx.device.properties.deviceName << "\n"
+                  << "  window: " << ctx.swapchain.extent.width << "x" << ctx.swapchain.extent.height
+                  << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
+                  << " | HUD: " << (hudEnabled ? "on (H/Tab toggles)" : "off") << "\n"
+                  << "  keys: Space pause/play | arrows sun | +/- exposure | R reset | S save preview.png | H help | Esc quit\n"
+                  << std::flush;
 
         bool running = true;
         bool dirty = true;
         bool paused = false;
+        bool showHud = hudEnabled;
         float previewTime = 0.0f;
+        float smoothedFps = 0.0f;
+        std::string lastAction = "LISTO - PULSA H PARA OCULTAR/MOSTRAR AYUDA";
         Uint64 lastTick = SDL_GetPerformanceCounter();
         bool firstFrame = true;
         while (running) {
@@ -831,24 +854,65 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 } else if (event.type == SDL_EVENT_KEY_DOWN) {
                     switch (event.key.key) {
                         case SDLK_ESCAPE: running = false; break;
-                        case SDLK_LEFT: current.sun.azimuthDegrees -= 5.0f; dirty = true; break;
-                        case SDLK_RIGHT: current.sun.azimuthDegrees += 5.0f; dirty = true; break;
-                        case SDLK_UP: current.sun.elevationDegrees = std::min(90.0f, current.sun.elevationDegrees + 3.0f); dirty = true; break;
-                        case SDLK_DOWN: current.sun.elevationDegrees = std::max(-10.0f, current.sun.elevationDegrees - 3.0f); dirty = true; break;
+                        case SDLK_LEFT:
+                            current.sun.azimuthDegrees -= 5.0f;
+                            lastAction = "IZQUIERDA -> SOL AZIMUT " + formatMetric(current.sun.azimuthDegrees, 0);
+                            dirty = true;
+                            break;
+                        case SDLK_RIGHT:
+                            current.sun.azimuthDegrees += 5.0f;
+                            lastAction = "DERECHA -> SOL AZIMUT " + formatMetric(current.sun.azimuthDegrees, 0);
+                            dirty = true;
+                            break;
+                        case SDLK_UP:
+                            current.sun.elevationDegrees = std::min(90.0f, current.sun.elevationDegrees + 3.0f);
+                            lastAction = "ARRIBA -> SOL ELEVACION " + formatMetric(current.sun.elevationDegrees, 0);
+                            dirty = true;
+                            break;
+                        case SDLK_DOWN:
+                            current.sun.elevationDegrees = std::max(-10.0f, current.sun.elevationDegrees - 3.0f);
+                            lastAction = "ABAJO -> SOL ELEVACION " + formatMetric(current.sun.elevationDegrees, 0);
+                            dirty = true;
+                            break;
                         case SDLK_EQUALS: case SDLK_KP_PLUS:
-                            current.atmosphere.exposure = std::min(10.0f, current.atmosphere.exposure * 1.08f); dirty = true; break;
+                            current.atmosphere.exposure = std::min(10.0f, current.atmosphere.exposure * 1.08f);
+                            lastAction = "MAS -> EXPOSICION " + formatMetric(current.atmosphere.exposure, 2);
+                            dirty = true;
+                            break;
                         case SDLK_MINUS: case SDLK_KP_MINUS:
-                            current.atmosphere.exposure = std::max(0.05f, current.atmosphere.exposure / 1.08f); dirty = true; break;
-                        case SDLK_SPACE: paused = !paused; dirty = true; break;
-                        case SDLK_R: current = initialSeed; previewTime = 0.0f; paused = false; dirty = true; break;
+                            current.atmosphere.exposure = std::max(0.05f, current.atmosphere.exposure / 1.08f);
+                            lastAction = "MENOS -> EXPOSICION " + formatMetric(current.atmosphere.exposure, 2);
+                            dirty = true;
+                            break;
+                        case SDLK_SPACE:
+                            paused = !paused;
+                            lastAction = paused ? "ESPACIO -> PAUSA" : "ESPACIO -> REANUDAR";
+                            dirty = true;
+                            break;
+                        case SDLK_R:
+                            current = initialSeed;
+                            previewTime = 0.0f;
+                            paused = false;
+                            lastAction = "R -> RESET";
+                            dirty = true;
+                            break;
+                        case SDLK_H: case SDLK_TAB:
+                            showHud = !showHud;
+                            lastAction = showHud ? "H -> HUD ACTIVADO" : "H -> HUD OCULTO";
+                            dirty = true;
+                            break;
                         case SDLK_S: {
                             core::Image shot;
                             runtime::RenderOptions previewOptions;
                             previewOptions.samples = common.samples;
                             renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height,
                                             previewTime, runtime::resolveSamples(current, previewOptions), &shot);
-                            if (graphics::writePng("preview.png", shot.rgba.data(), shot.width, shot.height))
-                                std::cout << "saved preview.png\n";
+                            if (graphics::writePng("preview.png", shot.rgba.data(), shot.width, shot.height)) {
+                                lastAction = "S -> GUARDADO PREVIEW.PNG";
+                                std::cout << "saved preview.png\n" << std::flush;
+                            } else {
+                                lastAction = "S -> ERROR AL GUARDAR";
+                            }
                             dirty = true;
                             break;
                         }
@@ -875,8 +939,13 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                                                 static_cast<double>(SDL_GetPerformanceFrequency())), 0.0f, 0.1f);
             lastTick = nowTick;
             firstFrame = false;
+            if (dt > 0.0f) {
+                const float fps = 1.0f / dt;
+                smoothedFps = smoothedFps <= 0.0f ? fps : smoothedFps * 0.9f + fps * 0.1f;
+            }
             const bool animated = current.clouds.enabled || current.animation.cameraOrbitDegrees > 0.0f ||
-                                  current.animation.waterSpeed > 0.0f;
+                                  current.animation.waterSpeed > 0.0f || current.water.model == "shallow" ||
+                                  (current.water.model == "spectral" && current.water.spectral.amplitude > 0.0f);
             if (animated && !paused) {
                 previewTime += dt;
                 if (current.animation.durationSeconds > 0.0f) {
@@ -896,6 +965,36 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 std::snprintf(title, sizeof title, "SeedLab preview - t=%.1f s%s", previewTime,
                               paused ? " [paused]" : (animated ? "" : " [static]"));
                 SDL_SetWindowTitle(ctx.window, title);
+
+                if (showHud) {
+                    const int hudWidth = std::min<int>(static_cast<int>(ctx.swapchain.extent.width), 1020);
+                    const int hudHeight = cli::hudHeightForLines(4);
+                    if (hudWidth < 32 || hudHeight < 16 || ctx.swapchain.extent.height < 16) {
+                        // window too small for the overlay
+                    } else {
+                        if (hudWidth != ctx.hudWidth || hudHeight != ctx.hudHeight || !ctx.hudBuffer.handle) {
+                            vkDeviceWaitIdle(ctx.device.handle);
+                            if (ctx.hudBuffer.handle)
+                                ctx.device.destroy(ctx.hudBuffer);
+                            ctx.hudBuffer = ctx.device.buffer(static_cast<VkDeviceSize>(hudWidth) * hudHeight * 4,
+                                                              VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                            ctx.hudWidth = hudWidth;
+                            ctx.hudHeight = hudHeight;
+                        }
+                        std::vector<std::string> lines;
+                        char line[256]{};
+                        std::snprintf(line, sizeof line, "SEEDLAB PREVIEW | %s | T %.1fS | %.0f FPS | %s",
+                                      initialSeed.id.c_str(), previewTime, smoothedFps, paused ? "PAUSA" : "PLAY");
+                        lines.emplace_back(line);
+                        lines.emplace_back("ESPACIO PAUSA/PLAY | FLECHAS SOL | +/- EXPOSICION | R RESET");
+                        lines.emplace_back("S GUARDAR PNG | H AYUDA | ESC SALIR");
+                        lines.emplace_back("ULTIMA TECLA: " + lastAction);
+                        cli::renderHud(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
+                                       lines, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
+                    }
+                }
                 dirty = false;
             }
 
@@ -927,6 +1026,21 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             vkCmdBlitImage(ctx.commandBuffer, renderer.output().handle, VK_IMAGE_LAYOUT_GENERAL,
                            ctx.swapchain.images[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
                            VK_FILTER_LINEAR);
+            if (showHud && ctx.hudBuffer.handle && ctx.hudWidth > 0 && ctx.hudHeight > 0) {
+                graphics::barrier(ctx.commandBuffer);
+                VkBufferImageCopy hudCopy{};
+                hudCopy.bufferOffset = 0;
+                hudCopy.bufferRowLength = static_cast<std::uint32_t>(ctx.hudWidth);
+                hudCopy.bufferImageHeight = static_cast<std::uint32_t>(ctx.hudHeight);
+                hudCopy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                hudCopy.imageOffset = {0, 0, 0};
+                hudCopy.imageExtent = {
+                    static_cast<std::uint32_t>(std::min(ctx.hudWidth, static_cast<int>(ctx.swapchain.extent.width))),
+                    static_cast<std::uint32_t>(std::min(ctx.hudHeight, static_cast<int>(ctx.swapchain.extent.height))),
+                    1};
+                vkCmdCopyBufferToImage(ctx.commandBuffer, ctx.hudBuffer.handle, ctx.swapchain.images[imageIndex],
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &hudCopy);
+            }
             graphics::transition(ctx.commandBuffer, ctx.swapchain.images[imageIndex],
                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             VK_CHECK(vkEndCommandBuffer(ctx.commandBuffer));
@@ -990,7 +1104,7 @@ int main(int argc, char** argv) {
         if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
         if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
         if (command == "video") return cmdVideo(argc, argv, argv[0]);
-        if (command == "preview") return cmdPreview(argc, argv, argv[0]);
+        if (command == "preview" || command == "play") return cmdPreview(argc, argv, argv[0]);
         std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());
         return 2;
     } catch (const std::exception& e) {
