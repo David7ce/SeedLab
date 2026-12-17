@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace seedlab::synthesis {
 
@@ -76,6 +77,29 @@ int resolveEcosystem(const seed::EcosystemParams& ecosystem, std::uint32_t seedN
     return 0;
 }
 
+float shallowSurfaceHeight(const seed::Seed& s, const CompiledScene& cs, float x, float z) {
+    if (!cs.shallow)
+        return s.water.level;
+    return s.water.level + shallowSampleEta(s, *cs.shallow, x, z);
+}
+
+WaterSample shallowWaterSample(const seed::Seed& s, const CompiledScene& cs, float x, float z) {
+    WaterSample sample;
+    sample.height = s.water.level;
+    if (!cs.shallow)
+        return sample;
+    sample.height += shallowSampleEta(s, *cs.shallow, x, z);
+    const float dx = s.water.shallow.domainSize / static_cast<float>(shallowGridSize(s.water.shallow));
+    const float eps = dx * 0.75f;
+    const float hL = shallowSampleEta(s, *cs.shallow, x - eps, z);
+    const float hR = shallowSampleEta(s, *cs.shallow, x + eps, z);
+    const float hD = shallowSampleEta(s, *cs.shallow, x, z - eps);
+    const float hU = shallowSampleEta(s, *cs.shallow, x, z + eps);
+    sample.gradX = (hR - hL) / (2.0f * eps);
+    sample.gradZ = (hU - hD) / (2.0f * eps);
+    return sample;
+}
+
 float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 sunDir) {
     if (s.execution.shadowSteps == 0)
         return 1.0f;
@@ -129,6 +153,9 @@ Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
     Vec3 wn;
     if (s.water.model == "spectral") {
         const WaterSample ws = waterSurface(s, cs, p.x, p.z);
+        wn = core::normalize(Vec3{-ws.gradX, 1.0f, -ws.gradZ});
+    } else if (s.water.model == "shallow") {
+        const WaterSample ws = shallowWaterSample(s, cs, p.x, p.z);
         wn = core::normalize(Vec3{-ws.gradX, 1.0f, -ws.gradZ});
     } else {
         const float rippleScale = 0.35f;
@@ -274,7 +301,8 @@ void sampleOffset(std::uint32_t px, std::uint32_t py, std::uint32_t width, std::
 
 } // namespace
 
-CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height, float time) {
+CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height, float time,
+                           bool simulateShallow) {
     CompiledScene scene;
     const float az = core::radians(s.sun.azimuthDegrees);
     const float el = core::radians(s.sun.elevationDegrees);
@@ -304,6 +332,8 @@ CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32
     scene.time = time;
     scene.ecosystem = resolveEcosystem(s.ecosystem, s.seed);
     scene.waveTable = buildWaveTable(s);
+    if (s.water.model == "shallow" && simulateShallow)
+        scene.shallow = shallowStateAt(s, time);
     return scene;
 }
 
@@ -340,8 +370,8 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.cloudsB[1] = s.clouds.opacity;
     u.cloudsB[2] = s.animation.waterSpeed;
     u.cloudsB[3] = 0.0f;
-    const bool spectral = s.water.model == "spectral";
-    u.waterA[0] = spectral ? 1.0f : 0.0f;
+    const int modelId = s.water.model == "shallow" ? 2 : (s.water.model == "spectral" ? 1 : 0);
+    u.waterA[0] = static_cast<float>(modelId);
     u.waterA[1] = static_cast<float>(scene.waveTable.count);
     u.waterA[2] = s.water.spectral.amplitude;
     u.waterA[3] = s.water.spectral.wavelengthMin;
@@ -349,6 +379,14 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.waterB[1] = s.water.spectral.windDirectionDegrees;
     u.waterB[2] = s.water.spectral.spreadDegrees;
     u.waterB[3] = s.water.spectral.depth;
+    u.shallowA[0] = static_cast<float>(shallowGridSize(s.water.shallow));
+    u.shallowA[1] = s.water.shallow.domainSize;
+    u.shallowA[2] = s.water.shallow.centerX;
+    u.shallowA[3] = s.water.shallow.centerZ;
+    u.shallowB[0] = s.water.shallow.depth;
+    u.shallowB[1] = s.water.shallow.damping;
+    u.shallowB[2] = shallowIsPeriodic(s.water.shallow) ? 0.0f : 1.0f;
+    u.shallowB[3] = 0.0f;
     u.misc[0] = static_cast<float>(width);
     u.misc[1] = static_cast<float>(height);
     u.misc[2] = static_cast<float>(s.execution.maxSteps);
@@ -516,27 +554,23 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
     float tWater = 1e30f;
     bool waterHit = false;
     if (s.water.enabled && rd.y < -1e-6f) {
-        if (s.water.model == "spectral") {
+        const bool displaced = s.water.model == "spectral" || s.water.model == "shallow";
+        float tw = (s.water.level - ro.y) / rd.y;
+        if (displaced) {
             // Fixed-point intersection with the displaced surface, damped for grazing rays.
-            float tw = (s.water.level - ro.y) / rd.y;
             for (int iteration = 0; iteration < 5; ++iteration) {
                 const Vec3 q = ro + rd * tw;
-                const float h = waterSurface(s, scene, q.x, q.z).height;
+                const float h = s.water.model == "shallow" ? shallowSurfaceHeight(s, scene, q.x, q.z)
+                                                            : waterSurface(s, scene, q.x, q.z).height;
                 const float next = (h - ro.y) / rd.y;
                 tw = 0.5f * tw + 0.5f * next;
                 if (!(tw > 0.01f) || tw > MAX_RAY_DISTANCE)
                     break;
             }
-            if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
-                tWater = tw;
-                waterHit = true;
-            }
-        } else {
-            const float tw = (s.water.level - ro.y) / rd.y;
-            if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
-                tWater = tw;
-                waterHit = true;
-            }
+        }
+        if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
+            tWater = tw;
+            waterHit = true;
         }
     }
 

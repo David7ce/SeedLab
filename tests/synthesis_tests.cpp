@@ -282,6 +282,102 @@ void testSpectralWater() {
     CHECK(r0.image.rgba != runtime::renderCpu(swell, options).image.rgba);
 }
 
+void testShallowWater() {
+    using namespace seedlab;
+    const std::filesystem::path shallowPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "shallow.seed.json";
+    const seed::LoadResult loaded = seed::loadSeedFile(shallowPath);
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& shallow = *loaded.seed;
+    const auto scene0 = synthesis::compileScene(shallow, 64, 36, 0.0f);
+    CHECK(scene0.shallow != nullptr);
+    CHECK(scene0.shallow != nullptr && scene0.shallow->grid == 128);
+    const auto u = synthesis::makeUniforms(shallow, scene0, 64, 36, 2);
+    CHECK(u.waterA[0] == 2.0f); // shallow model id
+    CHECK(u.shallowA[0] == 128.0f);
+    CHECK(u.shallowA[1] == 320.0f);
+    CHECK(u.shallowA[2] == 50.0f);
+    CHECK(u.shallowB[2] == 0.0f); // periodic
+
+    // Initial state: deterministic, bounded by initial_amplitude, zero velocity.
+    const synthesis::ShallowState initial = synthesis::shallowInitialState(shallow);
+    CHECK(initial.grid == 128);
+    bool bounded = true;
+    bool zeroVelocity = true;
+    for (std::size_t i = 0; i < initial.eta.size(); ++i) {
+        bounded = bounded && std::fabs(initial.eta[i]) <= shallow.water.shallow.initialAmplitude + 1e-4f;
+        zeroVelocity = zeroVelocity && initial.u[i] == 0.0f && initial.v[i] == 0.0f;
+    }
+    CHECK(bounded);
+    CHECK(zeroVelocity);
+
+    // Hydrostatic equilibrium invariant: no perturbation and no velocity => flat forever.
+    seed::Seed calm = shallow;
+    calm.water.shallow.initialAmplitude = 0.0f;
+    synthesis::ShallowState q = synthesis::shallowInitialState(calm);
+    synthesis::ShallowState q2 = q;
+    for (int step = 0; step < 60; ++step) {
+        synthesis::shallowStep(calm.water.shallow, q, q2);
+        std::swap(q, q2);
+    }
+    bool flat = true;
+    for (std::size_t i = 0; i < q.eta.size(); ++i)
+        flat = flat && q.eta[i] == 0.0f && q.u[i] == 0.0f && q.v[i] == 0.0f;
+    CHECK(flat);
+    const auto calmState = synthesis::shallowStateAt(calm, 2.0f);
+    bool calmFlat = true;
+    for (float e : calmState->eta)
+        calmFlat = calmFlat && e == 0.0f;
+    CHECK(calmFlat);
+
+    // Mass conservation and stability for periodic and closed boundaries.
+    auto evolve = [&](const seed::Seed& s) {
+        synthesis::ShallowState a = synthesis::shallowInitialState(s);
+        synthesis::ShallowState b = a;
+        const double mass0 = synthesis::shallowMassSum(a);
+        const double scale = static_cast<double>(a.eta.size()) * s.water.shallow.initialAmplitude;
+        for (int step = 0; step < 80; ++step) {
+            synthesis::shallowStep(s.water.shallow, a, b);
+            std::swap(a, b);
+        }
+        const double mass1 = synthesis::shallowMassSum(a);
+        bool finite = true;
+        bool inBounds = true;
+        for (std::size_t i = 0; i < a.eta.size(); ++i) {
+            finite = finite && std::isfinite(a.eta[i]) && std::isfinite(a.u[i]) && std::isfinite(a.v[i]);
+            inBounds = inBounds && std::fabs(a.eta[i]) <= s.water.shallow.initialAmplitude * 2.5f;
+        }
+        CHECK(finite);
+        CHECK(inBounds);
+        CHECK(std::isfinite(synthesis::shallowEnergy(a, s.water.shallow)));
+        CHECK(std::fabs(mass1 - mass0) <= 1e-4 * std::max(1.0, scale));
+        return a;
+    };
+    const auto periodicEnd = evolve(shallow);
+    seed::Seed closed = shallow;
+    closed.water.shallow.boundary = "closed";
+    const auto closedEnd = evolve(closed);
+    CHECK(periodicEnd.eta != closedEnd.eta);
+
+    // Closed boundary: outside the finite domain the water is flat at water.level.
+    CHECK(synthesis::shallowSampleEta(closed, closedEnd, closed.water.shallow.centerX + 1000.0f, 0.0f) == 0.0f);
+
+    // CPU render is deterministic and evolves with time.
+    runtime::RenderOptions options;
+    options.width = 32;
+    options.height = 18;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.0f;
+    const auto r0 = runtime::renderCpu(shallow, options);
+    CHECK(r0.image.rgba == runtime::renderCpu(shallow, options).image.rgba);
+    options.time = 1.0f;
+    const auto r1 = runtime::renderCpu(shallow, options);
+    CHECK(r0.image.rgba != r1.image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -299,6 +395,7 @@ int main() {
     testPixelAndCpu(seed);
     testCoastDynamics();
     testSpectralWater();
+    testShallowWater();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

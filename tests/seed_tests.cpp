@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 4);
-    CHECK(seed::LEGACY_VERSION == 3);
+    CHECK(seed::VERSION == 5);
+    CHECK(seed::LEGACY_VERSION == 4);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":5"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":6"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":5"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":6"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -267,7 +267,7 @@ int main() {
     CHECK(swell.ok());
     if (swell.ok()) {
         const seed::Seed& w = *swell.seed;
-        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.version == 4);
         CHECK(w.water.model == "spectral");
         CHECK(w.water.spectral.waves == 12);
@@ -319,8 +319,62 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":5"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":6"));
             expectInvalid("swell-version", text, "version");
+        }
+    }
+
+    // Version 5: shallow-water solver seed.
+    const std::filesystem::path shallowPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "shallow.seed.json";
+    const seed::LoadResult shallow = seed::loadSeedFile(shallowPath);
+    CHECK(shallow.ok());
+    if (shallow.ok()) {
+        const seed::Seed& w = *shallow.seed;
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 5);
+        CHECK(w.water.model == "shallow");
+        CHECK(w.water.shallow.grid == 128);
+        CHECK(w.water.shallow.boundary == "periodic");
+        const std::string shallowId = seed::seedId(w);
+        CHECK(isHex64(shallowId));
+        const std::string shallowCanonical = seed::canonicalJson(w);
+        CHECK(shallowCanonical.find("\"model\":\"shallow\"") != std::string::npos);
+        CHECK(shallowCanonical.find("\"shallow\":{") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(shallowCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == shallowId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == shallowId);
+
+        {
+            std::string text = shallowCanonical;
+            CHECK(replaceOnce(text, "\"grid\":128", "\"grid\":0"));
+            expectInvalid("shallow-grid", text, "grid");
+        }
+        {
+            std::string text = shallowCanonical;
+            CHECK(replaceOnce(text, "\"domain_size\":320", "\"domain_size\":20"));
+            expectInvalid("shallow-cfl", text, "CFL");
+        }
+        {
+            std::string text = shallowCanonical;
+            CHECK(replaceOnce(text, "\"boundary\":\"periodic\"", "\"boundary\":\"open\""));
+            expectInvalid("shallow-boundary", text, "boundary");
+        }
+        {
+            std::string text = shallowCanonical;
+            CHECK(replaceOnce(text, "\"initial_amplitude\":0.9", "\"initial_amplitude\":-1"));
+            expectInvalid("shallow-amplitude", text, "initial_amplitude");
+        }
+        {
+            // v4 seeds must not contain the v5 shallow block (unknown field for v4).
+            std::string text = shallowCanonical;
+            CHECK(replaceOnce(text, "\"version\":5", "\"version\":4"));
+            expectInvalid("v4-shallow", text, "unknown field");
         }
     }
 

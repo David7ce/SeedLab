@@ -4,8 +4,10 @@
 
 #include "core/math.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/shallow.hpp"
 
 #include <cstdint>
+#include <memory>
 
 namespace seedlab::synthesis {
 
@@ -45,6 +47,7 @@ struct CompiledScene {
     float time = 0.0f;
     int ecosystem = 0; // resolved palette id: 0 alpine, 1 tropical, 2 temperate, 3 volcanic
     WaveTable waveTable;
+    std::shared_ptr<const ShallowState> shallow; // CPU reference state (null when not simulated / shallow)
 };
 
 // Mirror of Globals in shaders/common.slang (16 x vec4, 256 bytes).
@@ -61,15 +64,17 @@ struct SceneUniforms {
     float terrainB[4];
     float cloudsA[4]; // enabled (0/1), coverage, scale, speed
     float cloudsB[4]; // height, opacity, water speed, reserved
-    float waterA[4];  // model id (0 flat, 1 spectral), wave count, amplitude, wavelength min
-    float waterB[4];  // wavelength max, wind direction degrees, spread degrees, depth
+    float waterA[4];  // model id (0 flat, 1 spectral, 2 shallow), wave count/grid, amplitude/domain, wavelength min/x
+    float waterB[4];  // wavelength max/centerX, wind deg/centerZ, spread deg/boundary, depth
+    float shallowA[4]; // grid, domain_size, center_x, center_z
+    float shallowB[4]; // depth, damping, boundary (0 periodic, 1 closed), reserved
     float misc[4];
     std::uint32_t info[4];
 };
-static_assert(sizeof(SceneUniforms) == 256, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 288, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
-                                         float time = 0.0f);
+                                         float time = 0.0f, bool simulateShallow = true);
 [[nodiscard]] SceneUniforms makeUniforms(const seed::Seed& seed, const CompiledScene& scene, std::uint32_t width,
                                          std::uint32_t height, std::uint32_t samples);
 

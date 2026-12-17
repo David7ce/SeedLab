@@ -253,6 +253,67 @@ float3 waterSample(float x, float z)
     return result;
 }
 
+// --- Shallow-water surface sampling from the simulated grid (model id 2) --------------------------------------
+int shallowWrap(int x, int n)
+{
+    if (G.shallowB.z < 0.5)
+    {
+        x = x % n;
+        if (x < 0)
+            x += n;
+        return x;
+    }
+    return clamp(x, 0, n - 1);
+}
+
+float shallowEtaAt(float x, float z)
+{
+    int n = int(G.shallowA.x + 0.5);
+    float domain = G.shallowA.y;
+    float halfDomain = domain * 0.5;
+    float cx = G.shallowA.z;
+    float cz = G.shallowA.w;
+    if (G.shallowB.z > 0.5)
+    {
+        if (x < cx - halfDomain || x > cx + halfDomain || z < cz - halfDomain || z > cz + halfDomain)
+            return 0.0;
+    }
+    float invDx = float(n) / domain;
+    float gx = (x - (cx - halfDomain)) * invDx - 0.5;
+    float gz = (z - (cz - halfDomain)) * invDx - 0.5;
+    float fx0 = floor(gx);
+    float fz0 = floor(gz);
+    int i0 = int(fx0);
+    int j0 = int(fz0);
+    float fx = gx - fx0;
+    float fz = gz - fz0;
+    int iA = shallowWrap(i0, n);
+    int iB = shallowWrap(i0 + 1, n);
+    int jA = shallowWrap(j0, n);
+    int jB = shallowWrap(j0 + 1, n);
+    float e00 = simState[jA * n + iA].eta;
+    float e10 = simState[jA * n + iB].eta;
+    float e01 = simState[jB * n + iA].eta;
+    float e11 = simState[jB * n + iB].eta;
+    return lerp(lerp(e00, e10, fx), lerp(e01, e11, fx), fz);
+}
+
+float shallowSurfaceHeight(float x, float z) { return G.terrainB.z + shallowEtaAt(x, z); }
+
+// Returns (height, gradient x, gradient z), mirroring synthesis::shallowWaterSample.
+float3 shallowWaterSample(float x, float z)
+{
+    float h = shallowSurfaceHeight(x, z);
+    float n = float(int(G.shallowA.x + 0.5));
+    float dx = G.shallowA.y / n;
+    float eps = dx * 0.75;
+    float eL = shallowEtaAt(x - eps, z);
+    float eR = shallowEtaAt(x + eps, z);
+    float eD = shallowEtaAt(x, z - eps);
+    float eU = shallowEtaAt(x, z + eps);
+    return float3(h, (eR - eL) / (2.0 * eps), (eU - eD) / (2.0 * eps));
+}
+
 float3 shadeWater(float3 p, float3 rd)
 {
     uint seed = G.info.x;
@@ -260,7 +321,12 @@ float3 shadeWater(float3 p, float3 rd)
     float snowLineFactor;
     ecosystemPalette(G.info.w, grass, rock, snow, shore, deepWater, reflectionTint, snowLineFactor);
     float3 wn;
-    if (G.waterA.x > 0.5)
+    if (G.waterA.x > 1.5)
+    {
+        float3 ws = shallowWaterSample(p.x, p.z);
+        wn = normalize(float3(-ws.y, 1.0, -ws.z));
+    }
+    else if (G.waterA.x > 0.5)
     {
         float3 ws = waterSample(p.x, p.z);
         wn = normalize(float3(-ws.y, 1.0, -ws.z));
@@ -417,23 +483,18 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     bool waterHit = false;
     if (G.terrainB.w > 0.5 && rd.y < -1e-6)
     {
-        float tw;
+        float tw = (G.terrainB.z - ro.y) / rd.y;
         if (G.waterA.x > 0.5)
         {
-            tw = (G.terrainB.z - ro.y) / rd.y;
             for (int iteration = 0; iteration < 5; ++iteration)
             {
                 float3 q = ro + rd * tw;
-                float h = waterSample(q.x, q.z).x;
+                float h = (G.waterA.x > 1.5) ? shallowSurfaceHeight(q.x, q.z) : waterSample(q.x, q.z).x;
                 float next = (h - ro.y) / rd.y;
                 tw = 0.5 * tw + 0.5 * next;
                 if (!(tw > 0.01) || tw > MAX_RAY_DISTANCE)
                     break;
             }
-        }
-        else
-        {
-            tw = (G.terrainB.z - ro.y) / rd.y;
         }
         if (tw > 0.0 && tw < MAX_RAY_DISTANCE)
         {

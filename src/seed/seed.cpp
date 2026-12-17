@@ -280,7 +280,12 @@ LoadResult loadSeedString(std::string_view text) {
     }
     if (const Json::Object* water = nullptr; (readObject(root, "water", "", result.errors, water), water)) {
         if (s.version >= 4) {
-            checkKeys(*water, {"enabled", "level", "model", "spectral"}, "water", result.errors);
+            const bool allowShallow = s.version >= 5;
+            checkKeys(*water, allowShallow ? std::initializer_list<std::string_view>{"enabled", "level", "model",
+                                                                                   "spectral", "shallow"}
+                                          : std::initializer_list<std::string_view>{"enabled", "level", "model",
+                                                                                   "spectral"},
+                      "water", result.errors);
             readBool(*water, "enabled", "water", result.errors, s.water.enabled);
             readNumber(*water, "level", "water", result.errors, s.water.level);
             readString(*water, "model", "water", result.errors, s.water.model);
@@ -300,6 +305,27 @@ LoadResult loadSeedString(std::string_view text) {
                 readNumber(*spectral, "spread_degrees", "water.spectral", result.errors,
                            s.water.spectral.spreadDegrees);
                 readNumber(*spectral, "depth", "water.spectral", result.errors, s.water.spectral.depth);
+            }
+            if (allowShallow && s.water.model == "shallow") {
+                if (const Json::Object* shallow = nullptr;
+                    (readObject(*water, "shallow", "water", result.errors, shallow), shallow)) {
+                    checkKeys(*shallow, {"grid", "domain_size", "center_x", "center_z", "dt", "depth",
+                                         "initial_amplitude", "damping", "boundary"},
+                              "water.shallow", result.errors);
+                    readUInt(*shallow, "grid", "water.shallow", result.errors, s.water.shallow.grid);
+                    readNumber(*shallow, "domain_size", "water.shallow", result.errors,
+                               s.water.shallow.domainSize);
+                    readNumber(*shallow, "center_x", "water.shallow", result.errors, s.water.shallow.centerX);
+                    readNumber(*shallow, "center_z", "water.shallow", result.errors, s.water.shallow.centerZ);
+                    readNumber(*shallow, "dt", "water.shallow", result.errors, s.water.shallow.dt);
+                    readNumber(*shallow, "depth", "water.shallow", result.errors, s.water.shallow.depth);
+                    readNumber(*shallow, "initial_amplitude", "water.shallow", result.errors,
+                               s.water.shallow.initialAmplitude);
+                    readNumber(*shallow, "damping", "water.shallow", result.errors, s.water.shallow.damping);
+                    readString(*shallow, "boundary", "water.shallow", result.errors, s.water.shallow.boundary);
+                }
+            } else if (allowShallow && water->find("shallow") != water->end()) {
+                result.errors.push_back("'water.shallow' is only allowed when water.model is 'shallow'");
             }
         } else {
             checkKeys(*water, {"enabled", "level"}, "water", result.errors);
@@ -458,8 +484,10 @@ ValidationResult validateSeed(const Seed& s) {
 
     if (s.version >= 4) {
         const auto& water = s.water;
-        if (water.model != "flat" && water.model != "spectral")
-            errors.push_back("water.model must be 'flat' or 'spectral' (got '" + water.model + "')");
+        if (water.model != "flat" && water.model != "spectral" &&
+            !(s.version >= 5 && water.model == "shallow"))
+            errors.push_back("water.model must be 'flat' or 'spectral'" +
+                             std::string(s.version >= 5 ? " or 'shallow'" : "") + " (got '" + water.model + "')");
         const auto& spectral = water.spectral;
         checkRangeU(spectral.waves, "water.spectral.waves", 1, 16, errors);
         checkRange(spectral.amplitude, "water.spectral.amplitude", 0.0f, 20.0f, errors);
@@ -470,6 +498,29 @@ ValidationResult validateSeed(const Seed& s) {
         checkFinite(spectral.windDirectionDegrees, "water.spectral.wind_direction_degrees", errors);
         checkRange(spectral.spreadDegrees, "water.spectral.spread_degrees", 0.0f, 180.0f, errors);
         checkRange(spectral.depth, "water.spectral.depth", 0.5f, 500.0f, errors);
+    }
+
+    if (s.version >= 5 && s.water.model == "shallow") {
+        const auto& shallow = s.water.shallow;
+        checkRangeU(shallow.grid, "water.shallow.grid", 16, 256, errors);
+        checkRange(shallow.domainSize, "water.shallow.domain_size", 10.0f, 2000.0f, errors);
+        checkFinite(shallow.centerX, "water.shallow.center_x", errors);
+        checkFinite(shallow.centerZ, "water.shallow.center_z", errors);
+        checkRange(shallow.dt, "water.shallow.dt", 0.001f, 0.1f, errors);
+        checkRange(shallow.depth, "water.shallow.depth", 0.1f, 100.0f, errors);
+        checkRange(shallow.initialAmplitude, "water.shallow.initial_amplitude", 0.0f, 10.0f, errors);
+        checkRange(shallow.damping, "water.shallow.damping", 0.0f, 2.0f, errors);
+        if (shallow.boundary != "periodic" && shallow.boundary != "closed")
+            errors.push_back("water.shallow.boundary must be 'periodic' or 'closed' (got '" + shallow.boundary +
+                             "')");
+        if (std::isfinite(shallow.depth) && shallow.depth > 0.0f && shallow.domainSize > 0.0f &&
+            shallow.grid > 0 && std::isfinite(shallow.dt) && shallow.dt > 0.0f) {
+            const float dx = shallow.domainSize / static_cast<float>(shallow.grid);
+            const float cfl = std::sqrt(9.81f * shallow.depth) * shallow.dt / dx;
+            if (cfl > 0.7f)
+                errors.push_back("water.shallow CFL (" + core::formatFloat(cfl) +
+                                 ") must be <= 0.7; reduce dt or depth, or increase grid/domain_size");
+        }
     }
 
     return result;
@@ -514,7 +565,20 @@ std::string canonicalJson(const Seed& s) {
                ",\"wavelength_max\":" + core::formatFloat(spectral.wavelengthMax) +
                ",\"wind_direction_degrees\":" + core::formatFloat(spectral.windDirectionDegrees) +
                ",\"spread_degrees\":" + core::formatFloat(spectral.spreadDegrees) +
-               ",\"depth\":" + core::formatFloat(spectral.depth) + "}}";
+               ",\"depth\":" + core::formatFloat(spectral.depth) + "}";
+        if (s.version >= 5 && s.water.model == "shallow") {
+            const auto& shallow = s.water.shallow;
+            out += ",\"shallow\":{\"grid\":" + std::to_string(shallow.grid) +
+                   ",\"domain_size\":" + core::formatFloat(shallow.domainSize) +
+                   ",\"center_x\":" + core::formatFloat(shallow.centerX) +
+                   ",\"center_z\":" + core::formatFloat(shallow.centerZ) +
+                   ",\"dt\":" + core::formatFloat(shallow.dt) +
+                   ",\"depth\":" + core::formatFloat(shallow.depth) +
+                   ",\"initial_amplitude\":" + core::formatFloat(shallow.initialAmplitude) +
+                   ",\"damping\":" + core::formatFloat(shallow.damping) +
+                   ",\"boundary\":" + quoteString(shallow.boundary) + "}";
+        }
+        out += "}";
     } else {
         out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
                ",\"level\":" + core::formatFloat(s.water.level) + "}";

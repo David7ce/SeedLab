@@ -6,6 +6,7 @@
 #include "graphics/vk.hpp"
 #include "seed/seed.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,7 @@ public:
 
     // Renders one frame into the internal output image. If readback is non-null the pixels
     // are copied back to host memory. Timings are measured with Vulkan timestamps when available.
+    // Shallow-water seeds keep deterministic simulation state between calls (advancing to floor(time/dt)).
     GpuRenderStats render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height, float time,
                           std::uint32_t samples, core::Image* readback);
 
@@ -37,6 +39,9 @@ public:
 private:
     void ensureTargets(std::uint32_t width, std::uint32_t height);
     void destroyTargets();
+    void ensureSimulationBuffers(std::uint32_t grid);
+    void writeSimDescriptors();
+    void writeMainStateBinding();
 
     Device* device_ = nullptr;
     std::string shaderDir_;
@@ -53,12 +58,26 @@ private:
 
     Buffer uniformBuffer_;
     Buffer waveBuffer_;
+    Buffer dummyState_;
+    Buffer shallowParams_;
     Buffer readbackBuffer_;
+    std::array<Buffer, 2> simState_{};
     Image target_;
     std::uint32_t targetWidth_ = 0;
     std::uint32_t targetHeight_ = 0;
     bool layoutKnown_ = false;
     std::uint64_t allocatedBytes_ = 0;
+
+    // Shallow-water simulation resources (created at init, state buffers lazily per grid size).
+    VkDescriptorSetLayout simSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout simPipelineLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool simPool_ = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, 2> simSets_{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkPipeline simPipeline_ = VK_NULL_HANDLE;
+    std::uint32_t simGrid_ = 0;
+    std::string simKey_;
+    long long simSteps_ = 0;
+    int simCurrent_ = 0;
 };
 
 } // namespace seedlab::graphics

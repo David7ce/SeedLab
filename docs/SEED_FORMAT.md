@@ -1,8 +1,11 @@
-# Seed Format v4 (`seedlab.seed`)
+# Seed Format v5 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 4 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v3 it adds the `water.model` selector and `water.spectral` block
-for the deterministic spectral ocean (sum of directional waves with finite-depth dispersion).
+A seed describes a computational process, not the resulting image. Version 5 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v4 it adds `water.model = "shallow"` and the `water.shallow` block
+for the deterministic 2D linear shallow-water solver (staggered C-grid, fixed dt, periodic/closed walls).
+
+Version 4 added the `water.model` selector and `water.spectral` block for the deterministic spectral ocean (sum of
+directional waves with finite-depth dispersion).
 
 Version 3 added:
 
@@ -84,7 +87,30 @@ The checked-in coastal seed is [`seeds/coast.seed.json`](../seeds/coast.seed.jso
 The checked-in lake seed [`seeds/landscape.seed.json`](../seeds/landscape.seed.json) is a valid **v2** seed (no
 animation/clouds/ecosystem sections, 4 AA samples) and remains supported unchanged.
 
-The checked-in v4 spectral ocean seed is [`seeds/swell.seed.json`](../seeds/swell.seed.json); its water block is:
+The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/shallow.seed.json); its water block is:
+
+```json
+"water": {
+  "enabled": true,
+  "level": 15.5,
+  "model": "shallow",
+  "spectral": { "waves": 12, "amplitude": 1.8, "wavelength_min": 10, "wavelength_max": 90,
+                "wind_direction_degrees": 190, "spread_degrees": 40, "depth": 35 },
+  "shallow": {
+    "grid": 128,
+    "domain_size": 320,
+    "center_x": 50,
+    "center_z": 0,
+    "dt": 0.0333333,
+    "depth": 8,
+    "initial_amplitude": 0.9,
+    "damping": 0.08,
+    "boundary": "periodic"
+  }
+}
+```
+
+The v4 spectral ocean seed is [`seeds/swell.seed.json`](../seeds/swell.seed.json); its water block is:
 
 ```json
 "water": {
@@ -113,7 +139,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`, `2`, `3` or `4` | format version; unsupported versions rejected |
+| `version` | integer | `1`, `2`, `3`, `4` or `5` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -217,6 +243,8 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
 - v3 only (after water): `animation`, `clouds`, `ecosystem` (with fields in the order of the tables/examples).
 - v4 water: inside `water` for version ≥ 4, after `enabled`/`level`: `model` and `spectral` with fields in the
   order waves, amplitude, wavelength_min, wavelength_max, wind_direction_degrees, spread_degrees, depth.
+- v5 water: when `model == "shallow"`, a `shallow` object follows `spectral` inside `water` with fields in the
+  order grid, domain_size, center_x, center_z, dt, depth, initial_amplitude, damping, boundary.
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -244,7 +272,7 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 
 | Field | Type | Valid range | Meaning |
 | --- | --- | --- | --- |
-| `water.model` | string | `"flat"` or `"spectral"` | `flat` = legacy noise-ripple plane; `spectral` = sum-of-waves ocean |
+| `water.model` | string | `"flat"`, `"spectral"` or `"shallow"` (v5) | `flat` = legacy noise-ripple plane; `spectral` = sum-of-waves ocean; `shallow` = 2D shallow-water solver |
 | `water.spectral.waves` | integer | 1..16 | number of directional wave components |
 | `water.spectral.amplitude` | float | 0..20 | total maximum displacement (each wave gets `amplitude / waves`); 0 = flat equilibrium |
 | `water.spectral.wavelength_min` | float | 0.5..500 | shortest wavelength (world units) |
@@ -261,9 +289,30 @@ GPU evaluate the same wave table (GPU receives it in binding 2, `StructuredBuffe
 equilibrium invariant: flat surface at `water.level`, zero gradient for all `t`. Displacement is bounded by
 `level ± amplitude`. v4 requires the `spectral` block even when `model = "flat"` (ignored by the flat renderer).
 
+### Shallow-water block (v5 only, required when `water.model == "shallow"`; forbidden otherwise)
+
+| Field | Type | Valid range | Meaning |
+| --- | --- | --- | --- |
+| `water.shallow.grid` | integer | 16..256 | cells per side of the square staggered C-grid |
+| `water.shallow.domain_size` | float | 10..2000 | world size covered by the domain, centered at (center_x, center_z) |
+| `water.shallow.center_x`, `center_z` | float | finite | world center of the domain |
+| `water.shallow.dt` | float | 0.001..0.1 | fixed simulation step in seconds; `targetSteps = floor(time/dt + 1e-4)` |
+| `water.shallow.depth` | float | 0.1..100 | mean depth H0; gravity wave speed `c = sqrt(9.81·depth)` |
+| `water.shallow.initial_amplitude` | float | 0..10 | bound of the four-mode initial elevation perturbation (0 = flat equilibrium) |
+| `water.shallow.damping` | float | 0..2 | linear velocity damping (1/s), applied as `drag = 1 − damping·dt` |
+| `water.shallow.boundary` | string | `"periodic"` or `"closed"` | horizontal boundary condition (closed = zero normal velocity on walls) |
+
+The model is **linear** shallow water: `u ← drag·u − g·dt·Δη/Δx`, `v ← drag·v − g·dt·Δη/Δx`,
+`η ← η − depth·dt·(Δu·u + Δv·v)/Δx` on a staggered grid; initial `η` is four hash-seeded sinusoidal modes with
+integer domain wave numbers and `u = v = 0`. Validation requires CFL
+`sqrt(9.81·depth)·dt/(domain_size/grid) ≤ 0.7`. Mass `Ση` is conserved for periodic/closed walls and
+`initial_amplitude = 0` stays flat and still forever (both tested). Updates run deterministically to
+`floor(time/dt + 1e-4)` steps; the GPU caches ping-pong state across renders and replays on seed/time reset.
+This is not a nonlinear Navier–Stokes/shallow-water solver (no advection, wet-dry, topography or breaking waves).
+
 ## Versioning policy
 
-- Current version is `4`; supported versions are `1`, `2`, `3`, `4`.
+- Current version is `5`; supported versions are `1`, `2`, `3`, `4`, `5`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -273,6 +322,9 @@ equilibrium invariant: flat surface at `water.level`, zero gradient for all `t`.
 - **v3 → v4:** adds required `water.model` and `water.spectral`. v1/v2/v3 seeds load with `model = "flat"` and
   default spectral params (unused) and canonical v1/v2/v3 omit the v4 water fields, keeping their ids. An older
   seed containing `water.model` or `water.spectral` is rejected as an unknown field; copy/migrate explicitly.
+- **v4 → v5:** adds `water.model = "shallow"` and the `shallow` block (required only for shallow models; rejected
+  as an unknown field in v4 seeds or in v5 non-shallow models). v1–v4 seeds load with identical canonical bytes
+  and ids; v5 flat/spectral seeds canonicalize like v4.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

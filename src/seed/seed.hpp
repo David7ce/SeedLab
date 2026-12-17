@@ -13,8 +13,8 @@
 namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
-inline constexpr int VERSION = 4;
-inline constexpr int LEGACY_VERSION = 3;
+inline constexpr int VERSION = 5;
+inline constexpr int LEGACY_VERSION = 4;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -67,11 +67,25 @@ struct SpectralWaterParams {
     float depth = 30.0f;              // water depth for finite-depth dispersion
 };
 
+// v5: deterministic 2D shallow-water solver (staggered C-grid, fixed dt, periodic/closed walls).
+struct ShallowWaterParams {
+    std::uint32_t grid = 128;       // cells per side (16..256)
+    float domainSize = 320.0f;      // world units covered by the square domain
+    float centerX = 50.0f;          // world center of the domain
+    float centerZ = 0.0f;
+    float dt = 0.0333333f;          // fixed simulation step in seconds (CFL validated)
+    float depth = 8.0f;             // mean depth H0 for wave speed c = sqrt(g*H0)
+    float initialAmplitude = 0.8f;  // initial elevation perturbation bound (0 = flat equilibrium)
+    float damping = 0.08f;          // linear velocity damping (1/s)
+    std::string boundary = "periodic"; // "periodic" | "closed"
+};
+
 struct WaterParams {
     bool enabled = true;
     float level = 0.0f;
-    std::string model = "flat"; // "flat" (legacy ripple plane) | "spectral" (v4+)
+    std::string model = "flat"; // "flat" | "spectral" (v4+) | "shallow" (v5+)
     SpectralWaterParams spectral;
+    ShallowWaterParams shallow;
 };
 
 // v3: temporal evolution and camera drift (used by video/preview; static renders use time 0).

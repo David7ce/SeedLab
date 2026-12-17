@@ -52,7 +52,7 @@ and is not part of benchmarks.
 **Decision.** Implement the landscape model once in C++ (`synthesis::landscape.cpp`) and mirror it in
 `shaders/landscape.slang`, using the same PCG hash (`pcgHash`), lattice hash (`hash2`), quintic value noise, fBm
 loop, adaptive march, shading order, ACES fit and gamma. Both consume the same compiled scene values; the CPU
-packs uniforms identically (`SceneUniforms` ↔ `Globals`, 256 bytes since D17; 224 in D15, 192 before). A CTest executable
+packs uniforms identically (`SceneUniforms` ↔ `Globals`, 288 bytes since D18; 256 in D17, 224 in D15, 192 before). A CTest executable
 renders 128×72 on both
 backends and enforces tolerance.
 
@@ -189,10 +189,10 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 ## D13 — Build and test workflow
 
 **Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
-renders the sample seed. Tests are standalone executables with no test framework. CTest registers eight tests
+renders the sample seed. Tests are standalone executables with no test framework. CTest registers nine tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
-`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `aa-quality-check`); backend tests exit 77 to request skip when
-no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
+`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `aa-quality-check`); backend tests
+exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
 **Why.** Minimizes dependencies and keeps tests fast (total run ≈0.5 s on the reference machine) and readable.
@@ -323,6 +323,43 @@ approximately. Next physics phase (roadmap): deterministic 2D shallow-water solv
 hydrostatic equilibrium/mass-conservation/CFL/convergence tests; then water optics (refraction/Beer–Lambert) and
 later thermodynamics/volumetrics; electromagnetism deferred. Avoid implementing physics subjects without a
 concrete seed operation, test invariant and benchmark.
+
+## D18 — Deterministic 2D shallow-water solver (seed v5, physics phase 2)
+
+**Decision.** Add `water.model = "shallow"` and `water.shallow` in seed **v5**. The solver is **linear** 2D shallow
+water on a staggered C-grid (eta at cell centers, u on x-faces, v on z-faces), explicit fixed step:
+`u,v ← drag·(u,v) − g·dt·Δeta/dx` then `eta ← eta − depth·dt·(Δu·u + Δv·v)/dx` with `drag = 1 − damping·dt`;
+boundary is `periodic` or `closed` (zero normal face velocity at walls). Initial eta is four deterministic
+hash-seeded sinusoidal modes with integer domain wave numbers (bound `initial_amplitude`, zero velocity).
+`shallowStep` (CPU, `src/synthesis/shallow.cpp`) and the `simulate` compute entry (`shaders/shallow.slang`,
+`shallow.simulate.spv`) mirror the same formulas. Seed validation enforces CFL `sqrt(9.81·depth)·dt/dx ≤ 0.7`.
+Time is quantized to `targetSteps = floor(time/dt + 1e-4)`. `GpuRenderer` owns two host-visible `SimCell` state
+buffers (ping-pong), simulation descriptor sets/pipeline, caches `(seedKey, simSteps, currentIndex)` and advances
+only missing steps (resetting/replaying when seed changes or time goes backwards); the landscape shader reads the
+current state through binding 3 and samples eta bilinearly with central-difference gradients. CPU `renderCpu`
+replays from step 0 each call. `SceneUniforms` grows to 18 vec4 = 288 B (`shallowA`/`shallowB`); ray–surface
+intersection and water shading reuse the v4 displaced-surface path with the shallow sampler. Tests:
+`initial_amplitude=0` ⇒ flat and still forever; mass `Σeta` conserved over 80 steps for periodic and closed
+boundaries; bounded/finite energy; closed outside-domain flat; deterministic time evolution; `backend-check`
+shallow at t=1 s (30 steps) CPU vs GPU; legacy v1–v4 seeds keep canonical bytes/hashes.
+
+**Why.** This is the first stateful physics model in SeedLab: it demonstrates fixed-step deterministic replay,
+conservation/equilibrium invariants, CPU reference/GPU parity and state caching across video/preview frames
+without turning SeedLab into a general physics engine. Linear shallow water is the smallest PDE that exercises
+the whole stateful pipeline while remaining testable.
+
+**Measured results.** Shallow v5 720p, 2 AA, t=0, 30 frames: wall 9.736 ms, GPU 9.370 ms mean (p95 10.793 ms),
+94.66 MPix/s, 7.9 MiB VRAM. Backend check 128×72, t=1 s (30 steps): MAE 0.5399/255, RMSE 1.9362/255,
+PSNR 42.39 dB, GPU deterministic (slightly larger than sampling-only models due to accumulated float rounding
+over 30 steps; well within MAE ≤ 3/255). Shallow video 4 s/120 frames: 4.08 s end-to-end, H.264 ~1.13 MB.
+
+**Consequences.** Linear model: no nonlinear advection, bottom topography, wet/dry shoreline, breaking waves or
+terrain reflection into the water grid; energy is only checked finite/stable under damping, not an exact
+invariant; state lives in `GpuRenderer` (sequential video/preview efficient; random-access `--time` replays/advances
+deterministically; CPU replays from 0 every call). Same seed/time yields the same state regardless of cached
+progress. If the simulation grows (nonlinear SWE, larger grids, GPU-only state), seed v6+ should define
+substeps/checkpointing and consider a real time-integration API instead of per-render floor(time/dt). Next
+physics steps: nonlinear terms/topography/wet-dry or water optics.
 
 ## Open questions / revisit triggers
 

@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -26,6 +27,8 @@ int main(int argc, char** argv) {
     options.width = 128;
     options.height = 72;
     options.threads = 1;
+    if (argc >= 3)
+        options.time = std::strtof(argv[2], nullptr);
 
     std::unique_ptr<seedlab::runtime::Session> gpu;
     try {
@@ -53,8 +56,8 @@ int main(int argc, char** argv) {
     const auto again = gpu->render(seed, options, true);
     const bool deterministic = seedlab::optimization::imageHash(again.image) == seedlab::optimization::imageHash(gpuOutcome.image);
 
-    std::printf("backend-check: %ux%u, mae %.4f/255, rmse %.4f/255, psnr %.2f dB, identical=%s, gpu deterministic=%s\n",
-                cpuOutcome.image.width, cpuOutcome.image.height, metrics.meanAbsError * 255.0,
+    std::printf("backend-check: %ux%u, t=%.2f s, mae %.4f/255, rmse %.4f/255, psnr %.2f dB, identical=%s, gpu deterministic=%s\n",
+                cpuOutcome.image.width, cpuOutcome.image.height, options.time, metrics.meanAbsError * 255.0,
                 metrics.rmse * 255.0, metrics.psnrDb, metrics.identical ? "yes" : "no",
                 deterministic ? "yes" : "no");
     if (gpuOutcome.report.gpuTimingValid)
