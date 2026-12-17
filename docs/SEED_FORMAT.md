@@ -1,8 +1,12 @@
-# Seed Format v5 (`seedlab.seed`)
+# Seed Format v6 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 5 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v4 it adds `water.model = "shallow"` and the `water.shallow` block
-for the deterministic 2D linear shallow-water solver (staggered C-grid, fixed dt, periodic/closed walls).
+A seed describes a computational process, not the resulting image. Version 6 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v5 it adds the `fields` block (unified stylized effective-field
+model: gravity, wind with gusts, electric and magnetic fields, object drag and water couplings) and the `objects`
+array (up to 8 charged falling spheres with Lorentz/Coulomb forces and zero-mean splash kernels on shallow water).
+
+Version 5 added `water.model = "shallow"` and the `water.shallow` block for the deterministic 2D linear
+shallow-water solver (staggered C-grid, fixed dt, periodic/closed walls).
 
 Version 4 added the `water.model` selector and `water.spectral` block for the deterministic spectral ocean (sum of
 directional waves with finite-depth dispersion).
@@ -13,7 +17,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1, 2 and 3 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–5 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -110,7 +114,28 @@ The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/sha
 }
 ```
 
-The v4 spectral ocean seed is [`seeds/swell.seed.json`](../seeds/swell.seed.json); its water block is:
+The checked-in v6 seed is [`seeds/currents.seed.json`](../seeds/currents.seed.json); its v6 blocks are:
+
+```json
+"fields": {
+  "gravity": 9.81,
+  "wind": [3.5, 0, -2.0],
+  "wind_gust": 0.65,
+  "wind_period": 8,
+  "electric": [0.4, 0, 0],
+  "magnetic": [0, 0, 0.35],
+  "object_drag": 0.15,
+  "water_wind_coupling": 0.06,
+  "water_electric_coupling": 0.02
+},
+"objects": [
+  { "position": [48, 42, 8], "velocity": [0, 0, 0], "radius": 1.8, "mass": 1.2, "charge": 2.0 },
+  { "position": [66, 48, 4], "velocity": [1, 0, 0], "radius": 2.0, "mass": 1.5, "charge": -2.0 },
+  { "position": [76, 38, 18], "velocity": [-1, 0, 0], "radius": 1.3, "mass": 0.8, "charge": 1.0 }
+]
+```
+
+The checked-in v4 spectral ocean seed is [`seeds/swell.seed.json`](../seeds/swell.seed.json); its water block is:
 
 ```json
 "water": {
@@ -139,7 +164,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`, `2`, `3`, `4` or `5` | format version; unsupported versions rejected |
+| `version` | integer | `1`, `2`, `3`, `4`, `5` or `6` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -221,6 +246,51 @@ presets (0 alpine, 1 tropical, 2 temperate, 3 volcanic). Changing `seed` therefo
 the randomly selected ecosystem. The resolved palette id is sent to the GPU in `Globals.info.w`; the CPU
 reference and shader share the same palette table.
 
+### Unified effective fields (v6 only)
+
+v6 treats gravity, wind and electromagnetic fields as effective fields of one deterministic interaction model
+(a **stylized computational model**, not a claim that gravity or wind are electromagnetism in real physics):
+
+| Field | Type | Valid range | Meaning |
+| --- | --- | --- | --- |
+| `fields.gravity` | float | 0..50 | downward effective acceleration (world Y; m/s²) for objects and shallow-water gravity waves |
+| `fields.wind` | 3 floats | each -100..100 | mean wind/flow vector used by object drag and water wind coupling |
+| `fields.wind_gust` | float | 0..1 | relative sinusoidal gust amplitude |
+| `fields.wind_period` | float | 0.5..600 | gust period in seconds: `gust(t) = 1 + wind_gust·sin(2π·t/wind_period)` |
+| `fields.electric` | 3 floats | each -100..100 | electric field `E` (Lorentz force on objects; optional water force) |
+| `fields.magnetic` | 3 floats | each -100..100 | magnetic field `B` (Lorentz force `v × B` on objects) |
+| `fields.object_drag` | float | 0..5 | linear drag of objects toward the wind field (1/s) |
+| `fields.water_wind_coupling` | float | 0..5 | shallow-water relaxation toward the spatial wind field (1/s) |
+| `fields.water_electric_coupling` | float | 0..5 | shallow-water horizontal forcing per unit `E` (1/(m·s)) |
+
+Water wind forcing is spatially modulated by `mod(x,z) = 0.5 + 0.5·sin(2π·(2(x−leftX)/domain + (z−leftZ)/domain))`,
+an integer 2D mode that is seamless on periodic domains; `E` is a uniform body force. Both are applied consistently
+to every staggered face, so uniform forcing produces zero divergence and total mass is conserved; the spatial wind
+mode plus temporal gust drives surface waves.
+
+### Charged objects (v6 only)
+
+`objects` is a required array in v6 (may be empty) with at most 8 entries; objects require
+`water.enabled = true` and `water.model = "shallow"`. Each object:
+
+| Field | Type | Valid range | Meaning |
+| --- | --- | --- | --- |
+| `objects[i].position` | 3 floats | each -5000..5000 | initial world position (Y up) |
+| `objects[i].velocity` | 3 floats | each -500..500 | initial world velocity |
+| `objects[i].radius` | float | 0.1..10 | collision/shading sphere radius |
+| `objects[i].mass` | float | 0.05..1000 | inertial mass (m/s² per unit force) |
+| `objects[i].charge` | float | -1000..1000 | electric charge (sign also selects render colour) |
+
+Per fixed `dt` step `updateObjects` computes
+`a = (0, −gravity, 0) + object_drag·(wind·gust − v) + (charge/mass)·(E + v × B)`
+plus softened pairwise Coulomb repulsion/attraction `k·q_i·q_j·(p_i−p_j)/(|p_i−p_j|² + soft²)^(3/2) / m_i`
+(`k = 1`, `soft = r_i + r_j + 0.5`), then semi-implicit Euler (`v += a·dt`, `p += v·dt`). When the sphere first
+reaches the shallow surface (`p.y − radius ≤ level + η`), it rests at `level + η + radius`, stops, and emits a
+one-step splash amplitude `clamp(0.12·mass·(max(0,−v.y) + 0.25·|v_horizontal|), 0, 8)` with the zero-mean Gaussian
+difference kernel `exp(−q) − 0.5·exp(−0.5q)` (`σ = max(1.5·radius, 1.5·dx)`), injected into `η`. Both CPU
+(`src/synthesis/shallow.cpp`) and GPU (`shaders/objects.slang` + `shaders/shallow.slang`) mirror these formulas.
+Legacy v5 seeds load with zero fields/empty objects and skip the unified path (bit-identical results).
+
 ### Execution
 
 | Field | Type | Valid range | Meaning |
@@ -245,6 +315,9 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
   order waves, amplitude, wavelength_min, wavelength_max, wind_direction_degrees, spread_degrees, depth.
 - v5 water: when `model == "shallow"`, a `shallow` object follows `spectral` inside `water` with fields in the
   order grid, domain_size, center_x, center_z, dt, depth, initial_amplitude, damping, boundary.
+- v6 only (after ecosystem, before execution): `fields` in the order gravity, wind, wind_gust, wind_period,
+  electric, magnetic, object_drag, water_wind_coupling, water_electric_coupling; then `objects` with entries in
+  the order position, velocity, radius, mass, charge.
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -263,10 +336,13 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–4);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–6);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
-- missing required fields (including v3 sections in v1/v2, samples in v1, or v4 water model/spectral in older
-  versions where those fields are unknown).
+- missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
+  versions, or v6 `fields`/`objects` in v1–v5 where those fields are unknown, and v6 objects without shallow
+  water);
+- v6 `fields` values outside their ranges, more than 8 objects, or object radius/mass/charge/position/velocity out
+  of range, unknown `fields`/`objects[i]` keys, or invalid `objects` type/array shape.
 
 ### Water model and spectral ocean (v4 only)
 
@@ -304,15 +380,18 @@ equilibrium invariant: flat surface at `water.level`, zero gradient for all `t`.
 
 The model is **linear** shallow water: `u ← drag·u − g·dt·Δη/Δx`, `v ← drag·v − g·dt·Δη/Δx`,
 `η ← η − depth·dt·(Δu·u + Δv·v)/Δx` on a staggered grid; initial `η` is four hash-seeded sinusoidal modes with
-integer domain wave numbers and `u = v = 0`. Validation requires CFL
-`sqrt(9.81·depth)·dt/(domain_size/grid) ≤ 0.7`. Mass `Ση` is conserved for periodic/closed walls and
-`initial_amplitude = 0` stays flat and still forever (both tested). Updates run deterministically to
-`floor(time/dt + 1e-4)` steps; the GPU caches ping-pong state across renders and replays on seed/time reset.
-This is not a nonlinear Navier–Stokes/shallow-water solver (no advection, wet-dry, topography or breaking waves).
+integer domain wave numbers and `u = v = 0`. In v6 `g = fields.gravity` in both the solver and CFL validation;
+in v5 `g = 9.81` is fixed. Validation requires CFL `sqrt(g·depth)·dt/(domain_size/grid) ≤ 0.7`. Mass `Ση` is
+conserved for periodic/closed walls (wind forcing and splash kernels are zero-divergence/zero-mean in the scheme)
+and `initial_amplitude = 0` stays flat and still forever when no wind/electric coupling is active (both tested).
+v6 adds spatial wind relaxation, uniform electric forcing, charged objects and one-step splash kernels to the same
+linear step; updates still run deterministically to `floor(time/dt + 1e-4)` steps, and the GPU caches ping-pong
+state and object buffers across renders, replaying on seed/time reset. This is not a nonlinear Navier–Stokes /
+nonlinear shallow-water solver (no advection, wet-dry, topography or breaking waves).
 
 ## Versioning policy
 
-- Current version is `5`; supported versions are `1`, `2`, `3`, `4`, `5`.
+- Current version is `6`; supported versions are `1`, `2`, `3`, `4`, `5`, `6`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -325,6 +404,9 @@ This is not a nonlinear Navier–Stokes/shallow-water solver (no advection, wet-
 - **v4 → v5:** adds `water.model = "shallow"` and the `shallow` block (required only for shallow models; rejected
   as an unknown field in v4 seeds or in v5 non-shallow models). v1–v4 seeds load with identical canonical bytes
   and ids; v5 flat/spectral seeds canonicalize like v4.
+- **v5 → v6:** adds required top-level `fields` and `objects`. v1–v5 seeds load with zero/default fields and empty
+  objects, and canonical v1–v5 omit both blocks so their bytes, ids and rendered pixels stay unchanged. Old-version
+  seeds containing `fields` or `objects` are rejected as unknown fields; v6 objects require shallow water.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

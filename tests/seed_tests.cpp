@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 5);
-    CHECK(seed::LEGACY_VERSION == 4);
+    CHECK(seed::VERSION == 6);
+    CHECK(seed::LEGACY_VERSION == 5);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":6"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":7"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":6"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":7"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -267,7 +267,6 @@ int main() {
     CHECK(swell.ok());
     if (swell.ok()) {
         const seed::Seed& w = *swell.seed;
-        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.version == 4);
         CHECK(w.water.model == "spectral");
         CHECK(w.water.spectral.waves == 12);
@@ -319,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":6"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":7"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -331,7 +330,7 @@ int main() {
     CHECK(shallow.ok());
     if (shallow.ok()) {
         const seed::Seed& w = *shallow.seed;
-        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.version == 5);
         CHECK(w.water.model == "shallow");
         CHECK(w.water.shallow.grid == 128);
@@ -375,6 +374,74 @@ int main() {
             std::string text = shallowCanonical;
             CHECK(replaceOnce(text, "\"version\":5", "\"version\":4"));
             expectInvalid("v4-shallow", text, "unknown field");
+        }
+    }
+
+    // Version 6: unified effective fields and charged objects.
+    const std::filesystem::path currentsPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "currents.seed.json";
+    const seed::LoadResult currents = seed::loadSeedFile(currentsPath);
+    CHECK(currents.ok());
+    if (currents.ok()) {
+        const seed::Seed& w = *currents.seed;
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 6);
+        CHECK(w.water.model == "shallow");
+        CHECK(w.objects.size() == 3);
+        CHECK(w.fields.wind.x != 0.0f);
+        const std::string currentsId = seed::seedId(w);
+        CHECK(isHex64(currentsId));
+        const std::string currentsCanonical = seed::canonicalJson(w);
+        CHECK(currentsCanonical.find("\"fields\":{") != std::string::npos);
+        CHECK(currentsCanonical.find("\"objects\":[") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(currentsCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == currentsId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == currentsId);
+
+        {
+            // Legacy v5 seeds do not serialize v6 sections and still hash to their old ids.
+            const seed::LoadResult legacy = seed::loadSeedFile(
+                std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "shallow.seed.json");
+            CHECK(legacy.ok());
+            if (legacy.ok()) {
+                const std::string legacyCanonical = seed::canonicalJson(*legacy.seed);
+                CHECK(legacyCanonical.find("\"fields\"") == std::string::npos);
+                CHECK(legacyCanonical.find("\"objects\"") == std::string::npos);
+                CHECK(seed::seedId(*legacy.seed) ==
+                      "31135dc5ef58cab617ef1857d18181747282862effd489d6987123504ff047ff");
+            }
+        }
+        {
+            std::string text = currentsCanonical;
+            CHECK(replaceOnce(text, "\"gravity\":9.81", "\"gravity\":-1"));
+            expectInvalid("fields-gravity", text, "fields.gravity");
+        }
+        {
+            std::string text = currentsCanonical;
+            CHECK(replaceOnce(text, "\"water_wind_coupling\":0.06", "\"water_wind_coupling\":9"));
+            expectInvalid("fields-wind-coupling", text, "water_wind_coupling");
+        }
+        {
+            std::string text = currentsCanonical;
+            CHECK(replaceOnce(text, "\"radius\":1.8", "\"radius\":0"));
+            expectInvalid("object-radius", text, "radius");
+        }
+        {
+            // v5 seeds must reject the v6 blocks.
+            std::string text = currentsCanonical;
+            CHECK(replaceOnce(text, "\"version\":6", "\"version\":5"));
+            expectInvalid("v5-fields", text, "unknown field");
+        }
+        {
+            seed::Seed noShallow = w;
+            noShallow.water.model = "flat";
+            const auto validation = seed::validateSeed(noShallow);
+            CHECK(!validation.ok());
         }
     }
 

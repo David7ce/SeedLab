@@ -13,8 +13,9 @@
 namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
-inline constexpr int VERSION = 5;
-inline constexpr int LEGACY_VERSION = 4;
+inline constexpr std::uint32_t MAX_OBJECTS = 8;
+inline constexpr int VERSION = 6;
+inline constexpr int LEGACY_VERSION = 5;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -80,6 +81,29 @@ struct ShallowWaterParams {
     std::string boundary = "periodic"; // "periodic" | "closed"
 };
 
+// v6: unified stylized field model + charged objects interacting with shallow water.
+// Gravity and wind are treated as effective fields of the same interaction model; electric
+// and magnetic fields enter via Lorentz force on charged objects and optional water coupling.
+struct FieldParams {
+    float gravity = 9.81f;
+    core::Vec3 wind{0.0f, 0.0f, 0.0f};
+    float windGust = 0.0f;   // relative sinusoidal gust amplitude 0..1
+    float windPeriod = 8.0f; // seconds
+    core::Vec3 electric{0.0f, 0.0f, 0.0f};
+    core::Vec3 magnetic{0.0f, 0.0f, 0.0f};
+    float objectDrag = 0.2f;             // drag of objects toward the wind field (1/s)
+    float waterWindCoupling = 0.0f;      // shallow-water velocity forcing by wind (1/s)
+    float waterElectricCoupling = 0.0f;  // shallow-water horizontal forcing by E (m/s^2 per unit E)
+};
+
+struct ChargedObjectParams {
+    core::Vec3 position{0.0f, 40.0f, 0.0f};
+    core::Vec3 velocity{0.0f, 0.0f, 0.0f};
+    float radius = 1.0f;
+    float mass = 1.0f;
+    float charge = 1.0f;
+};
+
 struct WaterParams {
     bool enabled = true;
     float level = 0.0f;
@@ -136,6 +160,8 @@ struct Seed {
     AnimationParams animation;
     CloudsParams clouds;
     EcosystemParams ecosystem;
+    FieldParams fields;
+    std::vector<ChargedObjectParams> objects;
     ExecutionParams execution;
 };
 

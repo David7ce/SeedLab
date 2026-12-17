@@ -42,6 +42,7 @@ private:
     void ensureSimulationBuffers(std::uint32_t grid);
     void writeSimDescriptors();
     void writeMainStateBinding();
+    void uploadSimulationParams(const seed::Seed& seed);
 
     Device* device_ = nullptr;
     std::string shaderDir_;
@@ -59,9 +60,12 @@ private:
     Buffer uniformBuffer_;
     Buffer waveBuffer_;
     Buffer dummyState_;
+    Buffer dummyObjects_;
     Buffer shallowParams_;
+    Buffer objectParams_;
     Buffer readbackBuffer_;
     std::array<Buffer, 2> simState_{};
+    std::array<Buffer, 2> objectState_{};
     Image target_;
     std::uint32_t targetWidth_ = 0;
     std::uint32_t targetHeight_ = 0;
@@ -73,7 +77,9 @@ private:
     VkPipelineLayout simPipelineLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool simPool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, 2> simSets_{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    std::array<VkDescriptorSet, 2> objectSets_{VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkPipeline simPipeline_ = VK_NULL_HANDLE;
+    VkPipeline objectPipeline_ = VK_NULL_HANDLE;
     std::uint32_t simGrid_ = 0;
     std::string simKey_;
     long long simSteps_ = 0;

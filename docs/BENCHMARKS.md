@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`) swell measurements |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -43,11 +43,15 @@ build\backend-check.exe seeds\landscape.seed.json
 build\backend-check.exe seeds\coast.seed.json
 build\backend-check.exe seeds\swell.seed.json
 build\backend-check.exe seeds\shallow.seed.json 1.0
+build\backend-check.exe seeds\currents.seed.json 3.0
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
+build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
+build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
+build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 
 # AA error vs 16-sample reference at 96x54 (also CTest aa-quality-check)
 build\aa-check.exe seeds\landscape.seed.json
@@ -73,8 +77,9 @@ build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
   index (`floor(0.95·(n-1))`); min/max are sample extremes.
 - **Throughput**: `width·height / wall_mean` in MPix/s; single-frame FPS equivalent is `1000 / wall_mean`.
 - **Host memory**: framebuffer bytes `w·h·4` (`3.52 MiB` at 1280×720, `7.91 MiB` at 1920×1080).
-- **GPU allocated**: SeedLab's own target estimate = RGBA8 storage target + RGBA8 readback buffer + 256 B UBO
-  (`7.03 MiB` at 1280×720, `15.82 MiB` at 1920×1080). It excludes driver/loader overhead.
+- **GPU allocated**: SeedLab's own target estimate = RGBA8 storage target + RGBA8 readback buffer + 512 B UBO/wave
+  budget (`7.03 MiB` at 1280×720, `15.82 MiB` at 1920×1080), plus small simulation buffers when shallow/v6 is
+  active; this estimate is not updated for per-grid simulation buffers. It excludes driver/loader overhead.
 - **VRAM used (process)**: device-local heap usage reported by `VK_EXT_memory_budget` for this process, including
   driver overhead; it varies with other GPU activity/system state. Measured 9.8 MiB (720p run) and 14.4 MiB
   (1080p run) this pass; an earlier M0 pass reported 23.7/28.4 MiB with the same code paths, so treat it as an
@@ -243,9 +248,9 @@ initial amplitude 0.9, damping 0.08, periodic walls; time 0). Still image hash:
 | GPU ms (timestamp) | 9.370 | 9.892 | 10.793 | 7.664 | 11.269 |
 
 - Throughput: **94.66 MPix/s** (≈102.7 fps from mean wall time), process VRAM 7.9 MiB, deterministic: yes.
-- CPU/GPU state/step parity (`backend-check` shallow, 128×72, t=1 s = 30 steps): MAE **0.5399/255**,
-  RMSE 1.9362/255, PSNR **42.39 dB**, GPU deterministic. Slightly larger than pure sampling models because
-  CPU/GPU float rounding accumulates across explicit time steps; still far within the MAE ≤ 3/255 tolerance.
+- CPU/GPU state/step parity (`backend-check` shallow, 128×72, t=1 s = 30 steps): MAE **0.0290/255**,
+  RMSE 0.1704/255, PSNR **63.50 dB**, GPU deterministic (comparable to sampling-only models; the legacy shallow
+  model state and render hash are unchanged).
 - Shallow video (4 s, 30 fps, 120 frames, 720p, 2 AA): 4.08 s end-to-end (~34.0 ms/frame including simulation
   steps, readback and ffmpeg), H.264 ~1.13 MB. Benchmark timing above uses t=0 (no steps); per-frame cost grows
   with the number of simulation steps between renders.
@@ -253,6 +258,39 @@ initial amplitude 0.9, damping 0.08, periodic walls; time 0). Still image hash:
   still over 60 steps/t=2 s; mass `Σeta` conserved for periodic and closed boundaries over 80 steps; finite
   stable energy; closed-domain outside returns flat; deterministic time evolution. Seed validation enforces
   CFL `sqrt(g·depth)·dt/dx ≤ 0.7`. Legacy hashes rechecked after v5: lake/coast/swell unchanged.
+
+### Currents v6 seed — unified fields + charged objects on shallow water, 1280×720, 2 AA samples
+
+Seed: `seeds/currents.seed.json` (v6, seed id `b3010ef453e2c4ad8d9ea6204ead0160068b7d3c2c675060daa41974fb32e075`,
+seed 20 → auto tropical; shallow 128×128 grid, domain 320, `dt = 1/30`, depth 8; fields gravity 9.81, wind
+`[3.5, 0, -2]` with gust 0.65 / period 8 s, electric `[0.4, 0, 0]`, magnetic `[0, 0, 0.35]`, water wind/electric
+couplings 0.06/0.02; 3 charged objects). Rendered at t=3 s (90 steps) still hash:
+`902f9514fc7c39774e92aee94c07406e51ba258ae9804c6983d7507f58427864`.
+
+Command: `build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30`.
+
+| Metric (warmup 10, frames 30, t=0) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 9.713 | 9.487 | 12.146 | 8.115 | 14.451 |
+| GPU ms (timestamp) | 9.486 | 9.269 | 11.928 | 7.934 | 14.251 |
+
+- Throughput: **94.88 MPix/s** (≈103.0 fps mean wall), process VRAM 9.8 MiB, GPU allocated estimate 7.03 MiB,
+  deterministic: yes. Roughly equal to shallow v5 (benchmark runs at t=0; per-frame GPU cost includes simulation
+  dispatches when time advances).
+- CPU/GPU parity (`backend-check currents`, 128×72, t=3 s = 90 steps including impacts, splashes and object
+  shading): MAE **0.0302/255**, RMSE 0.1739/255, PSNR **63.33 dB**, GPU deterministic.
+- Video `currents.mp4` (720p, 2 AA, 30 fps, 120 frames = 4 s): 3.58 s end-to-end (~29.85 ms/frame including
+  simulation steps, readback and ffmpeg).
+- Invariants covered in `synthesis-tests`: v5 seed `simulationStep` equals water-only `shallowStep`; gravity fall,
+  impact stops the sphere, one-step splash cleared next step; zero fields/gravity keep objects fixed; charged
+  objects deflect under `E + v×B` while neutral objects ignore fields; wind coupling produces waves and conserves
+  total mass; flat/still water is an exact equilibrium with zero forcing. `seed-tests` covers v6 canonical
+  round-trip, field/object range errors, objects requiring shallow water and v5 rejecting v6 fields.
+- Legacy pixel hashes rechecked after v6: landscape v2 `3f38e410…`, coast v3 `ef54fe15…`, swell v4 `ab686d20…`,
+  shallow v5 `f08600f5…` unchanged.
+- Footprint: `seedlab.exe` 3,270,144 bytes (3.12 MiB; +22,528 bytes vs. v5 build); shaders
+  `landscape.main.spv` + `shallow.simulate.spv` + `objects.simulate.spv` = 157,352 bytes (153.7 KiB; landscape
+  135,400, shallow 12,716, objects 9,236); total ≈3.27 MiB with no new dependency.
 
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
@@ -327,8 +365,10 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   benchmark loop. `coast.mp4`/`coast.png` are generated artifacts.
 - The coast scene is animated; all coast numbers above use static time `t=0` except the video run. Animated
   frames vary with time but per-frame cost is essentially constant (camera/cloud/water math does not branch on t).
-- The spectral ocean is a sum-of-waves model (pure function of time), not a PDE solver. The v5 shallow-water model
+- The spectral ocean is a sum-of-waves model (pure function of time), not a PDE solver. The v5/v6 shallow-water model
   is linear 2D shallow water (staggered C-grid, fixed dt, periodic/closed walls, damping) with exact mass
-  conservation in that scheme and hydrostatic equilibrium; it has no nonlinear advection, bottom topography,
+  conservation in that scheme and hydrostatic equilibrium; v6 adds spatially modulated wind relaxation, uniform
+  electric forcing, up to 8 charged objects (gravity, drag, Lorentz E + v×B, softened Coulomb, one-step splash
+  kernel) and sphere shading. It has no nonlinear advection, bottom topography,
   wet/dry shoreline or wave breaking. Shallow GPU timings include simulation steps when time advances. See the
   physics/math track in `docs/ROADMAP.md`.

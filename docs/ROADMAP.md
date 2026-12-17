@@ -26,7 +26,7 @@ Delivered:
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
 are reproducible, measurements recorded, docs sufficient to continue.
 
-## Track transversal - Física y matemáticas (fases 1–2: v4–v5)
+## Track transversal - Física y matemáticas (fases 1–2c: v4–v6)
 
 Mapa de referencia (no es un checklist de "asignaturas": cada bloque entra solo cuando una operación/seed concreta
 lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benchmark):
@@ -34,16 +34,16 @@ lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benc
 | Área | Uso en SeedLab | Estado / prioridad |
 | --- | --- | --- |
 | Álgebra lineal y geometría | vectores, bases de cámara, normales, transformaciones | ya usado; base permanente |
-| Cálculo vectorial (gradiente, divergencia, rotacional) | normales, gradiente del agua espectral, campos de viento/fluidos | parcial; alta para fluidos |
-| EDO / EDP y métodos numéricos | integradores estables, paso fijo, CFL, convergencia, rejillas | **parcial**: shallow water v5 con paso fijo y CFL; falta convergencia/refinamiento y modelos no lineales |
+| Cálculo vectorial (gradiente, divergencia, rotacional) | normales, gradiente del agua espectral, forzamiento espacial del viento, Lorentz `v×B` | parcial; alta para fluidos |
+| EDO / EDP y métodos numéricos | integradores estables, paso fijo, CFL, convergencia, rejillas, Euler semi-implícito | **parcial**: shallow water v5/v6 con paso fijo y CFL; falta convergencia/refinamiento y modelos no lineales |
 | Transformadas (Fourier) | espectro de olas, síntesis espectral, filtros | **hecho**: océano espectral v4 (suma de ondas) |
 | Probabilidad / estadística | RNG determinista, métricas/benchmarks; falta incertidumbre | parcial; media-alta |
-| Cinemática y mecánica clásica | cámara, órbitas, `time` | cubierto parcialmente; ampliar con partículas |
-| Dinámica de fluidos | agua plana procedural + océano espectral (puro `t`) + **shallow water 2D lineal (v5, estado/paso fijo)** | **hecho** fase 2 lineal; siguiente: no lineal/topografía/wet-dry |
-| Ondas (propagación, interferencia) | olas direccionales con dispersión de profundidad finita (v4) + ecuación de aguas someras (v5) | **hecho** fases 1 y 2 |
+| Cinemática y mecánica clásica | cámara, órbitas, `time`, objetos con gravedad/drag/impacto | parcial; v6 cubre caída/colisión/splash |
+| Dinámica de fluidos | agua plana procedural + océano espectral (puro `t`) + **shallow water 2D lineal v5/v6 (estado/paso fijo, forzamiento de viento/E)** | **hecho** fase 2 lineal; siguiente: no lineal/topografía/wet-dry |
+| Ondas (propagación, interferencia) | olas direccionales con dispersión de profundidad finita (v4) + ecuación de aguas someras con forzamiento espacial (v5/v6) | **hecho** fases 1–2 |
 | Termodinámica (difusión, convección, cambios de estado) | nubes volumétricas/evaporación/niebla térmica | diferido hasta caso de uso visual claro |
 | Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; refracción/absorción Beer-Lambert pendiente | media-alta |
-| Electromagnetismo | rayos/plasma/auroras (no necesario para paisaje) | diferido hasta caso concreto |
+| Electromagnetismo | **campos efectivos E/B v6**: fuerza de Lorentz en objetos, Coulomb entre cargas, acoplamiento E al agua; gravedad/viento como campos efectivos estilizados | **hecho** fase 2c; ampliar solo con operación/seed concreta |
 
 Fases:
 
@@ -57,16 +57,27 @@ Fases:
       `shallowStep` CPU ↔ `shallow.simulate.spv` GPU (ping-pong de estado cacheado en `GpuRenderer`, replay por
       `floor(time/dt)`), intersección de superficie y normales analíticas; invariantes testeadas: equilibrio plano
       (`initial_amplitude=0` ⇒ plano y quieto), conservación de masa `Σeta` en periódico y cerrado, energía
-      finita/estable, fuera de dominio cerrado plano; CPU/GPU a t=1 s (30 pasos) PSNR 42.39 dB; benchmark y seed
+      finita/estable, fuera de dominio cerrado plano; CPU/GPU a t=1 s (30 pasos) PSNR 63.50 dB; benchmark y seed
       `shallow.seed.json`. Modelo **lineal** (sin advección no lineal, topografía, wet/dry ni rompiente).
+- [x] **Fase 2c - Modelo de campos efectivos unificados + objetos cargados (v6):** `fields` (gravedad, viento con
+      rachas, E, B, drag, acoplamientos agua viento/E) y `objects` (hasta 8 esferas cargadas): relajación de viento
+      espacialmente modulada (modo entero sin costura en periódico) aplicada a todas las caras → olas y masa
+      conservada; fuerza eléctrica uniforme; objetos con Euler semi-implícito (gravedad, drag, Lorentz `E + v×B`,
+      Coulomb suavizado por pares), impacto en la superficie con splash de media cero de un paso; render de esferas
+      iluminadas (carga + cálida / − fría / neutra gris); CPU `shallow.cpp` ↔ GPU `objects.simulate.spv` +
+      `shallow.simulate.spv` + `render` con binding 4; invariantes testeadas; CPU/GPU a t=3 s (90 pasos) PSNR
+      63.33 dB; benchmark 9.71 ms wall / 94.88 MPix/s; seed `currents.seed.json` (+22.5 KiB exe, +30.6 KiB shaders).
+      Documentado explícitamente como modelo computacional estilizado (gravedad/viento no son EM en física real).
 - [ ] **Fase 2b - Shallow water no lineal / topografía / convergencia:** términos advectivos, fondo variable,
-      límites húmedo/seco, test de convergencia al refinar rejilla/dt, posible checkpoint/replay de estado en seed v6.
+      límites húmedo/seco, test de convergencia al refinar rejilla/dt, posible checkpoint/replay de estado en una
+      versión futura del seed.
 - [ ] **Fase 3 - Óptica del agua y la atmósfera:** refracción, absorción Beer-Lambert por profundidad, Fresnel
       correcto, scattering atmosférico; tests contra referencias analíticas.
 - [ ] **Fase 4 - Termodinámica / volumétricos:** difusión de calor, convección, evaporación/nubes volumétricas
       cuando el coste esté medido y haya caso de uso.
-- [ ] **Fase 5 - Electromagnetismo / mecánica de cuerpos:** solo con un seed/dominio que lo requiera (efectos
-      especiales, partículas con colisiones) y sin convertir SeedLab en un motor físico universal.
+- [ ] **Fase 5 - Electromagnetismo / mecánica de cuerpos (parcial v6):** base v6 con campos E/B efectivos,
+      Lorentz/Coulomb, gravedad/viento/drag e impactos/splashes; ampliar (p. ej. colisiones rígidas, más partículas,
+      visualización de campo) solo con un seed/dominio concreto y sin convertir SeedLab en un motor físico universal.
 
 Regla de diseño: los modelos con estado (PDE/partículas) deben reproducirse con `seed + dt fijo + pasos +
 condiciones iniciales/frontera`; el `preview` no debe usar `dt` variable del reloj de pared para simulación con

@@ -191,7 +191,8 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 **Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
 renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
-`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `aa-quality-check`, `hud-tests`);
+`backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
+`aa-quality-check`, `hud-tests`);
 backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
@@ -388,6 +389,56 @@ left/right alignment, non-empty glyph rendering, RGBA/BGRA order and clipping.
 accented characters are not supported (HUD text is English ASCII). HUD is preview-only and never affects render
 hashes/benchmarks. Resizing recreates the small HUD buffer; very small windows (<32 px) skip it. Keep font/code
 tiny; do not pull in SDL_ttf/ImGui for this.
+
+## D20 — Unified effective-field model + charged objects (seed v6, physics phase 2c)
+
+**Decision.** Add required top-level `fields` and `objects` in seed **v6**. The user asked for wind-driven wave
+forcing, gravity-falling objects that splash, and an electromagnetic component, with everything interacting through
+one field model; because gravity and wind are not electromagnetic in real physics, the model is explicitly a
+**stylized unified effective-field computational model** (documented, not a physical claim). `fields` stores
+gravity, wind vector, gust amplitude/period, electric `E`, magnetic `B`, object drag, and water wind/electric
+couplings (all bounded and validated); `objects` stores up to 8 charged spheres (position, velocity, radius, mass,
+charge) and requires shallow water.
+
+Water forcing is applied consistently to every staggered face (including the left/down faces used by continuity),
+so uniform forcing has zero divergence and total mass remains conserved. Wind relaxation uses the seamless integer
+spatial mode `mod(x,z) = 0.5 + 0.5·sin(2π·(2(x−leftX)/domain + (z−leftZ)/domain))` and the time gust so spatial
+wind stress generates waves; `E` adds a uniform body force; CFL uses `fields.gravity`.
+
+Objects advance before the water step with semi-implicit Euler: gravity, wind drag, Lorentz `q/m·(E + v×B)`,
+softened pairwise Coulomb `k·qi·qj·(pi−pj)/(|pi−pj|² + soft²)^(3/2)/mi`; when a sphere reaches the shallow surface
+it stops at `level + η + radius` and emits a one-step splash amplitude
+`clamp(0.12·mass·(max(0,−vy) + 0.25·|vh|), 0, 8)` with zero-mean kernel `exp(−q) − 0.5·exp(−0.5q)` into `η`.
+CPU implementation is `synthesis::simulationStep`/`updateObjects`/`gridStep` (`src/synthesis/shallow.cpp`); GPU
+passes are `shaders/objects.slang` (`objects.simulate.spv`) then `shaders/shallow.slang` (`shallow.simulate.spv`)
+with ping-pong `SimObject` buffers, a float time push constant and a shared 4-binding simulation descriptor layout.
+The main shader reads binding 4 `StructuredBuffer<SimObject>` (8 × 48 B) and renders lit spheres (warm positive
+charge, cool negative, grey neutral, Lambert + shadow + rim/charge term), mirrored by
+`intersectObjects`/`shadeObject` on CPU; `cloudsB.w` carries the object count (previously reserved; `SceneUniforms`
+stays 288 B). Legacy v1–v5 seeds skip the unified path and keep canonical bytes/ids and bit-identical pixels.
+
+**Why.** This is the smallest deterministic extension of the existing shallow-water state machine that exercises
+external wave forcing, gravity/impact splash and EM interactions (Lorentz + Coulomb) with CPU/GPU parity, invariants
+and visual output, without adding a general physics engine or dependency. Keeping gravity/wind as effective fields
+gives one coherent interaction model while remaining honest about real physics.
+
+**Measured results.** `seeds/currents.seed.json` (v6, 3 objects, wind/E/B couplings): 1280×720, 2 AA, t=0, 30
+frames: wall 9.713 ms, GPU 9.486 ms mean (p95 11.928 ms), 94.88 MPix/s, 9.8 MiB process VRAM (7.03 MiB estimated
+allocated), roughly equal to shallow v5. Backend check 128×72 at t=3 s (90 steps incl. impacts/splash/shading):
+MAE 0.0302/255, RMSE 0.1739/255, PSNR 63.33 dB, GPU deterministic. Legacy hashes rechecked after v6: landscape v2
+`3f38e410...`, coast v3 `ef54fe15...`, swell v4 `ab686d20...`, shallow v5 `f08600f5...` all unchanged.
+Footprint: `seedlab.exe` 3,270,144 bytes (3.12 MiB, +22.5 KiB), shaders 157,352 bytes (153.7 KiB: landscape
+135,400 + shallow 12,716 + objects 9,236), total ≈3.27 MiB, no new dependencies. Sample video `currents.mp4` (4 s,
+30 fps, 720p, 2 AA, 120 frames): 3.58 s end-to-end (~29.9 ms/frame). Tests: 11/11 CTest pass including new
+`backend-cpu-gpu-currents`, v6 seed validation/id round-trip, legacy v5 equivalence to the water-only solver,
+gravity fall/impact/one-step splash/rest invariant, zero-field rest, charged vs neutral Lorentz deflection, wind
+waves with conserved mass and flat/still equilibrium.
+
+**Consequences.** Still linear shallow water (no nonlinear advection, wet/dry, topography or breaking waves);
+objects are spheres with soft pairwise Coulomb forces and no object-object contact response beyond forces; splash
+is a one-step elevation impulse, not a multiphase fluid. The unified field model is deterministic and versioned;
+future EM/optics work (e.g. field visualization or water optics) should extend concrete seed operations + CPU/GPU
+parity + invariants rather than adding abstract physics systems.
 
 ## Open questions / revisit triggers
 

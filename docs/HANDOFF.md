@@ -19,13 +19,15 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
   RTX 2060 SUPER (driver NVIDIA 621.47).
 - Render GPU + referencia CPU con la misma matemática (hash PCG, value noise, fBm, ray-march adaptativo, sombras
   solares suaves, cielo/nubes, agua plana con rizos, agua espectral v4, shallow water 2D v5 con estado/paso fijo,
-  paletas de ecosistema, AA espacial R2).
-- **10/10 tests CTest pasan**:
+  campos efectivos unificados + objetos cargados con Lorentz/Coulomb/splash v6, paletas de ecosistema, AA espacial R2).
+- **11/11 tests CTest pasan**:
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.
   - `backend-cpu-gpu-swell` (swell v4 con océano espectral): MAE 0.0316/255, RMSE 0.1779/255, PSNR 63.13 dB.
-  - `backend-cpu-gpu-shallow` (shallow v5 a t=1 s, 30 pasos): MAE 0.5399/255, RMSE 1.9362/255, PSNR 42.39 dB.
+  - `backend-cpu-gpu-shallow` (shallow v5 a t=1 s, 30 pasos): MAE 0.0290/255, RMSE 0.1704/255, PSNR 63.50 dB.
+  - `backend-cpu-gpu-currents` (currents v6 a t=3 s, 90 pasos con objetos/splash/render): MAE 0.0302/255,
+    RMSE 0.1739/255, PSNR 63.33 dB.
   - `aa-quality-check`: 96×54 CPU contra referencia de 16 muestras — samples 1/2/4/8 → MAE 3.103/2.306/1.336/0.725
     por 255 y PSNR 30.85/33.80/38.11/42.96 dB (determinista y monótono decreciente).
   - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `hud-tests`.
@@ -36,47 +38,60 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 | --- | --- | --- | --- | --- |
 | `seeds/landscape.seed.json` | v2 legacy | Lago alpino estático, 4 AA, sin nubes | `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be` | `3f38e4101d723cfed580932285075f536a10f810a44c2c89b0a406e86e9de76c` |
 | `seeds/shallow.seed.json` | v5 | Costa + **océano shallow water 2D** (C-grid 128×128, dominio 320, dt=1/30, profundidad 8, amplitud inicial 0.9, damping 0.08, frontera periódica), nubes, animación, `ecosystem: auto` (seed 20 → tropical), 2 AA | `31135dc5ef58cab617ef1857d18181747282862effd489d6987123504ff047ff` | `f08600f5abb0478adae02e5b23ec9a4e3625f7e69523cb270650aef2a957685a` |
+| `seeds/currents.seed.json` | v6 | Costa + shallow water + **campos efectivos unificados** (gravedad 9.81, viento `[3.5,0,-2]` con rachas 0.65/8 s, E `[0.4,0,0]`, B `[0,0,0.35]`, acoplamientos agua 0.06/0.02) + **3 objetos cargados** que caen, se desvían por Lorentz/Coulomb y salpican; 2 AA | `b3010ef453e2c4ad8d9ea6204ead0160068b7d3c2c675060daa41974fb32e075` | `902f9514fc7c39774e92aee94c07406e51ba258ae9804c6983d7507f58427864` (t=3 s) |
 | `seeds/swell.seed.json` | v4 | Costa + **océano espectral** (12 olas direccionales, dispersión profundidad finita, `water.model: spectral`), nubes, animación, `ecosystem: auto`, 2 AA | `fab22c99a9862eae8c7031653a18d93f268e3ee31d941974edcbb2aa4abc5b64` | `ab686d20e84853d9d4ba31556b115f3ec822705e266959d11036bfd4083893cb` |
 | `seeds/coast.seed.json` | v3 | Costa: cordillera + océano plano + sol + nubes animadas + cámara con vaivén + `ecosystem: auto` (seed 20 → tropical), 2 AA | `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448` | `ef54fe15fa1ec848222063bb58c5cb89525bdb2b06cdc5742c498f4159797501` |
 
-- Los seeds legacy v1/v2/v3/v4 **deben permanecer bit-idénticos**: `clouds` desactivado + `time=0` + paleta
-  alpine + agua `flat` (o `spectral` en v4) es la ruta legacy.
+- Los seeds legacy v1–v5 **deben permanecer bit-idénticos**: `clouds` desactivado + `time=0` + paleta
+  alpine + agua `flat`/`spectral`/shallow v5 es la ruta legacy (v6 usa `simulationStep` sólo para `version >= 6`).
 - CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, `version`, `help`.
 - `seedlab video` renderiza frames deterministas `t = start + frame/fps` y los envía por pipe a `ffmpeg` externo
-  (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5 en tiempo real
+  (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5/v6 en tiempo
+  real
   (Space pausa/continúa, flechas sol, +/- exposición, [ ] velocidad 0.25×–4×, F pantalla completa, R reset,
   S guarda `preview.png`, H/Tab muestra/oculta HUD, Esc salir). HUD integrado en inglés de una sola línea y 20 px
   (fuente bitmap 3×5 a 2×, sin dependencias): estado a la izquierda (seed/tiempo/FPS/velocidad/play-pausa) y teclas
   alineadas a la derecha; sin eco de última tecla. Alias: `seedlab play <seed.json>`; opciones `--no-hud`,
   `--fullscreen`, `--no-vsync`.
 - Muestras generadas (ignoradas por git): `landscape.png`, `coast.png`, `swell.png`, `shallow.png`,
-  `coast.mp4`, `swell.mp4`, `shallow.mp4`, `experiments/run/`.
+  `currents.png`, `coast.mp4`, `swell.mp4`, `shallow.mp4`, `currents.mp4`, `experiments/run/`.
 - Seeds vigentes: `landscape.seed.json` (v2 legacy), `coast.seed.json` (v3 plana), `swell.seed.json` (v4
-  espectral), `shallow.seed.json` (v5 shallow-water).
+  espectral), `shallow.seed.json` (v5 shallow-water), `currents.seed.json` (v6 campos efectivos + objetos).
 
 ## Reglas que NO debes romper
 
 1. **`shaders/common.slang` ↔ `synthesis::SceneUniforms`** (18 x 16 = 288 bytes; `static_assert`). Cambio en uno =
-   cambio en el otro + `makeUniforms`. `camFwd.w` = tiempo, `cloudsA/cloudsB` = nubes + velocidad del agua plana,
-   `waterA/waterB` = modelo de agua + parámetros espectrales, `shallowA/shallowB` = grid/dominio/centro/profundidad/
-   damping/frontera, `info.z` = muestras AA, `info.w` = id de ecosistema. Binding 2 = `StructuredBuffer<Wave>` de
-   512 B (16 registros de 32 B) subido desde `CompiledScene::waveTable`; binding 3 = `StructuredBuffer<SimCell>`
-   (estado shallow, 16 B/celda; dummy zero para modelos no-shallow; buffer ping-pong actual para shallow).
+   cambio en el otro + `makeUniforms`. `camFwd.w` = tiempo, `cloudsA/cloudsB` = nubes + velocidad del agua plana +
+   `cloudsB.w` = nº de objetos v6 (0 en legacy), `waterA/waterB` = modelo de agua + parámetros espectrales,
+   `shallowA/shallowB` = grid/dominio/centro/profundidad/damping/frontera, `info.z` = muestras AA, `info.w` = id de
+   ecosistema. Binding 2 = `StructuredBuffer<Wave>` de 512 B (16 registros de 32 B) subido desde
+   `CompiledScene::waveTable`; binding 3 = `StructuredBuffer<SimCell>` (estado shallow, 16 B/celda; dummy zero para
+   modelos no-shallow; buffer ping-pong actual para shallow); binding 4 = `StructuredBuffer<SimObject>` (hasta 8
+   objetos v6 de 48 B: `position+radius`, `velocity+charge`, `mass+active+splash+reserved`; dummy zero en legacy,
+   ping-pong actual en v6).
 2. **`src/synthesis/landscape.cpp` ↔ `shaders/landscape.slang`** implementan exactamente lo mismo: hashes/noise/fBm,
    `cloudNoise`, altura/normal del terreno, ray-march adaptativo, sombras, cielo/nubes, agua plana animada, agua
-   espectral (`waterSample`/`waterSurface`), agua somera (`shallowWaterSample`/`shallowEtaAt`), paletas
-   (`ecosystemPalette`), niebla, ACES/gamma y offsets AA (`sampleOffset`). `src/synthesis/shallow.cpp`
-   (`shallowStep`) ↔ `shaders/shallow.slang` (`simulate`). Si cambias una operación, cámbiala en ambos y mantén
-   los cuatro backend-check pasando. No relajes los umbrales (MAE ≤ 3/255, PSNR ≥ 28 dB). Invariantes: espectral
-   `amplitude=0` ⇒ plano; shallow `initial_amplitude=0` ⇒ plano y quieto siempre, masa `Σeta` conservada en
-   periódico/cerrado, CFL ≤ 0.7 validado, energía finita con damping.
-3. **Legacy intacto:** v1/v2/v3/v4 deben seguir cargando con canonical bytes, ids y píxeles originales. Con nubes
-   desactivadas, `time=0`, paleta alpine y agua `flat`/`spectral` correspondiente, el render debe ser bit-idéntico.
+   espectral (`waterSample`/`waterSurface`), agua somera (`shallowWaterSample`/`shallowEtaAt`), intersección/sombreado
+   de esferas (`intersectObjects`/`shadeObject`), paletas (`ecosystemPalette`), niebla, ACES/gamma y offsets AA
+   (`sampleOffset`). `src/synthesis/shallow.cpp` (`shallowStep`, `simulationStep`, `updateObjects`, `gridStep`) ↔
+   `shaders/shallow.slang` + `shaders/objects.slang` (`simulate`; campos: viento espacial + E + gravedad, Lorentz
+   `E + v×B`, Coulomb suavizado, splash de media cero de un paso). Si cambias una operación, cámbiala en ambos y
+   mantén los cinco backend-check pasando. No relajes los umbrales (MAE ≤ 3/255, PSNR ≥ 28 dB). Invariantes:
+   espectral `amplitude=0` ⇒ plano; shallow `initial_amplitude=0` ⇒ plano y quieto siempre sin forzamiento; masa
+   `Σeta` conservada en periódico/cerrado incluso con viento/E/splash (divergencia nula / media cero en el esquema);
+   CFL ≤ 0.7 validado con `fields.gravity` en v6 (9.81 fijo en v5); energía finita con damping; objetos caen por
+   gravedad, impacto los detiene y splash dura un paso; Lorentz sólo afecta a cargas; modelo v6 es estilizado
+   (gravedad/viento como campos efectivos, no EM real).
+3. **Legacy intacto:** v1–v5 deben seguir cargando con canonical bytes, ids y píxeles originales. Con nubes
+   desactivadas, `time=0`, paleta alpine y agua `flat`/`spectral`/shallow v5 correspondiente, el render debe ser
+   bit-idéntico (hashes verificados tras v6: landscape/coast/swell/shallow sin cambios).
 4. **Seed estricto y versionado:** campos desconocidos = error; canonical JSON + SHA-256 = id; cualquier cambio de
-   esquema sube versión y actualiza docs/tests/seeds. Actualmente `VERSION=5`, `LEGACY_VERSION=4`,
+   esquema sube versión y actualiza docs/tests/seeds. Actualmente `VERSION=6`, `LEGACY_VERSION=5`,
    `OLDEST_VERSION=1`. v4 añadió `water.model` (`flat`/`spectral`) y `water.spectral`; v5 añade
    `water.model: "shallow"` y `water.shallow` (grid, domain_size, center_x/z, dt, depth, initial_amplitude,
-   damping, boundary periodic/closed). v1–v4 conservan defaults y hashes canónicos.
+   damping, boundary periodic/closed); v6 añade `fields` (gravity, wind, wind_gust, wind_period, electric,
+   magnetic, object_drag, water_wind_coupling, water_electric_coupling) y `objects` (hasta 8 esferas con
+   position/velocity/radius/mass/charge; requieren shallow water). v1–v5 conservan defaults/vacío y hashes canónicos.
 5. **Determinismo:** nada de reloj ni aleatoriedad de dirección/tiempo no explícita en síntesis; el tiempo entra
    como `time` (`--time`, `t = frame/fps`). Sin estado global mutable. Mismo seed + backend + resolución + samples
    + time + device/driver ⇒ mismos bytes.
@@ -88,23 +103,27 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 ## Comandos
 
 ```powershell
-pwsh build.ps1                     # configure + build + 10 tests CTest
+pwsh build.ps1                     # configure + build + 11 tests CTest
 pwsh build.ps1 -Run                # ... y renderiza landscape.png
 pwsh build.ps1 -Clean
 build\seedlab.exe render seeds\coast.seed.json --output coast.png
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\shallow.seed.json --time 2 --output shallow_t2.png
+build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape_noaa.png
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
+build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 build\seedlab.exe preview seeds\coast.seed.json
 build\seedlab.exe play seeds\shallow.seed.json
+build\seedlab.exe play seeds\currents.seed.json
 build\seedlab.exe preview seeds\shallow.seed.json --samples 1 --no-hud
 build\seedlab.exe benchmark seeds\coast.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
+build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
 ctest --test-dir build -R "backend-cpu-gpu|aa-quality" -V
 ```
 
@@ -129,6 +148,7 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 
 | Escena / configuración | Wall mean | GPU mean | GPU p95 | Throughput | VRAM proceso |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| Currents v6, 1280×720, 2 AA, t=0, 30 frames | 9.71 ms | 9.49 ms | 11.93 ms | 94.88 MPix/s | 9.8 MiB |
 | Shallow v5, 1280x720, 2 AA, t=0, 30 frames | 9.74 ms | 9.37 ms | 10.79 ms | 94.66 MPix/s | 7.9 MiB |
 | Swell v4 spectral ocean, 1280×720, 2 AA, 30 frames | 8.90 ms | 8.74 ms | 11.60 ms | 103.59 MPix/s | 7.9 MiB |
 | Coast v3, 1280×720, 2 AA, 30 frames | 8.16 ms | 8.01 ms | 10.76 ms | 112.98 MPix/s | 8.1 MiB |
@@ -137,10 +157,11 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 | Lake v2, 1920×1080, 4 AA, 30 frames | 38.89 ms | 38.71 ms | 40.87 ms | 53.32 MPix/s | 14.4 MiB |
 | Vídeo coast, 720p, 2 AA, 30 fps, 240 frames | - | - | - | 31.4 ms/frame (7.53 s total) | - |
 | Vídeo shallow, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 34.0 ms/frame (4.08 s total) | - |
+| Vídeo currents, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 29.9 ms/frame (3.58 s total) | - |
 
-- App ejecutable: `seedlab.exe` 3,10 MiB (3.247.616 bytes, HUD+controles incluidos: +5,0 KiB sobre pre-HUD) +
-  shaders `landscape.main.spv` + `shallow.simulate.spv` 123,1 KiB (126.032 bytes) ≈ **3,22 MiB**, sin DLLs propias
-  (SDL3 estática, Vulkan con volk).
+- App ejecutable: `seedlab.exe` 3,12 MiB (3.270.144 bytes; +22,5 KiB por v6/objetos sobre build v5 con HUD) +
+  shaders `landscape.main.spv` + `shallow.simulate.spv` + `objects.simulate.spv` 153,7 KiB (157.352 bytes) ≈
+  **3,27 MiB**, sin DLLs propias (SDL3 estática, Vulkan con volk).
 - Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se
   usa `-Validation`) y `fetchcontent` ~136 MiB. Son herramientas de compilación/validación, no parte de la app y
   no viven en la carpeta sincronizada; `tools/` ya no existe en el repo (se migró a la caché).
@@ -157,9 +178,11 @@ parametrizado y un lazo de experimentos que solo varía 4 knobs de ejecución (`
   sombras) solo si se miden.
 - **M2:** más operaciones procedurales con paridad CPU/GPU (terrazas, estratos, nubes más ricas, etc.), composición
   de operaciones en el seed, experimentos con parámetros visuales/ecosistemas, métricas de calidad. **Física:**
-  fase 1 (océano espectral Fourier, v4) y fase 2 (shallow water 2D lineal determinista con estado/replay, masa y
-  equilibrio, v5) completadas; siguiente: shallow no lineal/topografía/wet-dry o fase 3 óptica del agua
-  (refracción/absorción), luego termodinámica/volumétricos; electromagnetismo diferido.
+  fase 1 (océano espectral Fourier, v4), fase 2 (shallow water 2D lineal determinista con estado/replay, masa y
+  equilibrio, v5) y fase 2c (campos efectivos unificados gravedad/viento/E/B + objetos cargados con
+  Lorentz/Coulomb/splash y render de esferas, v6) completadas; siguiente: shallow no lineal/topografía/wet-dry
+  (fase 2b) o fase 3 óptica del agua (refracción/absorción Beer-Lambert, Fresnel), luego termodinámica/volumétricos;
+  base EM v6 hecha, ampliar sólo con operación/seed concreta.
 - **M3:** seed como programa/grafo de operaciones versionado, encoding binario compacto y objetivo de tamaño de
   seed/ejecutable, implementaciones alternativas validadas por equivalencia.
 - **M4:** optimización multi-objetivo real: restricciones/puertas de corrección explícitas, transformaciones de

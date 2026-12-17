@@ -1,0 +1,124 @@
+{
+  "format": "seedlab.seed",
+  "version": 6,
+  "id": "coast-currents",
+  "description": "Coastal mountain range with shallow-water ocean driven by unified effective fields (wind, gravity, E/B) and charged falling objects producing splashes.",
+  "domain": "landscape",
+  "seed": 20,
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "camera": {
+    "position": [60, 20.5, 100],
+    "target": [60, 14.5, -60],
+    "fov_degrees": 60
+  },
+  "sun": {
+    "azimuth_degrees": 200,
+    "elevation_degrees": 18,
+    "intensity": 1.25,
+    "color": [1.0, 0.76, 0.48]
+  },
+  "terrain": {
+    "octaves": 6,
+    "amplitude": 55,
+    "base_frequency": 0.012,
+    "lacunarity": 2.03,
+    "gain": 0.5,
+    "ridge_mix": 0.75,
+    "warp": 0.4
+  },
+  "atmosphere": {
+    "fog_density": 0.003,
+    "fog_height_falloff": 0.04,
+    "ambient": 0.22,
+    "exposure": 1.05,
+    "sky_zenith": [0.03, 0.12, 0.48],
+    "sky_horizon": [0.50, 0.62, 0.76]
+  },
+  "water": {
+    "enabled": true,
+    "level": 15.5,
+    "model": "shallow",
+    "spectral": {
+      "waves": 12,
+      "amplitude": 1.8,
+      "wavelength_min": 10,
+      "wavelength_max": 90,
+      "wind_direction_degrees": 190,
+      "spread_degrees": 40,
+      "depth": 35
+    },
+    "shallow": {
+      "grid": 128,
+      "domain_size": 320,
+      "center_x": 50,
+      "center_z": 0,
+      "dt": 0.0333333,
+      "depth": 8,
+      "initial_amplitude": 0.9,
+      "damping": 0.08,
+      "boundary": "periodic"
+    }
+  },
+  "animation": {
+    "duration_seconds": 10,
+    "fps": 30,
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "water_speed": 0.35
+  },
+  "clouds": {
+    "enabled": true,
+    "coverage": 0.58,
+    "scale": 0.008,
+    "speed": 0.12,
+    "height": 80,
+    "opacity": 0.9
+  },
+  "ecosystem": {
+    "type": "auto"
+  },
+  "fields": {
+    "gravity": 9.81,
+    "wind": [3.5, 0, -2.0],
+    "wind_gust": 0.65,
+    "wind_period": 8,
+    "electric": [0.4, 0, 0],
+    "magnetic": [0, 0, 0.35],
+    "object_drag": 0.15,
+    "water_wind_coupling": 0.06,
+    "water_electric_coupling": 0.02
+  },
+  "objects": [
+    {
+      "position": [48, 42, 8],
+      "velocity": [0, 0, 0],
+      "radius": 1.8,
+      "mass": 1.2,
+      "charge": 2.0
+    },
+    {
+      "position": [66, 48, 4],
+      "velocity": [1, 0, 0],
+      "radius": 2.0,
+      "mass": 1.5,
+      "charge": -2.0
+    },
+    {
+      "position": [76, 38, 18],
+      "velocity": [-1, 0, 0],
+      "radius": 1.3,
+      "mass": 0.8,
+      "charge": 1.0
+    }
+  ],
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 256,
+    "shadow_steps": 12,
+    "samples": 2,
+    "render_scale": 1
+  }
+}

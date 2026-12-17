@@ -63,7 +63,7 @@ struct SceneUniforms {
     float terrainA[4];
     float terrainB[4];
     float cloudsA[4]; // enabled (0/1), coverage, scale, speed
-    float cloudsB[4]; // height, opacity, water speed, reserved
+    float cloudsB[4]; // height, opacity, water speed, object count (v6)
     float waterA[4];  // model id (0 flat, 1 spectral, 2 shallow), wave count/grid, amplitude/domain, wavelength min/x
     float waterB[4];  // wavelength max/centerX, wind deg/centerZ, spread deg/boundary, depth
     float shallowA[4]; // grid, domain_size, center_x, center_z

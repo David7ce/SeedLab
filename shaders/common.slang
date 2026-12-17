@@ -14,13 +14,20 @@ public struct Globals
     public float4 terrainA;   // amplitude, base frequency, lacunarity, gain
     public float4 terrainB;   // ridge mix, warp, water level, water enabled
     public float4 cloudsA;    // clouds enabled, coverage, scale, speed
-    public float4 cloudsB;    // clouds height, opacity, water speed, reserved
+    public float4 cloudsB;    // clouds height, opacity, water speed, object count (v6)
     public float4 waterA;     // water model (0 flat/1 spectral/2 shallow), wave count, amplitude, wavelength min
     public float4 waterB;     // wavelength max, wind direction deg, spread deg, depth
     public float4 shallowA;   // grid, domain_size, center_x, center_z
     public float4 shallowB;   // depth, damping, boundary (0 periodic/1 closed), reserved
     public float4 misc;       // width, height, max steps, shadow steps
     public uint4 info;        // seed, octaves, AA samples, ecosystem id
+};
+
+public struct SimObject
+{
+    public float4 a; // position xyz, radius
+    public float4 b; // velocity xyz, charge
+    public float4 c; // mass, active, splash, reserved
 };
 
 public struct Wave
@@ -47,6 +54,7 @@ public struct SimCell
 [[vk::binding(1)]] public RWTexture2D<float4> outputImage;
 [[vk::binding(2)]] public StructuredBuffer<Wave> waves;
 [[vk::binding(3)]] public StructuredBuffer<SimCell> simState;
+[[vk::binding(4)]] public StructuredBuffer<SimObject> simObjects;
 
 public uint pcg(uint v)
 {

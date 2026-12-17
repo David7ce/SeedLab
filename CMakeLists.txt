@@ -97,6 +97,7 @@ function(add_shader module entry)
 endfunction()
 add_shader(landscape main)
 add_shader(shallow simulate)
+add_shader(objects simulate)
 add_custom_target(shaders ALL DEPENDS ${SPIRV_FILES}
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SPV_OUT}" "${SPV_DIR}")
 add_dependencies(shaders seedlab)
@@ -128,6 +129,8 @@ add_test(NAME backend-cpu-gpu-swell COMMAND backend-check "${PROJECT_SOURCE_DIR}
 set_tests_properties(backend-cpu-gpu-swell PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-shallow COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/shallow.seed.json" "1.0")
 set_tests_properties(backend-cpu-gpu-shallow PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-currents COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/currents.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-currents PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

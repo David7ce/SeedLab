@@ -80,7 +80,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 | `terrainA` | amplitude, base frequency, lacunarity, gain | |
 | `terrainB` | ridge mix, warp, water level, water enabled (0/1) | |
 | `cloudsA` | clouds enabled (0/1), coverage, scale, speed | |
-| `cloudsB` | clouds height, opacity, water speed, reserved | |
+| `cloudsB` | clouds height, opacity, water speed, object count (v6; reserved 0 for legacy) | |
 | `waterA` | water model id (0 flat, 1 spectral, 2 shallow), wave count, amplitude, wavelength min | |
 | `waterB` | wavelength max, wind direction degrees, spread degrees, depth | |
 | `shallowA` | shallow grid, domain size, center X, center Z | |
@@ -93,8 +93,11 @@ semantics must be kept in step manually with `shaders/common.slang`. Binding 2 i
 `Wave` records (32 bytes each: `kx, kz, amplitude, omega, phase` + padding), filled by `GpuRenderer` from
 `CompiledScene::waveTable`. Binding 3 is a storage buffer of `SimCell` records (16 bytes: `eta, u, v, pad`) for
 the shallow-water state; it points to a zeroed dummy buffer for non-shallow seeds and to the current ping-pong
-state buffer for shallow seeds. `compileScene` applies deterministic camera
-orbit sway for time `t` on the CPU before packing, so both backends use the same eye/basis values.
+state buffer for shallow seeds. Binding 4 is a storage buffer of up to 8 `SimObject` records (48 bytes:
+`position+radius`, `velocity+charge`, `mass+active+splash+reserved`) for v6 charged objects; it points to a zeroed
+dummy buffer for non-v6 seeds and to the current object ping-pong buffer for v6. `compileScene` applies
+deterministic camera orbit sway for time `t` on the CPU before packing, so both backends use the same eye/basis
+values.
 
 ### Time, clouds and ecosystems (v3)
 
@@ -136,6 +139,24 @@ orbit sway for time `t` on the CPU before packing, so both backends use the same
   tested: flat `initial_amplitude = 0` stays flat with zero velocity for all steps; mass `Σeta` is conserved for
   periodic and closed boundaries; energy stays finite under damping; CFL `sqrt(g·depth)·dt/dx ≤ 0.7` is validated
   in the seed. The model is linear (no advection, wet/dry, bottom topography or wave breaking yet).
+- **Unified effective fields and charged objects (v6):** `fields` adds gravity, wind with sinusoidal gust
+  (`gust(t) = 1 + wind_gust·sin(2πt/wind_period)`), electric `E`, magnetic `B`, object drag and water couplings.
+  In the shallow solve, wind relaxation is modulated spatially by the seam-free integer mode
+  `mod(x,z) = 0.5 + 0.5·sin(2π·(2(x−leftX)/domain + (z−leftZ)/domain))` and `E` contributes a uniform body force;
+  forcing is applied to both the right and left staggered faces so uniform forcing has zero divergence and total
+  mass stays conserved while the spatial wind mode plus gusts drive waves. `objects` (up to 8 charged spheres)
+  advance before the water step with semi-implicit Euler under gravity, wind drag, Lorentz `q/m·(E + v×B)` and
+  softened pairwise Coulomb forces; when a sphere reaches `level + η` it stops on the surface and injects a
+  one-step zero-mean splash kernel `exp(−q) − 0.5·exp(−0.5q)` (`σ = max(1.5·radius, 1.5·dx)`) into `η`. CPU
+  `synthesis::simulationStep`/`updateObjects`/`gridStep` mirror `shaders/objects.slang` (`objects.simulate.spv`)
+  and `shaders/shallow.slang` (`shallow.simulate.spv`). `GpuRenderer` keeps ping-pong `SimObject` buffers and an
+  `ObjectParams` UBO alongside the `SimCell` buffers (shared 4-binding simulation descriptor layout, float time
+  push constant); for each step it dispatches the object pass then the shallow pass, then the landscape pass reads
+  the current object buffer through binding 4. The main shader intersects object spheres and shades them (positive
+  charge warm, negative cool, neutral grey, Lambert sun + terrain shadow + rim/charge term), mirrored by
+  `intersectObjects`/`shadeObject` in `landscape.cpp`/`landscape.slang`. Legacy v1–v5 seeds skip the unified path
+  and keep identical pixels. This is a **stylized computational model** (gravity/wind treated as effective fields
+  alongside E/B), not a physical claim that gravity/wind are electromagnetism.
 - **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
   grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent
   in `Globals.info.w`; `synthesis::ecosystemPalette` and Slang `ecosystemPalette` mirror the table case by case.
@@ -192,14 +213,16 @@ samples vs 16-sample reference: MAE 3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/3
   `shadeSamplePixel` (samples × `shadeLinear`, one tone map); results are independent of thread count. Time is
   steady-clock wall time around the whole render.
 - **GPU:** creates one headless `graphics::Device` and one `graphics::GpuRenderer` at session construction.
-  `GpuRenderer` owns a descriptor set layout (binding 0 uniform buffer, binding 1 storage image, binding 2 wave
-  storage buffer), compute pipeline,
-  command pool/buffer, fence, query pool (2 timestamps when supported), 256-byte host-visible UBO, RGBA8 storage
-  target (`STORAGE | TRANSFER_SRC`) and host-visible readback buffer. Each `render` uploads uniforms, records one
-  dispatch (`ceil(w/8) × ceil(h/8) × 1`), writes timestamps before/after dispatch with `ALL_COMMANDS` stage,
-  optionally copies the target to the readback buffer after a full barrier, submits and waits on its fence, and
-  reads the timestamps if the queue/device supports timestamps (`timestampPeriod`, `timestampValidBits`). Targets
-  are recreated only when the resolution changes.
+  `GpuRenderer` owns a main descriptor set layout (binding 0 uniform buffer, binding 1 storage image, binding 2 wave
+  storage buffer, binding 3 shallow state storage buffer, binding 4 object storage buffer), compute pipeline,
+  simulation descriptor set layout/pipelines (`shallow`, `objects`) with a float time push constant, command
+  pool/buffer, fence, query pool (2 timestamps when supported), 288-byte host-visible UBO, RGBA8 storage
+  target (`STORAGE | TRANSFER_SRC`) and host-visible readback buffer. Each `render` uploads uniforms, advances any
+  missing simulation steps (object + shallow dispatches with barriers), records the main dispatch
+  (`ceil(w/8) × ceil(h/8) × 1`), writes timestamps before/after with `ALL_COMMANDS` stage, optionally copies the
+  target to the readback buffer after a full barrier, submits and waits on its fence, and reads the timestamps if
+  the queue/device supports timestamps (`timestampPeriod`, `timestampValidBits`). Targets are recreated only when
+  the resolution changes.
 
 `RenderReport` is the backend-independent measurement record: backend, width/height, resolved AA sample count,
 wall ms, GPU ms + validity, host framebuffer bytes, GPU allocated bytes estimate, process VRAM used via
@@ -215,7 +238,8 @@ as unmeasured.
   `shaderStorageImageWriteWithoutFormat` (the latter is required; init fails with a clear message if absent).
 - Prefers discrete GPUs; select a queue family with compute (and graphics+compute+present for windowed preview).
 - `volk` loads Vulkan dynamically, so build only needs headers and a loader at runtime.
-- Shaders are SPIR-V 1.5 compute, entry `main`, loaded from `shaderDir/landscape.main.spv`.
+- Shaders are SPIR-V 1.5 compute: main entry `main` from `shaderDir/landscape.main.spv`, shallow `simulate` from
+  `shaderDir/shallow.simulate.spv`, objects `simulate` from `shaderDir/objects.simulate.spv`.
 - Device memory budget extension is enabled when available (reported VRAM is this process's device-local heap
   usage, not total board memory).
 - Optional `--validate` enables `VK_LAYER_KHRONOS_validation` plus synchronization validation. The validation layer
@@ -226,17 +250,18 @@ as unmeasured.
 
 - `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
   rejection, `\u` escapes, nesting limit).
-- `src/seed/seed.*` holds the versioned structs. Current format version is 5; legacy v2/v3/v4 seeds load with
-  static defaults for newer sections (v3 clouds/animation/ecosystem, v4 flat/spectral water, v5 shallow block) and
-  canonicalize without newer sections; v1 loads as `execution.samples = 1` without samples/v3/v4/v5 sections.
-  Older-version seeds containing newer sections/fields are rejected. The loader requires every v3 field except `description`; unknown fields,
-  wrong types, non-integers for integer fields, and out-of-range values produce explicit error strings with field
-  paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
+- `src/seed/seed.*` holds the versioned structs. Current format version is 6; legacy v2–v5 seeds load with
+  static defaults for newer sections (v3 clouds/animation/ecosystem, v4 flat/spectral water, v5 shallow block,
+  v6 zero/default fields and empty objects) and canonicalize without newer sections; v1 loads as
+  `execution.samples = 1` without samples/v3/v4/v5/v6 sections. Older-version seeds containing newer
+  sections/fields are rejected. The loader requires every v3 field except `description`, plus v6 `fields`/`objects`;
+  unknown fields, wrong types, non-integers for integer fields, and out-of-range values produce explicit error
+  strings with field paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
 - `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
   `prettyJson` is for humans and preserving best candidates. `seed::Seed` carries an `execution` section (backend,
   max steps, shadow steps, samples for v2+, render scale), v3 `animation`/`clouds`/`ecosystem`, v4 water
-  `model`/`spectral`, and v5 `shallow` (when model is shallow), all part of the seed id when present for that
-  version.
+  `model`/`spectral`, v5 `shallow` (when model is shallow), and v6 `fields`/`objects`, all part of the seed id when
+  present for that version.
 
 ## Optimization layer
 
@@ -256,13 +281,14 @@ as unmeasured.
 | CTest name | Source | What it covers |
 | --- | --- | --- |
 | `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
-| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), invalid seeds rejected with field errors |
-| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, CPU render time evolution), resolution/sample rules, backend parsing |
+| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), v4 swell seed round-trip/ranges (spectral water), v5 shallow seed legacy id stability, v6 currents seed round-trip/ranges (fields/objects validation), invalid seeds rejected with field errors |
+| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, v5 equivalence to water-only solver), v6 unified-field invariants (gravity fall/impact/splash one-step stop, zero-gravity rest, Lorentz charged vs neutral, wind waves with mass conservation, flat still equilibrium), CPU render time evolution, resolution/sample rules, backend parsing |
 | `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
 | `backend-cpu-gpu-match` | `tests/backend_check.cpp` | lake v2 seed at 128×72: renders with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU |
 | `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, flat water, auto ecosystem) |
 | `backend-cpu-gpu-swell` | `tests/backend_check.cpp` | same check on the swell v4 seed (spectral ocean waves + clouds + auto ecosystem) |
-| `backend-cpu-gpu-shallow` | `tests/backend_check.cpp` | same check on shallow v5 at t = 1 s (30 fixable steps CPU vs GPU state/step parity; MAE ~0.54/255, PSNR ~42.4 dB) |
+| `backend-cpu-gpu-shallow` | `tests/backend_check.cpp` | same check on shallow v5 at t = 1 s (30 fixed steps CPU vs GPU state/step parity; MAE ~0.029/255, PSNR ~63.5 dB) |
+| `backend-cpu-gpu-currents` | `tests/backend_check.cpp` | same check on currents v6 at t = 3 s (90 steps: shallow + fields + charged objects/splash/shading; MAE ~0.030/255, PSNR ~63.3 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping |
 

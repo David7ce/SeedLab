@@ -224,7 +224,12 @@ LoadResult loadSeedString(std::string_view text) {
                                 std::to_string(OLDEST_VERSION) + "-" + std::to_string(VERSION) + ")");
         return result;
     }
-    if (s.version >= 3)
+    if (s.version >= 6)
+        checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
+                         "terrain", "atmosphere", "water", "animation", "clouds", "ecosystem", "fields", "objects",
+                         "execution"},
+                  "", result.errors);
+    else if (s.version >= 3)
         checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
                          "terrain", "atmosphere", "water", "animation", "clouds", "ecosystem", "execution"},
                   "", result.errors);
@@ -361,6 +366,47 @@ LoadResult loadSeedString(std::string_view text) {
             (readObject(root, "ecosystem", "", result.errors, ecosystem), ecosystem)) {
             checkKeys(*ecosystem, {"type"}, "ecosystem", result.errors);
             readString(*ecosystem, "type", "ecosystem", result.errors, s.ecosystem.type);
+        }
+    }
+    if (s.version >= 6) {
+        if (const Json::Object* fields = nullptr;
+            (readObject(root, "fields", "", result.errors, fields), fields)) {
+            checkKeys(*fields, {"gravity", "wind", "wind_gust", "wind_period", "electric", "magnetic",
+                                "object_drag", "water_wind_coupling", "water_electric_coupling"},
+                      "fields", result.errors);
+            readNumber(*fields, "gravity", "fields", result.errors, s.fields.gravity);
+            readVec3(*fields, "wind", "fields", result.errors, s.fields.wind);
+            readNumber(*fields, "wind_gust", "fields", result.errors, s.fields.windGust);
+            readNumber(*fields, "wind_period", "fields", result.errors, s.fields.windPeriod);
+            readVec3(*fields, "electric", "fields", result.errors, s.fields.electric);
+            readVec3(*fields, "magnetic", "fields", result.errors, s.fields.magnetic);
+            readNumber(*fields, "object_drag", "fields", result.errors, s.fields.objectDrag);
+            readNumber(*fields, "water_wind_coupling", "fields", result.errors, s.fields.waterWindCoupling);
+            readNumber(*fields, "water_electric_coupling", "fields", result.errors, s.fields.waterElectricCoupling);
+        }
+        if (const Json* objs = requireField(root, "objects", "", result.errors)) {
+            if (!objs->isArray()) {
+                result.errors.push_back("'objects' must be an array");
+            } else if (objs->asArray().size() > MAX_OBJECTS) {
+                result.errors.push_back("'objects' must contain at most " + std::to_string(MAX_OBJECTS) + " items");
+            } else {
+                for (std::size_t i = 0; i < objs->asArray().size(); ++i) {
+                    const std::string path = "objects[" + std::to_string(i) + "]";
+                    if (!objs->asArray()[i].isObject()) {
+                        result.errors.push_back("'" + path + "' must be an object");
+                        continue;
+                    }
+                    const Json::Object& item = objs->asArray()[i].asObject();
+                    checkKeys(item, {"position", "velocity", "radius", "mass", "charge"}, path, result.errors);
+                    ChargedObjectParams object;
+                    readVec3(item, "position", path, result.errors, object.position);
+                    readVec3(item, "velocity", path, result.errors, object.velocity);
+                    readNumber(item, "radius", path, result.errors, object.radius);
+                    readNumber(item, "mass", path, result.errors, object.mass);
+                    readNumber(item, "charge", path, result.errors, object.charge);
+                    s.objects.push_back(object);
+                }
+            }
         }
     }
     if (const Json::Object* execution = nullptr; (readObject(root, "execution", "", result.errors, execution), execution)) {
@@ -515,11 +561,38 @@ ValidationResult validateSeed(const Seed& s) {
                              "')");
         if (std::isfinite(shallow.depth) && shallow.depth > 0.0f && shallow.domainSize > 0.0f &&
             shallow.grid > 0 && std::isfinite(shallow.dt) && shallow.dt > 0.0f) {
+            const float gravity = s.version >= 6 ? s.fields.gravity : 9.81f;
             const float dx = shallow.domainSize / static_cast<float>(shallow.grid);
-            const float cfl = std::sqrt(9.81f * shallow.depth) * shallow.dt / dx;
+            const float cfl = std::sqrt(std::max(gravity, 0.0f) * shallow.depth) * shallow.dt / dx;
             if (cfl > 0.7f)
                 errors.push_back("water.shallow CFL (" + core::formatFloat(cfl) +
                                  ") must be <= 0.7; reduce dt or depth, or increase grid/domain_size");
+        }
+    }
+
+    if (s.version >= 6) {
+        const auto& f = s.fields;
+        checkRange(f.gravity, "fields.gravity", 0.0f, 50.0f, errors);
+        checkVec3Range(f.wind, "fields.wind", -100.0f, 100.0f, errors);
+        checkRange(f.windGust, "fields.wind_gust", 0.0f, 1.0f, errors);
+        checkRange(f.windPeriod, "fields.wind_period", 0.5f, 600.0f, errors);
+        checkVec3Range(f.electric, "fields.electric", -100.0f, 100.0f, errors);
+        checkVec3Range(f.magnetic, "fields.magnetic", -100.0f, 100.0f, errors);
+        checkRange(f.objectDrag, "fields.object_drag", 0.0f, 5.0f, errors);
+        checkRange(f.waterWindCoupling, "fields.water_wind_coupling", 0.0f, 5.0f, errors);
+        checkRange(f.waterElectricCoupling, "fields.water_electric_coupling", 0.0f, 5.0f, errors);
+        if (s.objects.size() > MAX_OBJECTS)
+            errors.push_back("objects must contain at most " + std::to_string(MAX_OBJECTS) + " items");
+        if (!s.objects.empty() && (!s.water.enabled || s.water.model != "shallow"))
+            errors.push_back("objects require water.enabled = true and water.model = 'shallow'");
+        for (std::size_t i = 0; i < s.objects.size(); ++i) {
+            const std::string path = "objects[" + std::to_string(i) + "]";
+            const auto& o = s.objects[i];
+            checkVec3Range(o.position, path + ".position", -5000.0f, 5000.0f, errors);
+            checkVec3Range(o.velocity, path + ".velocity", -500.0f, 500.0f, errors);
+            checkRange(o.radius, path + ".radius", 0.1f, 10.0f, errors);
+            checkRange(o.mass, path + ".mass", 0.05f, 1000.0f, errors);
+            checkRange(o.charge, path + ".charge", -1000.0f, 1000.0f, errors);
         }
     }
 
@@ -596,6 +669,25 @@ std::string canonicalJson(const Seed& s) {
                ",\"height\":" + core::formatFloat(s.clouds.height) +
                ",\"opacity\":" + core::formatFloat(s.clouds.opacity) + "}";
         out += ",\"ecosystem\":{\"type\":" + quoteString(s.ecosystem.type) + "}";
+    }
+    if (s.version >= 6) {
+        const auto& f = s.fields;
+        out += ",\"fields\":{\"gravity\":" + core::formatFloat(f.gravity) + ",\"wind\":" + vec3Json(f.wind) +
+               ",\"wind_gust\":" + core::formatFloat(f.windGust) +
+               ",\"wind_period\":" + core::formatFloat(f.windPeriod) + ",\"electric\":" + vec3Json(f.electric) +
+               ",\"magnetic\":" + vec3Json(f.magnetic) + ",\"object_drag\":" + core::formatFloat(f.objectDrag) +
+               ",\"water_wind_coupling\":" + core::formatFloat(f.waterWindCoupling) +
+               ",\"water_electric_coupling\":" + core::formatFloat(f.waterElectricCoupling) + "}";
+        out += ",\"objects\":[";
+        for (std::size_t i = 0; i < s.objects.size(); ++i) {
+            if (i != 0)
+                out += ",";
+            const auto& o = s.objects[i];
+            out += "{\"position\":" + vec3Json(o.position) + ",\"velocity\":" + vec3Json(o.velocity) +
+                   ",\"radius\":" + core::formatFloat(o.radius) + ",\"mass\":" + core::formatFloat(o.mass) +
+                   ",\"charge\":" + core::formatFloat(o.charge) + "}";
+        }
+        out += "]";
     }
     out += ",\"execution\":{\"backend\":" + quoteString(s.execution.backend) +
            ",\"max_steps\":" + std::to_string(s.execution.maxSteps) +

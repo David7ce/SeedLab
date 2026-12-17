@@ -23,33 +23,46 @@ rather than rewriting it into a larger framework.
 1. **Shader/C++ state stays in step.** `Globals` in `shaders/common.slang` mirrors
    `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (18 × 16 bytes = 288 bytes; `static_assert`
    enforces the size). Change both together and update `makeUniforms`. `camFwd.w` carries simulation time,
-   `cloudsA/cloudsB` carry cloud + water-speed params, `waterA/waterB` carry water model id/wave count/spectral
-   params, `shallowA/shallowB` carry shallow grid/domain/center/depth/damping/boundary, `info.z` = AA samples,
-   `info.w` = resolved ecosystem id. Binding 2 is a 512-byte storage buffer of `Wave` records (16 × 32 B); binding 3
-   is the current 16-byte-per-cell `SimCell` shallow-water state buffer (grid² cells).
+   `cloudsA/cloudsB` carry cloud + water-speed params (`cloudsB.w` is the v6 object count; reserved 0 for legacy
+   seeds), `waterA/waterB` carry water model id/wave count/spectral params, `shallowA/shallowB` carry shallow
+   grid/domain/center/depth/damping/boundary, `info.z` = AA samples, `info.w` = resolved ecosystem id.
+   Binding 2 is a 512-byte storage buffer of `Wave` records (16 × 32 B); binding 3 is the current 16-byte-per-cell
+   `SimCell` shallow-water state buffer (grid² cells); binding 4 is the current 48-byte `SimObject` buffer
+   (up to 8 objects; zeroed dummy for non-v6 seeds).
 2. **CPU reference and GPU shader implement the same math.** `src/synthesis/landscape.cpp` is the reference for
    `shaders/landscape.slang`: hash/noise/fBm, cloud-noise fBm (`cloudNoise`), terrain height/normal, ray marching,
    shadow visibility, sky/clouds, water animation, spectral water (`waterSample`), shallow-water surface
    (`shallowWaterSample`/`shallowEtaAt`), ecosystem palettes (`ecosystemPalette`), fog, ACES tone mapping and
-   gamma, plus the shared spatial-AA sample offsets (`sampleOffset`). `src/synthesis/shallow.cpp` (`shallowStep`)
-   mirrors `shaders/shallow.slang` (`simulate` entry). If you change an operation, change both and keep
-   `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell` and `backend-cpu-gpu-shallow` passing
-   (currently MAE ~0.029–0.032/255 for sampling models, ~0.54/255 for shallow at t=1 s / 30 steps; threshold in
-   `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide divergence. With
-   clouds disabled or `time = 0`, and for flat-water seeds, legacy v2/v3/v4 pixels must stay bit-identical.
-   Spectral water invariants: `amplitude = 0` ⇒ flat at `water.level`, zero gradient for all t; displacement
-   bounded by `amplitude`; deterministic wave table. Shallow invariants: `initial_amplitude = 0` ⇒ flat and still
-   forever; mass `Σeta` conserved for periodic/closed walls; finite stable energy; CFL ≤ 0.7 validated in seed.
+   gamma, plus the shared spatial-AA sample offsets (`sampleOffset`) and object sphere intersection/shading
+   (`intersectObjects`/`shadeObject` ↔ `intersectObjects`/`shadeObject` in Slang). `src/synthesis/shallow.cpp`
+   (`shallowStep`, `simulationStep`/`updateObjects`/`gridStep`) mirrors `shaders/shallow.slang` (`simulate`) and
+   `shaders/objects.slang` (`simulate`) for v6 unified fields (spatially modulated wind relaxation, uniform E,
+   gravity) and charged objects (drag, Lorentz `E + v×B`, softened Coulomb pairs, zero-mean splash kernels).
+   If you change an operation, change both and keep `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`,
+   `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow` and `backend-cpu-gpu-currents` passing (currently MAE
+   ~0.029–0.032/255 for sampling models and currents at t=3 s, ~0.029/255 for shallow at t=1 s / 30 steps;
+   threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide
+   divergence. With clouds disabled or `time = 0`, and for flat-water seeds, legacy v1–v5 pixels must stay
+   bit-identical. Spectral water invariants: `amplitude = 0` ⇒ flat at `water.level`, zero gradient for all t;
+   displacement bounded by `amplitude`; deterministic wave table. Shallow invariants: `initial_amplitude = 0` ⇒
+   flat and still forever when no forcing is active; mass `Σeta` conserved for periodic/closed walls including
+   wind/electric forcing and splash kernels (zero-divergence/zero-mean in the scheme); finite stable energy;
+   CFL ≤ 0.7 validated in seed (using `fields.gravity` in v6, fixed 9.81 in v5). v6 object invariants:
+   deterministic gravity fall, impact turns active off and stops the sphere on the surface, one-step splash only,
+   Lorentz force `q/m·(E + v×B)` acts on charged objects and not neutral ones, v6 effective fields are a stylized
+   computational model (not a statement that gravity/wind are real electromagnetism).
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 5`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 6`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
-   initial_amplitude, damping, boundary periodic/closed; CFL validated). Legacy v1 loads with `samples = 1`; legacy
-   v1–v4 load with flat/spectral defaults and canonical v1–v4 omit newer sections so old ids survive. Old-version
-   seeds containing newer fields are rejected. Any incompatible change bumps `VERSION` and updates
+   initial_amplitude, damping, boundary periodic/closed; CFL validated); v6 adds required `fields` (gravity, wind,
+   wind_gust, wind_period, electric, magnetic, object_drag, water_wind_coupling, water_electric_coupling) and
+   `objects` (up to 8 charged spheres; forbid objects on non-shallow water). Legacy v1 loads with `samples = 1`;
+   legacy v1–v5 load with defaults/empty objects and canonical v1–v5 omit newer sections so old ids survive.
+   Old-version seeds containing newer fields are rejected. Any incompatible change bumps `VERSION` and updates
    `docs/SEED_FORMAT.md`, tests and seeds. Do not silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
    optimization code talk to backends through `runtime::Session` / `RenderOptions` / `RenderReport`. The GPU
@@ -106,9 +119,11 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
-`aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no Vulkan device exists). Add tests for new core
-logic, seed rules, synthesis operations, physics invariants (flat equilibrium, mass conservation, CFL/stability)
-and backend consistency. `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0). Video export is not in CTest because it needs external `ffmpeg`; verify manually with a short clip
+`backend-cpu-gpu-currents`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
+equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
+`backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents uses 3.0). Video
+export is not in CTest because it needs external `ffmpeg`; verify manually with a short clip
 (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 
 ## Architecture map
@@ -122,13 +137,14 @@ and backend consistency. `backend-check` accepts an optional third argument: sim
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
 | `src/cli/` | command parsing, reports, optional `preview` loop |
-| `shaders/` | Slang source; CMake compiles `landscape.main.spv` to `build/shaders/` |
+| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
 Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 288 B), binding 1
 storage image (`R8G8B8A8_UNORM`, `GENERAL` layout), binding 2 storage buffer (`StructuredBuffer<Wave>`, 16 × 32 B
-spectral wave table), binding 3 storage buffer (`StructuredBuffer<SimCell>`, shallow-water state), per-pixel loop
-of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged before tone mapping, optional
+spectral wave table), binding 3 storage buffer (`StructuredBuffer<SimCell>`, shallow-water state), binding 4
+storage buffer (`StructuredBuffer<SimObject>`, 8 × 48 B v6 objects; dummy zeroed buffer for legacy seeds), per-pixel
+loop of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged before tone mapping, optional
 copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
@@ -137,10 +153,11 @@ re-renders each frame for animated seeds (Space toggles pause). It draws a slim 
 bitmap font at 2×, 20 px high, no external libs) into a host buffer: left-aligned status (seed, time, FPS, speed,
 play/pause) and right-aligned key hints; no last-key echo. `H`/`Tab` shows/hides the HUD; `--no-hud` starts
 hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`.
-Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
-buffers (`shallow.simulate.spv` pass) and advances to `floor(time/dt)` steps deterministically, reusing state when
-time increases and resetting to the initial state when the seed changes or time goes backwards. `renderCpu`
-replays from the initial state to `floor(time/dt)` on every call (reference; slower).
+Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds (v5 and v6), `GpuRenderer` keeps
+ping-pong state buffers and object buffers (`shallow.simulate.spv` and `objects.simulate.spv` passes with a float
+time push constant) and advances to `floor(time/dt)` steps deterministically, reusing state when time increases and
+resetting to the initial state when the seed changes or time goes backwards. `renderCpu` replays from the initial
+state to `floor(time/dt)` on every call (reference; slower).
 
 ## Extending without rewriting
 
@@ -177,11 +194,13 @@ replays from the initial state to `floor(time/dt)` on every call (reference; slo
   within a single sample can still step at grazing angles. Error against a 16-sample CPU reference at 96×54 is
   measured by `aa-quality-check` (MAE 3.10 → 2.31 → 1.34 → 0.72 /255 for 1/2/4/8 samples); AA costs ~linear in
   samples.
-- Shallow-water model (v5) is **linear** 2D shallow water on a staggered C-grid with fixed dt, periodic or closed
+- Shallow-water model (v5/v6) is **linear** 2D shallow water on a staggered C-grid with fixed dt, periodic or closed
   walls, linear damping and deterministic initial sinusoidal modes; it conserves mass and hydrostatic equilibrium
-  but has no nonlinear advection, wet/dry shoreline, breaking waves or bottom topography. Legacy flat water has no
-  conservation tracking; spectral water is pure f(t). No volumetric/thermodynamic simulation; video export needs
-  external `ffmpeg` with libx264 and no audio.
+  but has no nonlinear advection, wet/dry shoreline, breaking waves or bottom topography. v6 adds a stylized
+  unified effective-field model (gravity, wind/gust relaxation with a seam-free spatial mode, uniform electric force)
+  and up to 8 charged objects (drag, Lorentz E + v×B, softened Coulomb pairs, gravity, impact splash kernels)
+  rendered as lit spheres. Legacy flat water has no conservation tracking; spectral water is pure f(t). No
+  volumetric/thermodynamic simulation; video export needs external `ffmpeg` with libx264 and no audio.
 - CPU reference is much slower than GPU (landscape 4-sample 720p ~122×; coast 2-sample 720p is heavier per pixel
   with clouds; see `docs/BENCHMARKS.md`); not a performance target.
 - Energy is unmeasured (no Vulkan counter); reported as unavailable.

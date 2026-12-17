@@ -16,8 +16,29 @@ namespace {
 struct ShallowGpuParams {
     float a[4]; // grid, dx, dt, depth
     float b[4]; // gravity, damping, boundary (0 periodic / 1 closed), reserved
+    float c[4]; // wind x, wind z, wind gust, wind period
+    float d[4]; // electric x, electric z, water wind coupling, water electric coupling
+    float e[4]; // center x, center z, object count, reserved
 };
-static_assert(sizeof(ShallowGpuParams) == 32);
+static_assert(sizeof(ShallowGpuParams) == 80);
+
+struct ObjectGpuParams {
+    float p0[4]; // dt, gravity, water level, object count
+    float p1[4]; // wind x, wind y, wind z, wind gust
+    float p2[4]; // wind period, electric xyz
+    float p3[4]; // magnetic xyz, object drag
+    float p4[4]; // shallow grid, domain size, center x, center z
+    float p5[4]; // boundary (0 periodic / 1 closed), reserved...
+};
+static_assert(sizeof(ObjectGpuParams) == 96);
+
+struct GpuObject {
+    float a[4]; // position xyz, radius
+    float b[4]; // velocity xyz, charge
+    float c[4]; // mass, active, splash, reserved
+};
+static_assert(sizeof(GpuObject) == 48);
+constexpr VkDeviceSize OBJECT_BUFFER_BYTES = seed::MAX_OBJECTS * sizeof(GpuObject);
 
 } // namespace
 
@@ -28,15 +49,26 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     dummyState_ = device_->buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    shallowParams_ = device_->buffer(64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+    dummyObjects_ = device_->buffer(OBJECT_BUFFER_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    shallowParams_ = device_->buffer(96, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    objectParams_ = device_->buffer(96, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    for (Buffer& objects : objectState_)
+        objects = device_->buffer(OBJECT_BUFFER_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     std::memset(dummyState_.mapped, 0, 16);
+    std::memset(dummyObjects_.mapped, 0, OBJECT_BUFFER_BYTES);
+    for (Buffer& objects : objectState_)
+        std::memset(objects.mapped, 0, OBJECT_BUFFER_BYTES);
 
-    const std::array<VkDescriptorSetLayoutBinding, 4> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -51,7 +83,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     const std::array<VkDescriptorPoolSize, 3> sizes{{
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
     }};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
@@ -86,41 +118,57 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     stateWrite.descriptorCount = 1;
     stateWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     stateWrite.pBufferInfo = &dummyInfo;
-    const std::array<VkWriteDescriptorSet, 3> writes{uniformWrite, waveWrite, stateWrite};
+    const VkDescriptorBufferInfo dummyObjectsInfo{dummyObjects_.handle, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet objectsWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    objectsWrite.dstSet = descriptorSet_;
+    objectsWrite.dstBinding = 4;
+    objectsWrite.descriptorCount = 1;
+    objectsWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    objectsWrite.pBufferInfo = &dummyObjectsInfo;
+    const std::array<VkWriteDescriptorSet, 4> writes{uniformWrite, waveWrite, stateWrite, objectsWrite};
     vkUpdateDescriptorSets(device_->handle, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
-    // Simulation descriptor set layout: 0 = params UBO, 1 = input state, 2 = output state.
-    const std::array<VkDescriptorSetLayoutBinding, 3> simBindings{{
+    // Simulation descriptor set layout shared by both compute passes:
+    // 0 = params UBO, 1 = input, 2 = output, 3 = companion read buffer.
+    const std::array<VkDescriptorSetLayoutBinding, 4> simBindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo simSetInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     simSetInfo.bindingCount = static_cast<std::uint32_t>(simBindings.size());
     simSetInfo.pBindings = simBindings.data();
     VK_CHECK(vkCreateDescriptorSetLayout(device_->handle, &simSetInfo, nullptr, &simSetLayout_));
 
+    const VkPushConstantRange timeRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float)};
     VkPipelineLayoutCreateInfo simLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     simLayoutInfo.setLayoutCount = 1;
     simLayoutInfo.pSetLayouts = &simSetLayout_;
+    simLayoutInfo.pushConstantRangeCount = 1;
+    simLayoutInfo.pPushConstantRanges = &timeRange;
     VK_CHECK(vkCreatePipelineLayout(device_->handle, &simLayoutInfo, nullptr, &simPipelineLayout_));
 
     const std::array<VkDescriptorPoolSize, 2> simSizes{{
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 12},
     }};
     VkDescriptorPoolCreateInfo simPoolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    simPoolInfo.maxSets = 2;
+    simPoolInfo.maxSets = 4;
     simPoolInfo.poolSizeCount = static_cast<std::uint32_t>(simSizes.size());
     simPoolInfo.pPoolSizes = simSizes.data();
     VK_CHECK(vkCreateDescriptorPool(device_->handle, &simPoolInfo, nullptr, &simPool_));
 
-    const std::array<VkDescriptorSetLayout, 2> simLayouts{simSetLayout_, simSetLayout_};
+    const std::array<VkDescriptorSetLayout, 4> simLayouts{simSetLayout_, simSetLayout_, simSetLayout_,
+                                                          simSetLayout_};
+    std::array<VkDescriptorSet, 4> simAllocated{};
     VkDescriptorSetAllocateInfo simAllocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     simAllocate.descriptorPool = simPool_;
-    simAllocate.descriptorSetCount = 2;
+    simAllocate.descriptorSetCount = 4;
     simAllocate.pSetLayouts = simLayouts.data();
-    VK_CHECK(vkAllocateDescriptorSets(device_->handle, &simAllocate, simSets_.data()));
+    VK_CHECK(vkAllocateDescriptorSets(device_->handle, &simAllocate, simAllocated.data()));
+    simSets_ = {simAllocated[0], simAllocated[1]};
+    objectSets_ = {simAllocated[2], simAllocated[3]};
 
     VkCommandPoolCreateInfo commandPoolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     commandPoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -144,6 +192,8 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     try {
         pipeline_ = computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape.main.spv", "main");
         simPipeline_ = computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/shallow.simulate.spv", "simulate");
+        objectPipeline_ =
+            computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/objects.simulate.spv", "simulate");
     } catch (...) {
         destroy();
         throw;
@@ -206,35 +256,109 @@ void GpuRenderer::ensureSimulationBuffers(std::uint32_t grid) {
 void GpuRenderer::writeSimDescriptors() {
     if (!simState_[0].handle || !simState_[1].handle)
         return;
+    const auto writeBuffer = [&](VkDescriptorSet set, std::uint32_t binding, VkDescriptorType type,
+                                 const VkDescriptorBufferInfo* info) {
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = binding;
+        write.descriptorCount = 1;
+        write.descriptorType = type;
+        write.pBufferInfo = info;
+        vkUpdateDescriptorSets(device_->handle, 1, &write, 0, nullptr);
+    };
     const VkDescriptorBufferInfo paramInfo{shallowParams_.handle, 0, sizeof(ShallowGpuParams)};
+    const VkDescriptorBufferInfo objectParamInfo{objectParams_.handle, 0, sizeof(ObjectGpuParams)};
     for (int i = 0; i < 2; ++i) {
-        const VkDescriptorBufferInfo inInfo{simState_[i].handle, 0, VK_WHOLE_SIZE};
-        const VkDescriptorBufferInfo outInfo{simState_[1 - i].handle, 0, VK_WHOLE_SIZE};
-        const std::array<VkWriteDescriptorSet, 3> writes{{
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, simSets_[i], 0, 0, 1,
-             VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &paramInfo, nullptr},
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, simSets_[i], 0, 1, 1,
-             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &inInfo, nullptr},
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, simSets_[i], 0, 2, 1,
-             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &outInfo, nullptr},
-        }};
-        vkUpdateDescriptorSets(device_->handle, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
-                               nullptr);
+        const VkDescriptorBufferInfo stateIn{simState_[i].handle, 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo stateOut{simState_[1 - i].handle, 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo objectIn{objectState_[i].handle, 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo objectOut{objectState_[1 - i].handle, 0, VK_WHOLE_SIZE};
+        // Shallow pass: params, state in, state out, new objects (splash source).
+        writeBuffer(simSets_[i], 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &paramInfo);
+        writeBuffer(simSets_[i], 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &stateIn);
+        writeBuffer(simSets_[i], 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &stateOut);
+        writeBuffer(simSets_[i], 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &objectOut);
+        // Object pass: params, objects in, objects out, current shallow state (height sampling).
+        writeBuffer(objectSets_[i], 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &objectParamInfo);
+        writeBuffer(objectSets_[i], 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &objectIn);
+        writeBuffer(objectSets_[i], 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &objectOut);
+        writeBuffer(objectSets_[i], 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &stateIn);
     }
 }
 
 void GpuRenderer::writeMainStateBinding() {
     const Buffer& state = simState_[static_cast<std::size_t>(simCurrent_ & 1)];
+    const Buffer& objects = objectState_[static_cast<std::size_t>(simCurrent_ & 1)];
     if (!state.handle)
         return;
-    const VkDescriptorBufferInfo info{state.handle, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = descriptorSet_;
-    write.dstBinding = 3;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write.pBufferInfo = &info;
-    vkUpdateDescriptorSets(device_->handle, 1, &write, 0, nullptr);
+    const auto writeBuffer = [&](std::uint32_t binding, const Buffer& buffer) {
+        const VkDescriptorBufferInfo info{buffer.handle, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = descriptorSet_;
+        write.dstBinding = binding;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &info;
+        vkUpdateDescriptorSets(device_->handle, 1, &write, 0, nullptr);
+    };
+    writeBuffer(3, state);
+    writeBuffer(4, objects);
+}
+
+void GpuRenderer::uploadSimulationParams(const seed::Seed& seed) {
+    const seed::ShallowWaterParams& sp = seed.water.shallow;
+    const seed::FieldParams& f = seed.fields;
+    const std::uint32_t grid = synthesis::shallowGridSize(sp);
+    const float dx = sp.domainSize / static_cast<float>(grid);
+    const float boundary = synthesis::shallowIsPeriodic(sp) ? 0.0f : 1.0f;
+    const float objectCount = static_cast<float>(seed.objects.size());
+
+    ShallowGpuParams shallow{};
+    shallow.a[0] = static_cast<float>(grid);
+    shallow.a[1] = dx;
+    shallow.a[2] = sp.dt;
+    shallow.a[3] = sp.depth;
+    shallow.b[0] = f.gravity;
+    shallow.b[1] = sp.damping;
+    shallow.b[2] = boundary;
+    shallow.b[3] = 0.0f;
+    shallow.c[0] = f.wind.x;
+    shallow.c[1] = f.wind.z;
+    shallow.c[2] = f.windGust;
+    shallow.c[3] = f.windPeriod;
+    shallow.d[0] = f.electric.x;
+    shallow.d[1] = f.electric.z;
+    shallow.d[2] = f.waterWindCoupling;
+    shallow.d[3] = f.waterElectricCoupling;
+    shallow.e[0] = sp.centerX;
+    shallow.e[1] = sp.centerZ;
+    shallow.e[2] = objectCount;
+    shallow.e[3] = 0.0f;
+    std::memcpy(shallowParams_.mapped, &shallow, sizeof shallow);
+
+    ObjectGpuParams objects{};
+    objects.p0[0] = sp.dt;
+    objects.p0[1] = f.gravity;
+    objects.p0[2] = seed.water.level;
+    objects.p0[3] = objectCount;
+    objects.p1[0] = f.wind.x;
+    objects.p1[1] = f.wind.y;
+    objects.p1[2] = f.wind.z;
+    objects.p1[3] = f.windGust;
+    objects.p2[0] = f.windPeriod;
+    objects.p2[1] = f.electric.x;
+    objects.p2[2] = f.electric.y;
+    objects.p2[3] = f.electric.z;
+    objects.p3[0] = f.magnetic.x;
+    objects.p3[1] = f.magnetic.y;
+    objects.p3[2] = f.magnetic.z;
+    objects.p3[3] = f.objectDrag;
+    objects.p4[0] = static_cast<float>(grid);
+    objects.p4[1] = sp.domainSize;
+    objects.p4[2] = sp.centerX;
+    objects.p4[3] = sp.centerZ;
+    objects.p5[0] = boundary;
+    std::memcpy(objectParams_.mapped, &objects, sizeof objects);
 }
 
 GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, std::uint32_t height, float time,
@@ -282,10 +406,16 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
                 cells[k * 4 + 3] = 0.0f;
             }
             std::memcpy(simState_[0].mapped, cells.data(), cells.size() * sizeof(float));
-            ShallowGpuParams params{{static_cast<float>(simGrid), sp.domainSize / static_cast<float>(simGrid),
-                                     sp.dt, sp.depth},
-                                    {9.81f, sp.damping, sp.boundary == "closed" ? 1.0f : 0.0f, 0.0f}};
-            std::memcpy(shallowParams_.mapped, &params, sizeof params);
+            std::vector<GpuObject> objects(seed::MAX_OBJECTS);
+            for (std::size_t k = 0; k < initial.objects.size() && k < seed::MAX_OBJECTS; ++k) {
+                const synthesis::ObjectState& o = initial.objects[k];
+                objects[k] = {{o.position.x, o.position.y, o.position.z, o.radius},
+                              {o.velocity.x, o.velocity.y, o.velocity.z, o.charge},
+                              {o.mass, o.active, o.splash, 0.0f}};
+            }
+            std::memcpy(objectState_[0].mapped, objects.data(), OBJECT_BUFFER_BYTES);
+            std::memset(objectState_[1].mapped, 0, OBJECT_BUFFER_BYTES);
+            uploadSimulationParams(seed);
             simCurrent_ = 0;
             simSteps_ = 0;
             simKey_ = key;
@@ -313,13 +443,28 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
         vkCmdWriteTimestamp2(commandBuffer_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queryPool_, 0);
 
     if (stepsToRun > 0) {
+        const seed::ShallowWaterParams& sp = seed.water.shallow;
+        const bool hasObjects = !seed.objects.empty();
         int current = simStartIndex;
         const std::uint32_t simGroups = (simGrid + 7u) / 8u;
         for (long long step = 0; step < stepsToRun; ++step) {
+            const float stepTime = static_cast<float>(simSteps_ + step) * sp.dt;
+            if (hasObjects) {
+                const VkDescriptorSet objectSet = objectSets_[static_cast<std::size_t>(current)];
+                vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, objectPipeline_);
+                vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, simPipelineLayout_, 0, 1,
+                                        &objectSet, 0, nullptr);
+                vkCmdPushConstants(commandBuffer_, simPipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                                   sizeof(float), &stepTime);
+                vkCmdDispatch(commandBuffer_, 1, 1, 1);
+                barrier(commandBuffer_);
+            }
             const VkDescriptorSet simSet = simSets_[static_cast<std::size_t>(current)];
             vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, simPipeline_);
             vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, simPipelineLayout_, 0, 1,
                                     &simSet, 0, nullptr);
+            vkCmdPushConstants(commandBuffer_, simPipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float),
+                               &stepTime);
             vkCmdDispatch(commandBuffer_, simGroups, simGroups, 1);
             barrier(commandBuffer_);
             current = 1 - current;
@@ -389,14 +534,20 @@ void GpuRenderer::destroy() {
     destroyTargets();
     for (Buffer& state : simState_)
         device_->destroy(state);
+    for (Buffer& objects : objectState_)
+        device_->destroy(objects);
     device_->destroy(uniformBuffer_);
     device_->destroy(waveBuffer_);
     device_->destroy(dummyState_);
+    device_->destroy(dummyObjects_);
     device_->destroy(shallowParams_);
+    device_->destroy(objectParams_);
     if (pipeline_)
         vkDestroyPipeline(device_->handle, pipeline_, nullptr);
     if (simPipeline_)
         vkDestroyPipeline(device_->handle, simPipeline_, nullptr);
+    if (objectPipeline_)
+        vkDestroyPipeline(device_->handle, objectPipeline_, nullptr);
     if (queryPool_)
         vkDestroyQueryPool(device_->handle, queryPool_, nullptr);
     if (fence_)
@@ -417,6 +568,7 @@ void GpuRenderer::destroy() {
         vkDestroyDescriptorSetLayout(device_->handle, setLayout_, nullptr);
     pipeline_ = VK_NULL_HANDLE;
     simPipeline_ = VK_NULL_HANDLE;
+    objectPipeline_ = VK_NULL_HANDLE;
     queryPool_ = VK_NULL_HANDLE;
     fence_ = VK_NULL_HANDLE;
     commandPool_ = VK_NULL_HANDLE;
@@ -427,6 +579,7 @@ void GpuRenderer::destroy() {
     pipelineLayout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
     simSets_ = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    objectSets_ = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     simGrid_ = 0;
     simKey_.clear();
     simSteps_ = 0;

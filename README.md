@@ -8,12 +8,13 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v5**; v1/v2/v3/v4 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v6**; v1–v5 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
-  ocean water with finite-depth dispersion (v4)**, **deterministic 2D shallow-water simulation (v5)**, procedural
-  clouds and ecosystem palettes.
+  ocean water with finite-depth dispersion (v4)**, **deterministic 2D shallow-water simulation (v5)**, and a
+  **unified stylized effective-field model (v6: gravity, wind/gusts, electric/magnetic Lorentz forces, charged
+  falling objects with zero-mean splash kernels)**, procedural clouds and ecosystem palettes.
 - Temporal evolution: deterministic camera orbit sway, animated water ripples, drifting clouds and a fixed-step
   stateful shallow-water solver driven by simulation time `t` (`--time`; state replayed/advanced deterministically).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
@@ -89,6 +90,7 @@ build\seedlab.exe render seeds\coast.seed.json --output coast.png
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\shallow.seed.json --time 2 --output shallow_t2.png
+build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
@@ -97,6 +99,7 @@ build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --heigh
 build\seedlab.exe benchmark seeds\coast.seed.json
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
+build\seedlab.exe benchmark seeds\currents.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\coast.seed.json --samples 1 --warmup 5 --frames 30 --json build\bench.json
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 --height 360 --frames 3
 
@@ -122,6 +125,13 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
+- [`seeds/currents.seed.json`](seeds/currents.seed.json) — **v6 unified fields on shallow water**: same coastal
+  scene with `fields` (gravity 9.81, wind `[3.5, 0, -2]` with 0.65 gusts, electric `[0.4, 0, 0]`, magnetic
+  `[0, 0, 0.35]`, shallow-water wind/electric couplings) and three charged objects (radii 1.3–2.0) that fall,
+  deflect under Lorentz/Coulomb forces and splash into the water. Seed id
+  `b3010ef453e2c4ad8d9ea6204ead0160068b7d3c2c675060daa41974fb32e075`; rendered still `currents.png` at `t=3 s`
+  hash `902f9514fc7c39774e92aee94c07406e51ba258ae9804c6983d7507f58427864`; sample clip `currents.mp4` (4 s,
+  30 fps, deterministic frame sequence).
 - [`seeds/shallow.seed.json`](seeds/shallow.seed.json) — **v5 shallow-water ocean**: coastal scene with
   `water.model: "shallow"` (2D linear shallow water on a 128×128 staggered C-grid, 320-unit domain, fixed
   `dt = 1/30`, depth 8, initial amplitude 0.9, damping 0.08, periodic walls; deterministic state replay). Seed id
@@ -170,15 +180,17 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 - CPU and GPU agree closely but not byte-identically due to floating-point rounding: measured 128×72
   `backend-check` with the coast seed (clouds, water motion, auto ecosystem): MAE 0.0312/255, RMSE 0.1768/255,
   PSNR 63.18 dB; swell v4 spectral ocean: MAE 0.0316/255, RMSE 0.1779/255, PSNR 63.13 dB; landscape v2 seed
-  (4 samples): MAE 0.0288/255, PSNR 63.29 dB. The cross-backend tests (`backend-cpu-gpu-match`,
-  `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`) enforce MAE ≤ 3/255,
-  PSNR ≥ 28 dB. Shallow v5 at 128×72, t = 1 s (30 steps of stateful simulation): MAE 0.5399/255,
-  RMSE 1.9362/255, PSNR 42.39 dB, GPU deterministic (`backend-cpu-gpu-shallow`).
+  (4 samples): MAE 0.0288/255, PSNR 63.29 dB; currents v6 unified fields + shallow objects at `t = 3 s` (90 steps):
+  MAE 0.0302/255, RMSE 0.1739/255, PSNR 63.33 dB. The cross-backend tests (`backend-cpu-gpu-match`,
+  `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`) enforce
+  MAE ≤ 3/255, PSNR ≥ 28 dB. Shallow v5 at 128×72, `t = 1 s` (30 steps of stateful simulation): MAE 0.0290/255,
+  RMSE 0.1704/255, PSNR 63.50 dB, GPU deterministic (`backend-cpu-gpu-shallow`).
 - Seed format v4 adds `water.model` plus `water.spectral` (waves, amplitude, wavelength range, wind, spread,
   depth) for the spectral ocean; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain, center, dt,
-  depth, initial amplitude, damping, periodic/closed boundary; CFL validated ≤ 0.7). The flat model is unchanged;
-  `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants. v1–v4 seeds load unchanged and keep
-  their canonical bytes/ids.
+  depth, initial amplitude, damping, periodic/closed boundary; CFL validated ≤ 0.7); v6 adds `fields` (gravity,
+  wind/gust, electric, magnetic, drag, water couplings) and `objects` (up to 8 charged spheres with Lorentz/Coulomb
+  forces and splash kernels on shallow water). The flat model is unchanged; `amplitude = 0` / `initial_amplitude
+  = 0` are flat-equilibrium invariants. v1–v5 seeds load unchanged and keep their canonical bytes/ids and pixels.
 - AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
   PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
 
@@ -186,6 +198,7 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 
 | Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
+| Currents v6, 1280x720, 2 samples, t=0 (30 frames) | 9.71 ms | 9.49 ms | 11.93 ms | 94.88 MPix/s | 9.8 MiB |
 | Shallow v5, 1280x720, 2 samples, t=0 (30 frames) | 9.74 ms | 9.37 ms | 10.79 ms | 94.66 MPix/s | 7.9 MiB |
 | Swell v4 spectral ocean, 1280x720, 2 samples (30 frames) | 8.90 ms | 8.74 ms | 11.60 ms | 103.59 MPix/s | 7.9 MiB |
 | Coast v3, 1280×720, 2 samples (30 frames) | 8.16 ms | 8.01 ms | 10.76 ms | 112.98 MPix/s | 8.1 MiB |
@@ -201,14 +214,17 @@ Full methodology, memory figures, backend agreement, experiment results and opti
 ## Project layout
 
 ```
+seeds/currents.seed.json        v6 sample: coast + shallow water + unified fields + charged objects/splashes
 seeds/shallow.seed.json         v5 sample: coast + 2D shallow-water solver (fixed dt, periodic/closed walls)
 seeds/swell.seed.json           v4 sample: coast + spectral ocean (sum of waves, finite-depth dispersion)
 seeds/coast.seed.json           v3 sample: coast mountains, flat ocean, clouds, animation, auto ecosystem
 seeds/landscape.seed.json       v2 sample legacy: alpine lake, 4 AA samples
-shaders/common.slang            shared Globals layout (224 B) + deterministic hashes/noise
+shaders/common.slang            shared Globals layout (288 B) + SimObject/SimCell/Wave + deterministic hashes/noise
 shaders/landscape.slang         GPU compute shader (mirrors CPU reference math)
+shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash injection)
+shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator (v1/v2/v3), canonical JSON, seed id
+src/seed/                       seed structs, strict loader/validator (v1..v6), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
@@ -225,8 +241,9 @@ experiments/run/                generated example experiment (ignored by git)
 
 - Water has three models: legacy flat procedural ripples (lake v2 / coast v3, no mass/momentum conservation),
   v4 spectral ocean (sum of 1–16 waves, pure function of time) and v5 linear shallow water (staggered C-grid,
-  fixed dt, periodic/closed walls, mass-conserving, damping; no nonlinear advection or wet/dry shoreline yet).
-  Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
+  fixed dt, periodic/closed walls, mass-conserving, damping; v6 adds wind/electric forcing, up to 8 charged
+  objects with gravity/drag/Lorentz/Coulomb and splash kernels; still no nonlinear advection, wet/dry shoreline
+  or bottom topography). Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
   AA accumulation (spatial AA only). The fixed landscape v2 seed remains static by design.
 - Spatial AA costs nearly linearly with sample count (~4× at 4 samples at 720p); grazing silhouettes can still
   show crest skipping within a single sample.
@@ -236,7 +253,9 @@ experiments/run/                generated example experiment (ignored by git)
 - Clouds are a 2D projected fBm layer (no volumetric scattering); the water is a flat plane (no refraction).
 - Energy consumption is not measured.
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
-- The seed format is readable JSON (v3); it is versioned and backward-compatible for v1/v2 but not compact.
+- The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
+  fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
+- The seed format is readable JSON (v6); it is versioned and backward-compatible for v1–v5 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 

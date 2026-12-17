@@ -124,6 +124,64 @@ float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec
     return visibility;
 }
 
+struct ObjectHit {
+    float t = 1e30f;
+    Vec3 center{};
+    float radius = 0.0f;
+    float charge = 0.0f;
+};
+
+bool intersectObjects(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, ObjectHit& hit) {
+    if (s.version < 6 || !cs.shallow || cs.shallow->objects.empty())
+        return false;
+    float best = 1e30f;
+    int bestIndex = -1;
+    const auto& objects = cs.shallow->objects;
+    for (std::size_t k = 0; k < objects.size(); ++k) {
+        const ObjectState& object = objects[k];
+        const Vec3 oc = ro - object.position;
+        const float b = core::dot(oc, rd);
+        const float c = core::dot(oc, oc) - object.radius * object.radius;
+        const float disc = b * b - c;
+        if (disc < 0.0f)
+            continue;
+        const float sq = std::sqrt(disc);
+        float t = -b - sq;
+        if (t < 0.01f)
+            t = -b + sq;
+        if (t > 0.01f && t < best) {
+            best = t;
+            bestIndex = static_cast<int>(k);
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    const ObjectState& object = objects[static_cast<std::size_t>(bestIndex)];
+    hit.t = best;
+    hit.center = object.position;
+    hit.radius = object.radius;
+    hit.charge = object.charge;
+    return true;
+}
+
+Vec3 shadeObject(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, const ObjectHit& hit) {
+    const Vec3 n = (p - hit.center) / hit.radius;
+    Vec3 albedo{0.62f, 0.64f, 0.68f};
+    if (hit.charge > 0.0f)
+        albedo = {1.0f, 0.42f, 0.22f};
+    else if (hit.charge < 0.0f)
+        albedo = {0.20f, 0.52f, 1.0f};
+    const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
+    const float visibility = shadowVisibility(s, cs, p, cs.sunDirection);
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
+    Vec3 color = albedo * (ambient + direct);
+    const float rim = std::pow(1.0f - std::max(core::dot(n, -rd), 0.0f), 3.0f);
+    const float chargeGlow = 0.15f + std::min(std::fabs(hit.charge), 4.0f) * 0.05f;
+    color = color + albedo * (rim * chargeGlow);
+    return color;
+}
+
 Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
     const Vec3 n = terrainNormal(s.terrain, s.seed, p.x, p.z, NORMAL_EPSILON);
     const float slope = 1.0f - n.y;
@@ -369,7 +427,7 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.cloudsB[0] = s.clouds.height;
     u.cloudsB[1] = s.clouds.opacity;
     u.cloudsB[2] = s.animation.waterSpeed;
-    u.cloudsB[3] = 0.0f;
+    u.cloudsB[3] = static_cast<float>(s.objects.size());
     const int modelId = s.water.model == "shallow" ? 2 : (s.water.model == "spectral" ? 1 : 0);
     u.waterA[0] = static_cast<float>(modelId);
     u.waterA[1] = static_cast<float>(scene.waveTable.count);
@@ -574,8 +632,15 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
         }
     }
 
+    ObjectHit objectHit;
+    const bool hitObject = intersectObjects(s, scene, ro, rd, objectHit);
+
     Vec3 color;
-    if (waterHit && (!hit || tWater < tHit)) {
+    if (hitObject && objectHit.t < tWater && (!hit || objectHit.t < tHit)) {
+        const Vec3 p = ro + rd * objectHit.t;
+        color = shadeObject(s, scene, p, rd, objectHit);
+        color = applyFog(s, scene, color, rd, objectHit.t, p.y);
+    } else if (waterHit && (!hit || tWater < tHit)) {
         const Vec3 p = ro + rd * tWater;
         color = shadeWater(s, scene, p, rd);
         color = applyFog(s, scene, color, rd, tWater, p.y);

@@ -205,6 +205,60 @@ float shadowVisibility(float3 p, float3 sunDir, int shadowSteps, float maxHeight
     return visibility;
 }
 
+bool intersectObjects(float3 ro, float3 rd, out float tHit, out float3 center, out float radius, out float charge)
+{
+    tHit = 1e30;
+    center = float3(0.0, 0.0, 0.0);
+    radius = 0.0;
+    charge = 0.0;
+    uint count = uint(G.cloudsB.w + 0.5);
+    bool found = false;
+    for (uint k = 0; k < count; ++k)
+    {
+        SimObject obj = simObjects[k];
+        float3 c = obj.a.xyz;
+        float r = obj.a.w;
+        float3 oc = ro - c;
+        float b = dot(oc, rd);
+        float cc = dot(oc, oc) - r * r;
+        float disc = b * b - cc;
+        if (disc < 0.0)
+            continue;
+        float sq = sqrt(disc);
+        float t = -b - sq;
+        if (t < 0.01)
+            t = -b + sq;
+        if (t > 0.01 && t < tHit)
+        {
+            tHit = t;
+            center = c;
+            radius = r;
+            charge = obj.b.w;
+            found = true;
+        }
+    }
+    return found;
+}
+
+float3 shadeObject(float3 p, float3 rd, float3 center, float radius, float charge, float maxHeight)
+{
+    float3 n = (p - center) / radius;
+    float3 albedo = float3(0.62, 0.64, 0.68);
+    if (charge > 0.0)
+        albedo = float3(1.0, 0.42, 0.22);
+    else if (charge < 0.0)
+        albedo = float3(0.20, 0.52, 1.0);
+    float ndl = max(dot(n, G.sunDir.xyz), 0.0);
+    float visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxHeight);
+    float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
+    float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
+    float3 color = albedo * (ambient + direct);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+    float chargeGlow = 0.15 + min(abs(charge), 4.0) * 0.05;
+    color = color + albedo * (rim * chargeGlow);
+    return color;
+}
+
 float3 shadeTerrain(float3 p, float maxHeight)
 {
     float3 n = terrainNormal(p.x, p.z, NORMAL_EPSILON);
@@ -503,8 +557,20 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
         }
     }
 
+    float tObject = 1e30;
+    float3 objectCenter = float3(0.0, 0.0, 0.0);
+    float objectRadius = 0.0;
+    float objectCharge = 0.0;
+    bool hitObject = intersectObjects(ro, rd, tObject, objectCenter, objectRadius, objectCharge);
+
     float3 color;
-    if (waterHit && (!hit || tWater < tHit))
+    if (hitObject && tObject < tWater && (!hit || tObject < tHit))
+    {
+        float3 p = ro + rd * tObject;
+        color = shadeObject(p, rd, objectCenter, objectRadius, objectCharge, maxH);
+        color = applyFog(color, rd, tObject, p.y);
+    }
+    else if (waterHit && (!hit || tWater < tHit))
     {
         float3 p = ro + rd * tWater;
         color = shadeWater(p, rd);

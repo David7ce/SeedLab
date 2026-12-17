@@ -1,9 +1,12 @@
-// Deterministic 2D linear shallow-water step (staggered C-grid).
-// Mirrors synthesis::shallowStep in src/synthesis/shallow.cpp.
+// Deterministic 2D linear shallow-water step (staggered C-grid) with v6 effective-field forcing
+// and zero-mean object splash kernels. Mirrors synthesis::gridStep in src/synthesis/shallow.cpp.
 struct ShallowParams
 {
     float4 a; // grid, dx, dt, depth
     float4 b; // gravity, damping, boundary (0 periodic / 1 closed), reserved
+    float4 c; // wind x, wind z, wind gust, wind period
+    float4 d; // electric x, electric z, water wind coupling, water electric coupling
+    float4 e; // center x, center z, object count, reserved
 };
 
 struct SimCell
@@ -14,9 +17,23 @@ struct SimCell
     float pad;
 };
 
+struct SimObject
+{
+    float4 a; // position xyz, radius
+    float4 b; // velocity xyz, charge
+    float4 c; // mass, active, splash, reserved
+};
+
 [[vk::binding(0)]] ConstantBuffer<ShallowParams> P;
 [[vk::binding(1)]] StructuredBuffer<SimCell> inputState;
 [[vk::binding(2)]] RWStructuredBuffer<SimCell> outputState;
+[[vk::binding(3)]] StructuredBuffer<SimObject> objects;
+
+struct Push
+{
+    float time;
+};
+[[vk::push_constant]] Push push;
 
 int wrapIndex(int x, int n, bool periodic)
 {
@@ -33,6 +50,11 @@ int wrapIndex(int x, int n, bool periodic)
 int cellIndex(int x, int y, int n, bool periodic)
 {
     return wrapIndex(y, n, periodic) * n + wrapIndex(x, n, periodic);
+}
+
+float windModulation(float x, float z, float leftX, float leftZ, float domain)
+{
+    return 0.5 + 0.5 * sin(6.2831853 * (2.0 * (x - leftX) / domain + (z - leftZ) / domain));
 }
 
 [shader("compute")]
@@ -52,8 +74,35 @@ void simulate(uint3 tid : SV_DispatchThreadID)
     float etaR = inputState[cellIndex(i + 1, j, n, periodic)].eta;
     float etaU = inputState[cellIndex(i, j + 1, n, periodic)].eta;
     float drag = 1.0 - P.b.y * P.a.z;
-    float u = drag * cell.u - P.b.x * P.a.z * (etaR - eta) / P.a.y;
-    float v = drag * cell.v - P.b.x * P.a.z * (etaU - eta) / P.a.y;
+    float gravity = P.b.x;
+    float dx = P.a.y;
+    float dt = P.a.z;
+    float u = drag * cell.u - gravity * dt * (etaR - eta) / dx;
+    float v = drag * cell.v - gravity * dt * (etaU - eta) / dx;
+
+    float windCoupling = P.d.z;
+    float electricCoupling = P.d.w;
+    bool forcing = windCoupling != 0.0 || electricCoupling != 0.0;
+    float domain = dx * float(n);
+    float halfDomain = domain * 0.5;
+    float leftX = P.e.x - halfDomain;
+    float leftZ = P.e.y - halfDomain;
+    float gust = 1.0 + P.c.z * sin(6.2831853 * push.time / P.c.w);
+    float windX = P.c.x * gust;
+    float windZ = P.c.y * gust;
+    float electricX = P.d.x;
+    float electricZ = P.d.y;
+    float xCenter = leftX + (float(i) + 0.5) * dx;
+    float zCenter = leftZ + (float(j) + 0.5) * dx;
+
+    if (forcing)
+    {
+        float modU = windModulation(leftX + (float(i) + 1.0) * dx, zCenter, leftX, leftZ, domain);
+        float modV = windModulation(xCenter, leftZ + (float(j) + 1.0) * dx, leftX, leftZ, domain);
+        u += dt * (windCoupling * (windX * modU - u) + electricCoupling * electricX);
+        v += dt * (windCoupling * (windZ * modV - v) + electricCoupling * electricZ);
+    }
+
     if (!periodic)
     {
         if (i == n - 1)
@@ -64,8 +113,15 @@ void simulate(uint3 tid : SV_DispatchThreadID)
 
     int idxL = cellIndex(i - 1, j, n, periodic);
     int idxD = cellIndex(i, j - 1, n, periodic);
-    float uLeft = drag * inputState[idxL].u - P.b.x * P.a.z * (eta - inputState[idxL].eta) / P.a.y;
-    float vDown = drag * inputState[idxD].v - P.b.x * P.a.z * (eta - inputState[idxD].eta) / P.a.y;
+    float uLeft = drag * inputState[idxL].u - gravity * dt * (eta - inputState[idxL].eta) / dx;
+    float vDown = drag * inputState[idxD].v - gravity * dt * (eta - inputState[idxD].eta) / dx;
+    if (forcing)
+    {
+        float modUL = windModulation(leftX + float(i) * dx, zCenter, leftX, leftZ, domain);
+        float modVD = windModulation(xCenter, leftZ + float(j) * dx, leftX, leftZ, domain);
+        uLeft += dt * (windCoupling * (windX * modUL - uLeft) + electricCoupling * electricX);
+        vDown += dt * (windCoupling * (windZ * modVD - vDown) + electricCoupling * electricZ);
+    }
     if (!periodic)
     {
         if (i == 0)
@@ -74,7 +130,26 @@ void simulate(uint3 tid : SV_DispatchThreadID)
             vDown = 0.0;
     }
 
-    float etaNew = eta - P.a.w * P.a.z * ((u - uLeft) / P.a.y + (v - vDown) / P.a.y);
+    float etaNew = eta - P.a.w * dt * ((u - uLeft) / dx + (v - vDown) / dx);
+
+    uint objectCount = uint(P.e.z + 0.5);
+    if (objectCount > 0)
+    {
+        for (uint k = 0; k < objectCount; ++k)
+        {
+            SimObject obj = objects[k];
+            float splash = obj.c.z;
+            if (splash == 0.0)
+                continue;
+            float sigma = max(obj.a.w * 1.5, 1.5 * dx);
+            float ddx = xCenter - obj.a.x;
+            float ddz = zCenter - obj.a.z;
+            float q = (ddx * ddx + ddz * ddz) / (sigma * sigma);
+            float profile = exp(-q) - 0.5 * exp(-0.5 * q);
+            etaNew += splash * profile;
+        }
+    }
+
     SimCell outCell;
     outCell.eta = etaNew;
     outCell.u = u;

@@ -378,6 +378,170 @@ void testShallowWater() {
     CHECK(r0.image.rgba != r1.image.rgba);
 }
 
+void testUnifiedFields() {
+    using namespace seedlab;
+    const std::filesystem::path path =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "currents.seed.json";
+    const seed::LoadResult loaded = seed::loadSeedFile(path);
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& currents = *loaded.seed;
+    CHECK(currents.objects.size() == 3);
+
+    // Legacy v5 seed: simulationStep must equal the water-only solver (no v6 forcing/objects).
+    const seed::LoadResult legacyLoaded = seed::loadSeedFile(
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "shallow.seed.json");
+    CHECK(legacyLoaded.ok());
+    if (legacyLoaded.ok()) {
+        const seed::Seed& legacy = *legacyLoaded.seed;
+        const synthesis::ShallowState initial = synthesis::shallowInitialState(legacy);
+        synthesis::ShallowState sa = initial;
+        synthesis::ShallowState sb = initial;
+        synthesis::ShallowState ua = initial;
+        synthesis::ShallowState ub = initial;
+        for (int step = 0; step < 5; ++step) {
+            synthesis::shallowStep(legacy.water.shallow, sa, sb);
+            std::swap(sa, sb);
+            synthesis::simulationStep(legacy, ua, ub, step);
+            std::swap(ua, ub);
+        }
+        CHECK(sa.eta == ua.eta);
+        CHECK(sa.u == ua.u);
+        CHECK(sa.v == ua.v);
+        CHECK(sa.objects.size() == ua.objects.size());
+    }
+
+    // Deterministic objects fall under gravity and create a splash exactly on impact.
+    seed::Seed drop = currents;
+    drop.water.shallow.initialAmplitude = 0.0f;
+    drop.fields.wind = {0.0f, 0.0f, 0.0f};
+    drop.fields.electric = {0.0f, 0.0f, 0.0f};
+    drop.fields.magnetic = {0.0f, 0.0f, 0.0f};
+    drop.objects.clear();
+    seed::ChargedObjectParams ball;
+    ball.position = {drop.water.shallow.centerX, drop.water.level + 8.0f, drop.water.shallow.centerZ};
+    ball.velocity = {0.0f, 0.0f, 0.0f};
+    ball.radius = 1.0f;
+    ball.mass = 1.0f;
+    ball.charge = 0.0f;
+    drop.objects.push_back(ball);
+
+    synthesis::ShallowState a = synthesis::shallowInitialState(drop);
+    synthesis::ShallowState b = a;
+    const double mass0 = synthesis::shallowMassSum(a);
+    bool sawImpact = false;
+    bool splashNextStepCleared = true;
+    bool dropped = false;
+    float maxSplash = 0.0f;
+    for (int step = 0; step < 120; ++step) {
+        synthesis::simulationStep(drop, a, b, step);
+        std::swap(a, b);
+        const auto& o = a.objects[0];
+        if (o.position.y < ball.position.y)
+            dropped = true;
+        maxSplash = std::max(maxSplash, o.splash);
+        if (o.active < 0.5f) {
+            if (!sawImpact) {
+                sawImpact = true;
+                CHECK(o.splash > 0.0f);
+            } else if (o.splash != 0.0f) {
+                splashNextStepCleared = false;
+            }
+        }
+    }
+    CHECK(dropped);
+    CHECK(sawImpact);
+    CHECK(splashNextStepCleared);
+    CHECK(maxSplash > 0.0f);
+    CHECK(std::fabs(a.objects[0].position.y - (drop.water.level + ball.radius)) < 1e-3f);
+    const double mass1 = synthesis::shallowMassSum(a);
+    const double scale = static_cast<double>(a.eta.size()) * 0.5;
+    CHECK(std::fabs(mass1 - mass0) <= 1e-3 * std::max(1.0, scale));
+    bool finite = true;
+    for (float e : a.eta)
+        finite = finite && std::isfinite(e);
+    CHECK(finite);
+
+    // Zero gravity and zero fields leave a motionless object fixed in place.
+    seed::Seed freefall = drop;
+    freefall.fields.gravity = 0.0f;
+    freefall.objects[0].position.y = drop.water.level + 40.0f;
+    synthesis::ShallowState p = synthesis::shallowInitialState(freefall);
+    synthesis::ShallowState q = p;
+    for (int step = 0; step < 10; ++step) {
+        synthesis::simulationStep(freefall, p, q, step);
+        std::swap(p, q);
+    }
+    CHECK(p.objects[0].position.x == freefall.objects[0].position.x);
+    CHECK(p.objects[0].position.y == freefall.objects[0].position.y);
+    CHECK(p.objects[0].position.z == freefall.objects[0].position.z);
+
+    // Electric and magnetic fields deflect charged objects; uncharged objects ignore them.
+    seed::Seed em = drop;
+    em.objects.clear();
+    em.fields.gravity = 0.0f;
+    em.fields.objectDrag = 0.0f;
+    em.fields.electric = {2.0f, 0.0f, 0.0f};
+    em.fields.magnetic = {0.0f, 0.0f, 1.0f};
+    seed::ChargedObjectParams charged = ball;
+    charged.position = {em.water.shallow.centerX, em.water.level + 40.0f, em.water.shallow.centerZ};
+    charged.velocity = {0.0f, -5.0f, 0.0f};
+    charged.charge = 2.0f;
+    seed::ChargedObjectParams neutral = charged;
+    neutral.charge = 0.0f;
+    neutral.position.x += 50.0f;
+    em.objects.push_back(charged);
+    em.objects.push_back(neutral);
+    synthesis::ShallowState e0 = synthesis::shallowInitialState(em);
+    synthesis::ShallowState e1 = e0;
+    for (int step = 0; step < 20; ++step) {
+        synthesis::simulationStep(em, e0, e1, step);
+        std::swap(e0, e1);
+    }
+    CHECK(e0.objects[0].position.x != charged.position.x); // Lorentz force (v x B and E)
+    CHECK(e0.objects[0].position.z == charged.position.z);
+    CHECK(e0.objects[1].position.x == neutral.position.x); // neutral object unaffected
+    CHECK(e0.objects[1].position.z == neutral.position.z);
+    const float expectedY = neutral.position.y + neutral.velocity.y * 20.0f * em.water.shallow.dt;
+    CHECK(std::fabs(e0.objects[1].position.y - expectedY) < 1e-3f);
+
+    // Wind coupling drives waves (different from still water) and conserves total mass.
+    seed::Seed wind = currents;
+    wind.objects.clear();
+    wind.water.shallow.initialAmplitude = 0.0f;
+    wind.fields.waterWindCoupling = 0.0f;
+    const auto stillState = synthesis::shallowStateAt(wind, 2.0f);
+    wind.fields.waterWindCoupling = 0.06f;
+    const auto windState = synthesis::shallowStateAt(wind, 2.0f);
+    bool differs = false;
+    bool windFinite = true;
+    for (std::size_t i = 0; i < windState->eta.size(); ++i) {
+        windFinite = windFinite && std::isfinite(windState->eta[i]) && std::isfinite(windState->u[i]);
+        differs = differs || windState->eta[i] != stillState->eta[i];
+    }
+    CHECK(differs);
+    CHECK(windFinite);
+    CHECK(std::fabs(synthesis::shallowMassSum(*windState)) < 1e-3);
+    // Flat + still water is an exact equilibrium when no wind/electric coupling is active.
+    bool stillFlat = true;
+    for (float e : stillState->eta)
+        stillFlat = stillFlat && e == 0.0f;
+    CHECK(stillFlat);
+
+    // CPU render determinism and evolution with objects/waves.
+    runtime::RenderOptions options;
+    options.width = 32;
+    options.height = 18;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 3.0f;
+    const auto r0 = runtime::renderCpu(currents, options);
+    CHECK(r0.image.rgba == runtime::renderCpu(currents, options).image.rgba);
+    options.time = 0.0f;
+    CHECK(r0.image.rgba != runtime::renderCpu(currents, options).image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -396,6 +560,7 @@ int main() {
     testCoastDynamics();
     testSpectralWater();
     testShallowWater();
+    testUnifiedFields();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;
