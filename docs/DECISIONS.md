@@ -10,8 +10,8 @@ it; record the new decision here.
 the same tag via FetchContent, and Slang `2026.24.1` downloaded by `scripts/bootstrap.ps1` with a SHA-256 check.
 
 **Why.** The required default stack is C++23/CMake/Ninja/Slang/Vulkan/SDL3. Pinning makes builds reproducible and
-avoids machine-specific installation. `scripts/bootstrap.ps1` keeps tools local in `tools/` (git-ignored); CMake
-FetchContent keeps library versions in one file.
+avoids machine-specific installation. `scripts/bootstrap.ps1` keeps tools in a regenerable cache outside the repo
+(`%LOCALAPPDATA%\SeedLab\cache`, see D16); CMake FetchContent keeps library versions in one file.
 
 **Consequences.** First configure needs network access for FetchContent (and first bootstrap for Slang). Linux
 uses the same CMake definitions but is not yet verified. Build commands need the MSVC environment on Windows;
@@ -269,6 +269,29 @@ for animated seeds (cost scales with window pixels/samples). Changing `seed` cha
 ecosystem, so high-fidelity comparisons must fix both. `SceneUniforms` is now 224 bytes and `Globals` must be
 updated together (static_assert). Future animation/temporal AA should extend `time` semantics and seed v4+ with
 the same compatibility discipline.
+
+## D16 — Regenerable tool/dependency cache outside the synced repo tree
+
+**Decision.** Move build-time tools and FetchContent sources/builds out of the repository into a single cache:
+`%LOCALAPPDATA%\SeedLab\cache` on Windows (`~/.cache/seedlab` on Linux), overridable with `SEEDLAB_CACHE_DIR`.
+The cache holds `slang/` (170 MiB), optional `VulkanSDK/` (1.2 GiB, only with `bootstrap.ps1 -Validation`) and
+`fetchcontent/` (SDL3, Vulkan-Headers, volk sources/builds, ~136 MiB). `bootstrap.ps1` writes `VERSION` markers
+per tool, supports `-Force` to re-download, migrates any legacy `tools/` folder into the cache and removes the
+empty legacy folder. `build.ps1` looks for `slangc` in the cache first and keeps `tools/` as a legacy fallback;
+`CMakeLists.txt` sets `FETCHCONTENT_BASE_DIR` to `<cache>/fetchcontent` and adds the cache to `find_program(SLANGC)`
+hints. `tools/` remains in `.gitignore` only for the legacy fallback.
+
+**Why.** `tools/` (mostly the optional 1.2 GiB Vulkan SDK) and `build/_deps` are regenerable downloads, analogous
+to `node_modules`. Keeping them in the file-synced workspace caused FreeFileSync to ignore a large long path and
+risked syncing gigabytes of binaries. With the cache outside the sync root, only `build/`, `experiments/` and
+generated `*.png`/`*.mp4`/`*.wav` inside the repo need excluding, and `build.ps1 -Clean` no longer re-downloads
+SDL3/Vulkan-Headers/volk.
+
+**Consequences.** New machines need network access once (`pwsh build.ps1` triggers `bootstrap.ps1` and FetchContent
+into the cache; offline builds require a pre-populated `SEEDLAB_CACHE_DIR`). The optional validation layers are no
+longer at `tools/VulkanSDK/Bin`; docs use the cache path. Cache size is ~170 MiB minimum, ~1.5 GiB with validation
+layers and FetchContent builds. If a future tool cannot be fetched from a pinned URL, it will need an explicit
+cache/bootstrap entry; do not commit binaries into the repo.
 
 ## Open questions / revisit triggers
 

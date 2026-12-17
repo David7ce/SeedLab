@@ -77,9 +77,16 @@ ctest --test-dir build --output-on-failure
 Validation layers:
 
 ```powershell
-$env:VK_LAYER_PATH = "$PWD\tools\VulkanSDK\Bin"
-build\seedlab.exe render seeds\landscape.seed.json --validate --output validate.png
+# Tools/deps cache: %LOCALAPPDATA%\SeedLab\cache (override with SEEDLAB_CACHE_DIR; Linux ~/.cache/seedlab).
+$env:VK_LAYER_PATH = Join-Path (Join-Path $env:LOCALAPPDATA 'SeedLab\cache') 'VulkanSDK\Bin'
+build\seedlab.exe render seeds\coast.seed.json --validate --output build\validate.png
+Remove-Item Env:\VK_LAYER_PATH
 ```
+
+`scripts/bootstrap.ps1` manages Slang and the optional Vulkan SDK in that cache (`-Force` re-downloads, legacy
+`tools/` is migrated); CMake FetchContent caches SDL3/Vulkan-Headers/volk in `<cache>/fetchcontent`. Nothing in
+the tool cache is committed or synced; `build/`, `experiments/`, `*.png`, `*.mp4`, `*.wav` are the repo-local
+generated paths.
 
 Experiment smoke test:
 

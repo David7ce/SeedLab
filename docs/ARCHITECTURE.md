@@ -182,7 +182,8 @@ as unmeasured.
 - Device memory budget extension is enabled when available (reported VRAM is this process's device-local heap
   usage, not total board memory).
 - Optional `--validate` enables `VK_LAYER_KHRONOS_validation` plus synchronization validation. The validation layer
-  is downloaded by `scripts/bootstrap.ps1 -Validation` into `tools/VulkanSDK/Bin`.
+  is downloaded by `scripts/bootstrap.ps1 -Validation` into `<tool cache>/VulkanSDK/Bin` (default
+`%LOCALAPPDATA%\SeedLab\cache`, override with `SEEDLAB_CACHE_DIR`).
 
 ## Seed representation and validation
 

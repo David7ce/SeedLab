@@ -1,12 +1,17 @@
 # Configure, build and test SeedLab on Windows with the compiler and Ninja that ship with Visual Studio.
 #   pwsh build.ps1             release build in build/ and run CTest
 #   pwsh build.ps1 -Run        ... then render seeds/landscape.seed.json to landscape.png
-#   pwsh build.ps1 -Clean      remove build/ first
+#   pwsh build.ps1 -Clean      remove build/ first (the tool/dependency cache is kept)
 param([switch]$Run, [switch]$Clean)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
-if (-not (Test-Path "$root/tools/slang/bin/slangc.exe")) { & "$root/scripts/bootstrap.ps1" }
+if ($env:SEEDLAB_CACHE_DIR) { $toolCache = [System.IO.Path]::GetFullPath($env:SEEDLAB_CACHE_DIR) }
+elseif ($env:OS -eq 'Windows_NT') { $toolCache = Join-Path $env:LOCALAPPDATA 'SeedLab\cache' }
+else { $toolCache = Join-Path $HOME '.cache/seedlab' }
+
+$slangOk = (Test-Path "$toolCache/slang/bin/slangc.exe") -or (Test-Path "$root/tools/slang/bin/slangc.exe")
+if (-not $slangOk) { & "$root/scripts/bootstrap.ps1" }
 
 if ($Clean -and (Test-Path "$root/build")) { Remove-Item -Recurse -Force "$root/build" }
 
@@ -20,9 +25,9 @@ if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
 }
 
 # A build tree configured with a Visual Studio that has since been removed cannot be reused.
-$cache = "$root/build/CMakeCache.txt"
-if (Test-Path $cache) {
-    $tools = Select-String $cache -Pattern '^CMAKE_(MAKE_PROGRAM|CXX_COMPILER):\w+=(.+)$' | ForEach-Object { $_.Matches[0].Groups[2].Value }
+$cmakeCache = "$root/build/CMakeCache.txt"
+if (Test-Path $cmakeCache) {
+    $tools = Select-String $cmakeCache -Pattern '^CMAKE_(MAKE_PROGRAM|CXX_COMPILER):\w+=(.+)$' | ForEach-Object { $_.Matches[0].Groups[2].Value }
     if ($tools | Where-Object { -not (Test-Path $_) }) { Remove-Item -Recurse -Force "$root/build" }
 }
 

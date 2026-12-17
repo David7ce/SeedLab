@@ -82,13 +82,19 @@ ctest --test-dir build -R "backend-cpu-gpu|aa-quality" -V
 No uses `cmake --build build` directo desde PowerShell sin el entorno de Visual Studio (no encuentra headers STL);
 usa `pwsh build.ps1` o entra en `Enter-VsDevShell`.
 
-Validación Vulkan opcional (capas ya en `tools\VulkanSDK\Bin`):
+Validación Vulkan opcional (capas en la caché de herramientas):
 
 ```powershell
-$env:VK_LAYER_PATH = "$PWD\tools\VulkanSDK\Bin"
+# Caché: %LOCALAPPDATA%\SeedLab\cache (override: SEEDLAB_CACHE_DIR; Linux ~/.cache/seedlab)
+$cache = if ($env:SEEDLAB_CACHE_DIR) { $env:SEEDLAB_CACHE_DIR } else { Join-Path $env:LOCALAPPDATA 'SeedLab\cache' }
+$env:VK_LAYER_PATH = Join-Path $cache 'VulkanSDK\Bin'
 build\seedlab.exe render seeds\coast.seed.json --validate --output build\validate.png
 Remove-Item Env:\VK_LAYER_PATH
 ```
+
+`scripts/bootstrap.ps1` descarga Slang (y opcionalmente `-Validation` el SDK con capas) en esa caché; `-Force`
+fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda SDL3/Vulkan-Headers/volk en
+`<cache>/fetchcontent`, así `build.ps1 -Clean` no los vuelve a descargar.
 
 ## Rendimiento medido (RTX 2060 SUPER, Windows 11)
 
@@ -102,7 +108,9 @@ Remove-Item Env:\VK_LAYER_PATH
 
 - App ejecutable: `seedlab.exe` 3.07 MiB (3.215.872 bytes) + shader `landscape.main.spv` 96 KiB (98.280 bytes)
   ≈ **3.16 MiB**, sin DLLs propias (SDL3 estática, Vulkan cargado con volk).
-- `tools/` (Slang + Vulkan SDK opcional) son herramientas de compilación/validación, no parte de la app.
+- Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se
+  usa `-Validation`) y `fetchcontent` ~136 MiB. Son herramientas de compilación/validación, no parte de la app y
+  no viven en la carpeta sincronizada; `tools/` ya no existe en el repo (se migró a la caché).
 - Detalle completo y metodología en `docs/BENCHMARKS.md`.
 
 ## Qué falta / prioridades

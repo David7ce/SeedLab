@@ -46,25 +46,31 @@ scope for the first milestone.
 | Compiler | Visual Studio 2026 18.13.2 (MSVC 19.52), C++23 |
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | GPU | NVIDIA GeForce RTX 2060 SUPER, driver 621.47, Vulkan 1.4.357 (Vulkan 1.3 device features) |
-| Slang | 2026.24.1 (`tools/slang/bin/slangc.exe`, downloaded by `scripts/bootstrap.ps1`) |
+| Slang | 2026.24.1 (`%LOCALAPPDATA%\SeedLab\cache\slang\bin\slangc.exe`, downloaded by `scripts/bootstrap.ps1`) |
 | SDL3 | 3.4.22, fetched by CMake FetchContent (static) |
 | Vulkan-Headers / volk | 1.4.370.0, fetched by CMake FetchContent |
 | Video export (optional) | `ffmpeg` with `libx264` on `PATH`, or pass `--ffmpeg PATH` |
 
-Nothing is installed system-wide. `scripts/bootstrap.ps1` downloads pinned Slang (SHA-256 checked) into
-`tools/slang/`; optionally `-Validation` downloads the Vulkan SDK copy with validation layers into
-`tools/VulkanSDK/`. CMake fetches SDL3, Vulkan-Headers and volk at configure time. Linux should work with the same
-CMake files (GCC/Clang C++23, `slangc` on `PATH` or `VULKAN_SDK`, Ninja, SDL3 dev packages) but has not yet been
-verified here.
+Nothing is installed system-wide and no tool binaries live in the synced repo tree. `scripts/bootstrap.ps1`
+downloads pinned Slang (SHA-256 checked) into the regenerable cache **`%LOCALAPPDATA%\SeedLab\cache`**
+(`slang/`); `-Validation` optionally adds the Vulkan SDK copy with validation layers there (`VulkanSDK/`);
+`-Force` re-downloads the requested tools. Override the cache location with `SEEDLAB_CACHE_DIR` (Linux default:
+`~/.cache/seedlab`). A legacy `tools/` folder next to the repo is migrated automatically.
+CMake fetches SDL3, Vulkan-Headers and volk into the same cache (`fetchcontent/`), so `build.ps1 -Clean` keeps the
+dependencies. `build/` (CMake build output), `experiments/`, `*.png`, `*.mp4` and `*.wav` are the only generated
+paths inside the repo; FreeFileSync should exclude those (no long `tools/` exclusion is needed). Linux should work
+with the same CMake files (GCC/Clang C++23, `slangc` on `PATH` or `VULKAN_SDK`, Ninja, SDL3 dev packages) but has
+not yet been verified here.
 
 ## Build and test
 
 ```powershell
-pwsh scripts/bootstrap.ps1        # first time: pinned Slang compiler in tools/slang
+pwsh scripts/bootstrap.ps1        # first time: pinned Slang compiler in the tool cache
+pwsh scripts/bootstrap.ps1 -Validation   # optional: + Vulkan validation layers
+pwsh scripts/bootstrap.ps1 -Force # re-download the requested tools
 pwsh build.ps1                    # configure + build + CTest
 pwsh build.ps1 -Run               # ... and render seeds/landscape.seed.json to landscape.png
 pwsh build.ps1 -Clean             # remove build/ first
-pwsh scripts/bootstrap.ps1 -Validation   # optional: Vulkan validation layers
 ```
 
 Build artifacts go to `build/`, compiled shaders to `build/shaders/`. `SEEDLAB_SHADERS` or `--shaders DIR`

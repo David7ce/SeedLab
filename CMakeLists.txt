@@ -6,8 +6,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Regenerable tool/dependency cache: outside the repo and file-sync trees by default.
+if(DEFINED ENV{SEEDLAB_CACHE_DIR} AND NOT "$ENV{SEEDLAB_CACHE_DIR}" STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{SEEDLAB_CACHE_DIR}" SEEDLAB_CACHE_DIR)
+elseif(WIN32)
+    file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/SeedLab/cache" SEEDLAB_CACHE_DIR)
+elseif(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{XDG_CACHE_HOME}/seedlab" SEEDLAB_CACHE_DIR)
+else()
+    file(TO_CMAKE_PATH "$ENV{HOME}/.cache/seedlab" SEEDLAB_CACHE_DIR)
+endif()
+message(STATUS "SeedLab tool cache: ${SEEDLAB_CACHE_DIR}")
+
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
+set(FETCHCONTENT_BASE_DIR "${SEEDLAB_CACHE_DIR}/fetchcontent" CACHE PATH "SeedLab dependency cache" FORCE)
 
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -19,7 +32,8 @@ FetchContent_Declare(volk GIT_REPOSITORY https://github.com/zeux/volk GIT_TAG vu
 FetchContent_MakeAvailable(SDL3 VulkanHeaders volk)
 
 find_package(Threads REQUIRED)
-find_program(SLANGC slangc HINTS "${PROJECT_SOURCE_DIR}/tools/slang/bin" "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+find_program(SLANGC slangc HINTS "${SEEDLAB_CACHE_DIR}/slang/bin" "${PROJECT_SOURCE_DIR}/tools/slang/bin"
+             "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 
 function(seedlab_warnings target)
     if(MSVC)
