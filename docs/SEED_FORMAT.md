@@ -1,7 +1,12 @@
-# Seed Format v9 (`seedlab.seed`)
+# Seed Format v10 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 9 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v8 it adds the required `world.geometry` array (at most 12
+A seed describes a computational process, not the resulting image. Version 10 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v9 it extends `world.operations` with four slice-3 operations:
+`terrain.cave` (local 3D ellipsoid cavity carved through the terrain heightfield), `flora.forest` (procedural
+forest canopy albedo material), `material.lava` (emissive animated lava disk) and `weather.eruption` (analytic
+smoke/glow plume). Legacy v1–v9 seeds keep their canonical bytes/ids and pixels bit-identically.
+
+Version 9 added the required `world.geometry` array (at most 12
 SDF/CSG shapes: sphere, ellipsoid, box, n-gonal prism/pyramid/polygon plate, torus, capsule, hyperboloid and
 tetrahedron/octahedron/dodecahedron/icosahedron, combined with union/subtract/intersect). Legacy v1–v8 seeds keep
 their canonical bytes/ids and pixels bit-identically.
@@ -32,7 +37,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1–8 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–9 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -127,6 +132,20 @@ The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/sha
     "boundary": "periodic"
   }
 }
+```
+
+The checked-in v10 seed is [`seeds/volcano.seed.json`](../seeds/volcano.seed.json); its additional slice-3
+operations inside `world.operations` are:
+
+```json
+{ "op": "terrain.cave", "center_x": 103, "center_y": 27, "center_z": -16,
+  "radius_x": 9, "radius_y": 7, "radius_z": 11 },
+{ "op": "flora.forest", "center_x": 20, "center_z": 35, "radius": 40, "density": 0.62,
+  "min_height": 17, "max_height": 34, "scale": 0.45, "blend": 0.85 },
+{ "op": "material.lava", "center_x": 112, "center_z": -35, "radius": 14, "inner_radius": 5,
+  "intensity": 1.3 },
+{ "op": "weather.eruption", "center_x": 112, "center_z": -35, "base_y": 48, "radius": 7,
+  "height": 42, "intensity": 0.8 }
 ```
 
 The checked-in v9 seed is [`seeds/geometry.seed.json`](../seeds/geometry.seed.json); it extends the world scene
@@ -231,7 +250,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`..`9` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`10` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -394,6 +413,10 @@ step).
 | `material.glacier` | same fields | blends albedo toward `(0.55,0.72,0.80)` |
 | `weather.clouds` | `coverage`,`opacity`,`darkness` [0,1], `scale` [0.00005,0.2], `speed` [0,5], `height` [1,1000] | overrides cloud settings, enables clouds, darkens lit/shadow cloud by `(1-0.65·darkness)`/`(1-0.5·darkness)` |
 | `weather.precipitation` | `kind` `"rain"`/`"hail"`/`"snow"`, `intensity` [0,1], `rate` [0,2], `slant` [-2,2], `speed` [1,2000] | screen-space hash-cell precipitation overlay (display space; rain streaks, hail/snow dots) and shallow-water uniform mass source `rate` |
+| `terrain.cave` (v10) | `center_x/z` [-5000,5000], `center_y` [-500,5000], `radius_x/y/z` [0.5,500] | ellipsoid air cavity carved through the terrain heightfield; terrain hits inside it resume to the cave wall/dark interior |
+| `flora.forest` (v10) | `center_x/z` [-5000,5000], `radius` [1,2000], `density` [0,1], `min_height`/`max_height` [-500,2000] (`max_height >= min_height`), `scale` [0.02,5], `blend` [0,1] | procedural forest canopy albedo blended over terrain by radial/altitude mask × crown valueNoise |
+| `material.lava` (v10) | `center_x/z` [-5000,5000], `radius` [1,1000], `inner_radius` [0,1000] (`<= radius`), `intensity` [0,5] | dark crust albedo + animated noise-vein emissive lava `heat·2.2` within the disk |
+| `weather.eruption` (v10) | `center_x/z` [-5000,5000], `base_y` [-500,2000], `radius` [0.5,500], `height` [1,1000], `intensity` [0,1] | analytic ellipsoid smoke plume blended before nearest surface depth, animated noise density and hot orange base glow |
 
 Multiple weather ops: the last `weather.clouds`/`weather.precipitation` wins for rendering/rain source; material
 ops apply sequentially; terrain/hydrology ops accumulate in order. Validation enforces all ranges and field sets.
@@ -470,7 +493,7 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–9);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–10);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
   versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water,
@@ -483,7 +506,9 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
   precipitation `kind`/value ranges, or `max_height < min_height` on material ops;
 - v9 unknown geometry op/combine, wrong fields/types, >12 shapes, first shape not `union`, `sides` outside 3..32,
   non-positive radii/sizes/heights, torus `minor_radius > major_radius`, capsule `height < 2*radius`, or
-  hyperboloid `top_radius < radius`.
+  hyperboloid `top_radius < radius`;
+- v10 slice-3 op fields missing/unknown/out of range, lava `inner_radius > radius`, forest `max_height <
+  min_height`, or v1–v9 seeds using the v10 op names/fields.
 
 ### Water model and spectral ocean (v4 only)
 
@@ -532,7 +557,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `9`; supported versions are `1`..`9`.
+- Current version is `10`; supported versions are `1`..`10`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -558,6 +583,10 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 - **v8 → v9:** adds `world.geometry` (required in v9; rejected as an unknown field in v1–v8). v1–v8 seeds load
   with empty geometry and canonical v1–v8 omit `geometry`, keeping bytes, ids and pixels identical. v9 seeds use
   the `SEEDLAB_GEOMETRY` shader variant (which also includes v8 world operations).
+- **v9 → v10:** extends `world.operations` with `terrain.cave`, `flora.forest`, `material.lava`,
+  `weather.eruption` (only valid in v10; v1–v9 reject them as unknown world operations). v1–v9 seeds are
+  unaffected (no new fields in canonical form, same bytes/ids/pixels) and v10 uses the `SEEDLAB_NEXT` shader
+  variant (which also includes world and geometry variants).
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`); `seeds/volcano.seed.json` (v10 slice 3, `3d43c95e…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -51,12 +51,14 @@ build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\geometry.seed.json --warmup 10 --frames 30
+build\seedlab.exe benchmark seeds\volcano.seed.json --warmup 10 --frames 30
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
 build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
 build\seedlab.exe render seeds\geometry.seed.json --time 3 --output geometry.png
+build\seedlab.exe render seeds\volcano.seed.json --time 3 --output volcano.png
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
 build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 
@@ -391,6 +393,34 @@ Command: `build\seedlab.exe benchmark seeds\geometry.seed.json --warmup 10 --fra
   348,016 + `landscape_world.main.spv` 260,788 + `landscape.main.spv` 223,228 + `shallow.simulate.spv` 12,940 +
   `objects.simulate.spv` 9,236 = 854,208 B (834.2 KiB); total ≈4.00 MiB, no new dependencies.
 
+### Volcano v10 seed — slice 3 ops (cave, forest canopy, lava, eruption), 1280×720, 2 AA samples
+
+Seed: `seeds/volcano.seed.json` (v10, seed id `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7`;
+10 world ops, empty geometry). Rendered at t=3 s (90 steps) still hash:
+`18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b`.
+
+Command: `build\seedlab.exe benchmark seeds\volcano.seed.json --warmup 10 --frames 30`.
+
+| Metric (warmup 10, frames 30, t=0) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 29.397 | 29.320 | 30.332 | 28.063 | 30.387 |
+| GPU ms (timestamp) | 29.170 | 29.130 | 30.123 | 27.858 | 30.153 |
+
+- Throughput: **31.35 MPix/s** (≈34.0 fps mean wall), process VRAM 11.4 MiB, GPU allocated estimate 7.03 MiB,
+  deterministic: yes.
+- CPU/GPU parity (`backend-check volcano`, 128×72, t=3 s = 90 steps): MAE **0.0317/255**, RMSE 0.1780/255,
+  PSNR **63.12 dB**, GPU deterministic.
+- Invariants in `synthesis-tests`: full v10 seed deterministic and differs from its v8-op-only base; cave ellipsoid
+  centered on the volcano surface changes the render (shows cave wall); forest canopy, lava emission and eruption
+  plume each individually change the render vs base. `seed-tests`: v10 canonical round-trip/id, cave radius /
+  forest band / lava inner radius / eruption intensity validation, v9 rejects v10 op names, v11 rejected.
+- Legacy pixel hashes rechecked after v10: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
+  `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…`, world `4666b056…`, geometry `c60fd096…` unchanged.
+- Footprint: `seedlab.exe` 3,352,064 bytes (3.20 MiB; +28,672 B vs v9); shaders `landscape_next.main.spv`
+  418,044 + `landscape_geo.main.spv` 348,016 + `landscape_world.main.spv` 260,788 + `landscape.main.spv` 223,228
+  + `shallow.simulate.spv` 12,940 + `objects.simulate.spv` 9,236 = 1,272,252 B (1242.4 KiB); total ≈4.42 MiB, no
+  new dependencies.
+
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
 Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
@@ -476,4 +506,6 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   snow/glacier albedo caps, cloud coverage/opacity/darkness override, screen-space rain/hail/snow overlay and a
   uniform shallow-water rain source. v9 adds axis-aligned SDF/CSG shapes sphere-traced into the scene (13 kinds,
   sequential union/subtract/intersect, bounding-sphere acceleration, lit shading, no shape rotations or shadow
-  casting onto terrain). See the physics/math track in `docs/ROADMAP.md`.
+  casting onto terrain). v10 adds slice-3 op kinds: ellipsoid cave cavity through terrain, procedural forest
+  canopy albedo, emissive animated lava disk and analytic eruption plume (no per-tree geometry, lava flow, ash
+  particles or fire spread). See the physics/math track in `docs/ROADMAP.md`.

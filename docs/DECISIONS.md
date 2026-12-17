@@ -192,7 +192,8 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
 `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-`backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`, `aa-quality-check`, `hud-tests`);
+`backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`, `backend-cpu-gpu-volcano`,
+`aa-quality-check`, `hud-tests`);
 backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
@@ -566,6 +567,47 @@ corner distances (slower sphere tracing, faceted corner normals); CSG subtractio
 0.75 step factor. Geometry adds ~25% over the world scene cost on the sample; shape loops are evaluated only for
 pixels inside the global bounding sphere. Next slice 3 items: local 3D cave volumes, forests/instancing, lava/
 eruption/fire, phase fields (snow/ice/rain coupling), rotations/transforms and CSG trees if needed.
+
+## D24 — Slice 3 world ops: local cave, forest canopy, lava and eruption (seed v10)
+
+**Decision.** Extend `world.operations` in seed **v10** with four slice-3 op kinds while keeping the same 16×48 B
+`WorldOp` buffer and 384 B uniforms: `terrain.cave` (ellipsoid air cavity: center_x/y/z + radius_x/y/z),
+`flora.forest` (center_x/z, radius, density, min_height, max_height, scale, blend), `material.lava` (center_x/z,
+radius, inner_radius, intensity) and `weather.eruption` (center_x/z, base_y, radius, height, intensity). v1–v9
+reject these op names; legacy hashes stay bit-identical. A fourth shader variant `landscape_next.main.spv`
+(`-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1`) is selected for seed version ≥ 10 and all new shader
+code is guarded by `#if SEEDLAB_NEXT` so legacy/world/geometry variants keep identical preprocessed sources.
+
+**Implementation.** Cave: after heightfield marching, if the hit point lies inside any cavity ellipsoid,
+`resolveCaveHit` computes the ellipsoid exit root (max exit across containing cavities). If the exit point is
+underground (`q.y <= terrainHeight`) it becomes a cave-wall hit with normal `−normalize((p−c)/radii²)` shaded dark
+with blue rim; otherwise terrain marching resumes from `q+0.02·rd` (up to 4 loops). Forest: `applyNextMaterials`
+blends two-octave `valueNoise` crowns toward dark/light canopy greens with radial mask, altitude band, density
+threshold and blend. Lava: radial disk mask (`inner_radius`..`radius`), dark crust albedo, animated `valueNoise`
+veins (`time*0.07/0.05`) and emissive `hot·(mask·intensity·smoothstep(0.32,0.72,n)·2.2)` added to terrain radiance.
+Eruption: analytic ellipsoid plume centered at `(cx, baseY+0.45·height, cz)`, radii `(radius,0.55·height,radius)`;
+ray-ellipsoid entry depth-tested against nearest terrain/water/object/geometry distance, animated density noise,
+dark smoke with hot orange base glow, fogged and alpha-blended after surface shading. CPU mirrors all formulas in
+`landscape.cpp`; backend parity is checked by `backend-cpu-gpu-volcano`.
+
+**Measured results.** `seeds/volcano.seed.json` (v10 = 10 ops incl. cave/forest/lava/eruption, empty geometry;
+seed id `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7`, rendered t=3 s hash
+`18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b`). Backend check 128×72 t=3 s (90 steps):
+MAE **0.0317/255**, RMSE 0.1780/255, PSNR **63.12 dB**, GPU deterministic. Benchmark 1280×720, 2 AA, t=0,
+30 frames: wall mean **29.397 ms** (median 29.320, p95 30.332), GPU mean **29.170 ms** (p95 30.123), **31.35
+MPix/s**, VRAM 11.4 MiB. Footprint: `seedlab.exe` 3,352,064 B (3.20 MiB; +28,672 B vs v9); shaders 1,272,252 B
+(1242.4 KiB: `landscape_next` 418,044 + `landscape_geo` 348,016 + `landscape_world` 260,788 + `landscape.main`
+223,228 + shallow 12,940 + objects 9,236); total ≈4.42 MiB; no new dependencies. 15/15 CTest pass with new
+`backend-cpu-gpu-volcano` and unit tests (cave candidate removal, forest/lava/eruption each alter image, full
+determinism). Legacy hashes rechecked: landscape/coast/swell/shallow/currents/optics/world/geometry all unchanged.
+
+**Consequences.** Cave is a single-heightfield + ellipsoid cavity trick (interior wall only, no multi-room/voxel
+caves, no overhang mesh); forest is a canopy albedo material (no per-tree geometry/instancing/shadows); lava is an
+emissive disk with no flow simulation; eruption is an analytic transparent plume with no particles/ash deposition
+or fire spread. These are deliberately phenomenological slice-3 demonstrations; geometry still has no arbitrary
+rotations/CSG trees, and water remains linear shallow without wet-dry. Next candidates: rotations/transforms + CSG
+trees for geometry, cave tunnels/multiple ellipsoids & lava flow/eruption particles, flow-solved rivers + wet-dry
+shallow, TAA/perceptual metrics, portability.
 
 ## Open questions / revisit triggers
 

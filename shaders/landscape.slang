@@ -73,6 +73,53 @@ float3 applyWorldMaterials(float3 albedo, float3 p, float3 n)
     return albedo;
 }
 
+#if SEEDLAB_NEXT
+void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emission)
+{
+    emission = float3(0.0, 0.0, 0.0);
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        uint type = uint(op.a.x + 0.5);
+        if (type == 8u)
+        {
+            float dx = p.x - op.a.y;
+            float dz = p.z - op.a.z;
+            float dist = sqrt(dx * dx + dz * dz);
+            if (dist >= op.a.w)
+                continue;
+            float region = 1.0 - smoothstep(0.82, 1.0, dist / op.a.w);
+            float span = op.b.z - op.b.y;
+            float fade = max(0.5, min(4.0, span * 0.25));
+            float altitude = smoothstep(op.b.y, op.b.y + fade, p.y) * (1.0 - smoothstep(op.b.z - fade, op.b.z, p.y));
+            float n1 = valueNoise(p.x * op.b.w, p.z * op.b.w, G.info.x + 331u);
+            float n2 = valueNoise(p.x * op.b.w * 2.1 + 7.3, p.z * op.b.w * 2.1 - 3.1, G.info.x + 337u);
+            float crown = n1 * 0.65 + n2 * 0.35;
+            float mask = region * altitude * smoothstep(0.34, 0.62, crown + (op.b.x - 0.5) * 0.5) * op.c.x;
+            float3 canopy = lerp(float3(0.05, 0.14, 0.045), float3(0.14, 0.30, 0.09), smoothstep(0.35, 0.75, crown));
+            albedo = lerp(albedo, canopy, mask);
+        }
+        else if (type == 9u)
+        {
+            float dx = p.x - op.a.y;
+            float dz = p.z - op.a.z;
+            float dist = sqrt(dx * dx + dz * dz);
+            if (dist >= op.a.w)
+                continue;
+            float mask = (op.b.x >= op.a.w) ? 1.0 : (1.0 - smoothstep(op.b.x, op.a.w, dist));
+            if (mask <= 0.0)
+                continue;
+            float n = valueNoise(p.x * 0.18 + G.camFwd.w * 0.07, p.z * 0.18 - G.camFwd.w * 0.05, G.info.x + 401u);
+            float heat = mask * op.b.y * smoothstep(0.32, 0.72, n);
+            albedo = lerp(albedo, float3(0.10, 0.075, 0.065), mask * 0.85);
+            float3 hot = lerp(float3(1.0, 0.22, 0.02), float3(1.0, 0.68, 0.16), smoothstep(0.55, 0.85, n));
+            emission += hot * (heat * 2.2);
+        }
+    }
+}
+#endif
+
 float terrainHeight(float x, float z)
 {
     float amp = G.terrainA.x;
@@ -388,13 +435,21 @@ float3 shadeTerrain(float3 p, float maxHeight)
 #if SEEDLAB_WORLD
     albedo = applyWorldMaterials(albedo, p, n);
 #endif
+#if SEEDLAB_NEXT
+    float3 emission = float3(0.0, 0.0, 0.0);
+    applyNextMaterials(albedo, p, n, emission);
+#endif
 
     float3 sunDir = G.sunDir.xyz;
     float ndl = max(dot(n, sunDir), 0.0);
     float visibility = shadowVisibility(p, sunDir, int(G.misc.w), maxHeight);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
+#if SEEDLAB_NEXT
+    return albedo * (ambient + direct) + emission;
+#else
     return albedo * (ambient + direct);
+#endif
 }
 
 // Spectral water sample: height and surface gradient (d/dx, d/dz).
@@ -948,6 +1003,171 @@ float3 shadeGeometry(float3 p, float3 rd, float3 n, float maxH)
 }
 #endif
 
+#if SEEDLAB_NEXT
+bool caveContains(float3 p)
+{
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        if (uint(op.a.x + 0.5) != 7u)
+            continue;
+        float3 center = float3(op.a.y, op.a.z, op.a.w);
+        float3 q = (p - center) / op.b.xyz;
+        if (dot(q, q) < 1.0)
+            return true;
+    }
+    return false;
+}
+
+bool caveExitAt(float3 ro, float3 rd, float tInside, out float tExit, out float3 caveNormal)
+{
+    tExit = 0.0;
+    caveNormal = float3(0.0, 1.0, 0.0);
+    float bestT = 0.0;
+    int bestIndex = -1;
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        if (uint(op.a.x + 0.5) != 7u)
+            continue;
+        float3 center = float3(op.a.y, op.a.z, op.a.w);
+        float3 radii = op.b.xyz;
+        float3 pIn = ro + rd * tInside;
+        float3 q = (pIn - center) / radii;
+        if (dot(q, q) >= 1.0)
+            continue;
+        float3 o = (ro - center) / radii;
+        float3 d = rd / radii;
+        float A = dot(d, d);
+        float B = 2.0 * dot(o, d);
+        float C = dot(o, o) - 1.0;
+        float disc = B * B - 4.0 * A * C;
+        if (disc < 0.0)
+            continue;
+        float tOut = (-B + sqrt(disc)) / (2.0 * A);
+        if (tOut > bestT)
+        {
+            bestT = tOut;
+            bestIndex = int(i);
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    WorldOp op = worldOps[uint(bestIndex)];
+    float3 center = float3(op.a.y, op.a.z, op.a.w);
+    float3 radii = op.b.xyz;
+    float3 pOut = ro + rd * bestT;
+    float3 outward = (pOut - center) / (radii * radii);
+    caveNormal = -normalize(outward);
+    tExit = bestT;
+    return true;
+}
+
+void resolveCaveHit(float3 ro, float3 rd, int maxSteps, float minH, float maxH, inout bool hit, inout float tHit,
+                    out bool caveWall, out float3 caveNormal)
+{
+    caveWall = false;
+    caveNormal = float3(0.0, 1.0, 0.0);
+    if (G.worldA.x < 0.5)
+        return;
+    for (int guard = 0; guard < 4; ++guard)
+    {
+        if (!hit || !caveContains(ro + rd * tHit))
+            break;
+        float tOut = 0.0;
+        float3 nOut = float3(0.0, 1.0, 0.0);
+        if (!caveExitAt(ro, rd, tHit, tOut, nOut))
+            break;
+        float3 q = ro + rd * tOut;
+        if (q.y <= terrainHeight(q.x, q.z))
+        {
+            tHit = tOut;
+            caveWall = true;
+            caveNormal = nOut;
+            break;
+        }
+        float offset = 0.02;
+        float3 resumed = q + rd * offset;
+        float t2 = 0.0;
+        if (intersectTerrain(resumed, rd, maxSteps, minH, maxH, t2))
+        {
+            hit = true;
+            tHit = tOut + offset + t2;
+        }
+        else
+        {
+            hit = false;
+            break;
+        }
+    }
+}
+
+float3 shadeCaveWall(float3 p, float3 rd, float3 n)
+{
+    float3 albedo = float3(0.20, 0.18, 0.16);
+    float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
+    float ndl = max(dot(n, G.sunDir.xyz), 0.0);
+    float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * 0.25);
+    float3 color = albedo * (ambient * 0.55 + direct);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+    color = color + float3(0.10, 0.11, 0.14) * (rim * 0.35);
+    return color;
+}
+
+float3 applyEruptions(float3 color, float3 ro, float3 rd, float sceneDist)
+{
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        if (uint(op.a.x + 0.5) != 10u)
+            continue;
+        float cx = op.a.y;
+        float cz = op.a.z;
+        float baseY = op.a.w;
+        float radius = op.b.x;
+        float height = op.b.y;
+        float intensity = op.b.z;
+        if (intensity <= 0.0)
+            continue;
+        float3 center = float3(cx, baseY + height * 0.45, cz);
+        float3 radii = float3(radius, height * 0.55, radius);
+        float3 o = (ro - center) / radii;
+        float3 d = rd / radii;
+        float A = dot(d, d);
+        float B = 2.0 * dot(o, d);
+        float C = dot(o, o) - 1.0;
+        float disc = B * B - 4.0 * A * C;
+        if (disc < 0.0)
+            continue;
+        float sq = sqrt(disc);
+        float tEnter = (-B - sq) / (2.0 * A);
+        float tExit = (-B + sq) / (2.0 * A);
+        if (tExit <= 0.0 || tEnter <= 0.01 || tEnter > sceneDist)
+            continue;
+        float3 p = ro + rd * tEnter;
+        float3 qr = (p - center) / radii;
+        float falloff = saturate(1.0 - dot(qr, qr));
+        float n = valueNoise(p.x * 0.16 + G.camFwd.w * 0.10, p.y * 0.20 - G.camFwd.w * 0.28, G.info.x + 1301u);
+        float density = smoothstep(0.22, 0.72, n * 0.72 + falloff * 0.55);
+        float alpha = saturate(density * intensity * 0.9);
+        if (alpha <= 0.0)
+            continue;
+        float hFrac = clamp((p.y - baseY) / max(height, 0.01), 0.0, 1.0);
+        float hotMask = (1.0 - smoothstep(0.0, 0.28, hFrac)) * smoothstep(0.25, 0.75, n);
+        float3 dark = float3(0.10, 0.09, 0.09);
+        float3 hot = float3(1.0, 0.36, 0.06);
+        float3 smoke = lerp(dark, hot, hotMask * 0.85);
+        smoke = applyFog(smoke, rd, tEnter, p.y);
+        color = lerp(color, smoke, alpha);
+        color = color + hot * (hotMask * alpha * 0.35);
+    }
+    return color;
+}
+#endif
+
 float3 shadeLinear(float2 pixelPos, uint2 size)
 {
     float2 uv = pixelPos / float2(size);
@@ -960,6 +1180,12 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     float maxH = 0.65 * G.terrainA.x + 0.01;
     float tHit = 0.0;
     bool hit = intersectTerrain(ro, rd, int(G.misc.z), minH, maxH, tHit);
+#if SEEDLAB_NEXT
+    bool caveWall = false;
+    float3 caveNormal = float3(0.0, 1.0, 0.0);
+    if (G.worldA.x > 0.5)
+        resolveCaveHit(ro, rd, int(G.misc.z), minH, maxH, hit, tHit, caveWall, caveNormal);
+#endif
 
     float tWater = 1e30;
     bool waterHit = false;
@@ -1027,13 +1253,34 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     else if (hit)
     {
         float3 p = ro + rd * tHit;
+#if SEEDLAB_NEXT
+        if (caveWall)
+            color = shadeCaveWall(p, rd, caveNormal);
+        else
+            color = shadeTerrain(p, maxH);
+#else
         color = shadeTerrain(p, maxH);
+#endif
         color = applyFog(color, rd, tHit, p.y);
     }
     else
     {
         color = skyColor(rd);
     }
+#if SEEDLAB_NEXT
+    float sceneDist = 1e30;
+    if (hit)
+        sceneDist = min(sceneDist, tHit);
+    if (waterHit)
+        sceneDist = min(sceneDist, tWater);
+    if (hitObject)
+        sceneDist = min(sceneDist, tObject);
+#if SEEDLAB_GEOMETRY
+    if (geomHit)
+        sceneDist = min(sceneDist, tGeom);
+#endif
+    color = applyEruptions(color, ro, rd, sceneDist);
+#endif
     return color;
 }
 

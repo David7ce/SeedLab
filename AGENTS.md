@@ -57,17 +57,24 @@ rather than rewriting it into a larger framework.
    box, n-gonal prism/pyramid/polygon plate, torus, capsule, hyperboloid, tetra/octa/dodeca/icosa halfspace
    sets; sequential union/subtract/intersect fold; bounding-sphere ray interval + 80-step sphere tracing with
    step 0.75·d and 0.002 hit eps; central-difference normal eps 0.01; albedo 0.82/0.79/0.73 + rim 0.28).
+   v10 slice 3 under `SEEDLAB_NEXT`: CPU `applyNextMaterials`/`caveContains`/`caveExitAt`/`resolveCaveHit`/
+   `shadeCaveWall`/`applyEruptions` mirror the shader functions (forest canopy valueNoise albedo, lava emissive
+   veins with `heat*2.2`, ellipsoid cave cavity removing terrain with ellipsoid exit + cave wall shading, analytic
+   eruption ellipsoid plume blended before nearest surface depth with orange base glow). `landscape_next.main.spv`
+   is compiled with `-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1` and selected for version ≥ 10;
+   existing variants keep their preprocessed source unchanged.
    If you change an operation, change both and keep `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`,
    `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`,
-   `backend-cpu-gpu-world` and `backend-cpu-gpu-geometry` passing (currently MAE ~0.029–0.033/255 for
-   sampling/currents/optics/world/geometry, ~0.029/255 for shallow at t=1 s / 30 steps; threshold in
-   `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide divergence. With
-   clouds disabled or `time = 0`, and for flat-water seeds, legacy v1–v8 pixels must stay bit-identical (verified
-   hashes: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow `f08600f5…`, currents
-   `902f9514…`, optics `ce7a3a31…`, world `4666b056…`). `landscape.slang` is compiled three times:
-   `landscape.main.spv` (legacy; source-identical path), `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`, v8) and
-   `landscape_geo.main.spv` (`-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1`, v9; selected for seed version ≥ 9 by
-   `GpuRenderer`).
+   `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry` and `backend-cpu-gpu-volcano` passing (currently MAE
+   ~0.029–0.033/255 for sampling/currents/optics/world/geometry/volcano, ~0.029/255 for shallow at t=1 s / 30
+   steps; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide
+   divergence. With clouds disabled or `time = 0`, and for flat-water seeds, legacy v1–v9 pixels must stay
+   bit-identical (verified hashes: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
+   `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…`, world `4666b056…`, geometry `c60fd096…`).
+   `landscape.slang` is compiled four times: `landscape.main.spv` (legacy; source-identical path),
+   `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`, v8), `landscape_geo.main.spv`
+   (`-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1`, v9) and `landscape_next.main.spv` (additionally `-DSEEDLAB_NEXT=1`,
+   v10; selected for seed version ≥ 10 by `GpuRenderer`).
    Spectral water invariants: `amplitude = 0` ⇒ flat at `water.level`, zero gradient for all t; displacement
    bounded by `amplitude`; deterministic wave table. Shallow invariants:
    `initial_amplitude = 0` ⇒ flat and still forever when no forcing is active; mass `Σeta` conserved for
@@ -84,11 +91,13 @@ rather than rewriting it into a larger framework.
    rain/hail/snow and its `rate` adds uniform mass to shallow water (`ΔΣη ≈ rate·t·cells`); all ops deterministic
    and CPU/GPU parity-checked. v9 geometry invariants: every shape kind renders differently from the bare scene
    and is deterministic; CSG subtract changes the box render; shape bounding sphere covers union of shape bounds;
-   geometry is occluded by nearer terrain/water/objects and vice versa; CPU/GPU parity on 10-shape seed.
+   geometry is occluded by nearer terrain/water/objects and vice versa; CPU/GPU parity on 10-shape seed. v10
+   slice 3 invariants: cave cavity removes terrain at its location and shows dark cave wall; forest canopy, lava
+   emission and eruption plume each change the rendered image; all deterministic and CPU/GPU parity-checked.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 9`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 10`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
@@ -101,10 +110,12 @@ rather than rewriting it into a larger framework.
    per-op strict fields; rejected as unknown field in v1–v7); v9 adds `world.geometry` array (≤12 shapes:
    `geom.sphere|ellipsoid|box|prism|pyramid|polygon|torus|capsule|hyperboloid|tetrahedron|octahedron|dodecahedron|icosahedron`
    with `combine` union/subtract/intersect, center and kind-specific fields; first shape must be union; rejected
-   in v1–v8). Legacy v1 loads with `samples = 1`; legacy v1–v8 load with defaults/empty lists and canonical
-   v1–v8 omit newer sections so old ids survive. Old-version seeds containing newer fields are rejected. Any
-   incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not silently accept
-   unknown fields.
+   in v1–v8); v10 adds world op kinds 7..10: `terrain.cave`, `flora.forest`, `material.lava`,
+   `weather.eruption` (strict
+   per-op fields; rejected in v1–v9). Legacy v1 loads with `samples = 1`; legacy v1–v9 load with defaults/empty
+   lists and canonical v1–v9 omit newer sections so old ids survive. Old-version seeds containing newer fields are
+   rejected. Any incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not
+   silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
    optimization code talk to backends through `runtime::Session` / `RenderOptions` / `RenderReport`. The GPU
    renderer is headless-capable (`Device::init(nullptr, ...)`).
@@ -161,12 +172,12 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
 `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
-`aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no Vulkan device exists). Add tests
-for new core logic, seed rules, synthesis operations, physics invariants (flat equilibrium, mass conservation,
-CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency. `backend-check` accepts an optional
-third argument: simulation time (shallow uses 1.0, currents/optics/world/geometry use 3.0). Video export is not
-in CTest because it needs external `ffmpeg`; verify manually with a short clip (e.g. `--seconds 1 --fps 10
---width 320 --height 180 --samples 1`).
+`backend-cpu-gpu-volcano`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
+equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
+`backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/
+geometry/volcano use 3.0). Video export is not in CTest because it needs external `ffmpeg`; verify manually with
+a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 
 ## Architecture map
 
@@ -179,7 +190,7 @@ in CTest because it needs external `ffmpeg`; verify manually with a short clip (
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
 | `src/cli/` | command parsing, reports, optional `preview` loop |
-| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
+| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `landscape_next.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
 Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 384 B), binding 1
@@ -190,7 +201,8 @@ storage buffer (`StructuredBuffer<WorldOp>`, 16 × 48 B v8 ops, `SEEDLAB_WORLD` 
 buffer (`StructuredBuffer<GeomShape>`, 12 × 64 B v9 shapes, `SEEDLAB_GEOMETRY` variant only), per-pixel
 loop of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged before tone mapping, optional
 copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). `GpuRenderer`
-loads all three `landscape*.main.spv` variants and chooses legacy / world (v8) / geometry (v9+) per seed version.
+loads all four `landscape*.main.spv` variants and chooses legacy / world (v8) / geometry (v9) / next (v10+) per
+seed version.
 Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
@@ -253,9 +265,12 @@ state to `floor(time/dt)` on every call (reference; slower).
   overlay (hash cell particles in display space) and a uniform rain mass source in shallow water. v9 adds
   declarative SDF/CSG geometry primitives (sphere, ellipsoid, box, n-gonal prism/pyramid/polygon plate, torus,
   capsule, hyperboloid, tetrahedron/octahedron/dodecahedron/icosahedron, sequential union/subtract/intersect)
-  ray-marched per pixel into the scene with simple lit shading. Still no nonlinear advection, wet/dry, bottom
-  topography, caves, flow-solved rivers, forests, lava/eruption, arbitrary shape rotations/scales, mesh CSG or
-  physics on geometry, caustics, underwater multiple scattering or total internal reflection. Legacy flat water has no
+  ray-marched per pixel into the scene with simple lit shading. v10 adds slice 3 world ops: ellipsoid cave
+  cavity carved through the terrain heightfield (ray enters through removed terrain and hits dark cave wall),
+  procedural forest canopy albedo material, emissive animated lava disk and analytic eruption smoke/glow plume.
+  Still no nonlinear advection, wet/dry, bottom topography, full 3D cave/voxel volumes, per-tree instancing,
+  flood/flow-solved rivers, fire spread/ash particles, lava flow simulation, arbitrary shape rotations/scales,
+  mesh CSG or physics on geometry, caustics, underwater multiple scattering or total internal reflection. Legacy flat water has no
   conservation tracking; spectral water is pure f(t). No volumetric/thermodynamic simulation; video export
   needs external `ffmpeg` with libx264 and no audio.
 - CPU reference is much slower than GPU (landscape 4-sample 720p ~122×; coast 2-sample 720p is heavier per pixel

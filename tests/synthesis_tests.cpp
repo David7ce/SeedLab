@@ -792,6 +792,104 @@ void testGeometry() {
     CHECK(runtime::renderCpu(csg, options).image.rgba != boxImage.image.rgba);
 }
 
+void testNextSlice3() {
+    using namespace seedlab;
+    const seed::LoadResult loaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "volcano.seed.json");
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& volcano = *loaded.seed;
+    CHECK(volcano.version == 10);
+    CHECK(volcano.world.operations.size() == 10);
+    const auto scene = synthesis::compileScene(volcano, 64, 36, 0.0f);
+    const auto uniforms = synthesis::makeUniforms(volcano, scene, 64, 36, 1);
+    CHECK(uniforms.worldA[0] == static_cast<float>(volcano.world.operations.size()));
+
+    // Base: v10 seed with only v8 ops (no cave/forest/lava/eruption), no objects/optics/clouds.
+    seed::Seed base = volcano;
+    base.world.operations.erase(
+        std::remove_if(base.world.operations.begin(), base.world.operations.end(),
+                       [](const seed::WorldOp& op) { return static_cast<std::uint32_t>(op.kind) >= 7u; }),
+        base.world.operations.end());
+    base.world.geometry.clear();
+    base.objects.clear();
+    base.water.optics.enabled = false;
+    base.water.shallow.initialAmplitude = 0.0f;
+    base.clouds.enabled = false;
+
+    runtime::RenderOptions options;
+    options.width = 96;
+    options.height = 54;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.0f;
+    const auto bare = runtime::renderCpu(base, options);
+
+    // Full seed render is deterministic and differs from base.
+    const auto full = runtime::renderCpu(volcano, options);
+    CHECK(full.image.rgba == runtime::renderCpu(volcano, options).image.rgba);
+    CHECK(full.image.rgba != bare.image.rgba);
+
+    // Cave: ellipsoid cavity centered on the volcano surface removes terrain and shows cave wall.
+    {
+        seed::Seed v = base;
+        seed::WorldOp op;
+        op.kind = seed::WorldOpKind::TerrainCave;
+        op.centerX = 112.0f;
+        op.centerZ = -35.0f;
+        op.centerY = synthesis::terrainHeight(base, 112.0f, -35.0f) - 6.0f;
+        op.radiusX = 25.0f;
+        op.radiusY = 22.0f;
+        op.radiusZ = 25.0f;
+        v.world.operations.push_back(op);
+        CHECK(runtime::renderCpu(v, options).image.rgba != bare.image.rgba);
+    }
+    // Forest canopy material.
+    {
+        seed::Seed v = base;
+        seed::WorldOp op;
+        op.kind = seed::WorldOpKind::FloraForest;
+        op.centerX = 112.0f;
+        op.centerZ = -35.0f;
+        op.radius = 60.0f;
+        op.density = 0.7f;
+        op.minHeight = 17.0f;
+        op.maxHeight = 100.0f;
+        op.canopyScale = 0.5f;
+        op.blend = 0.9f;
+        v.world.operations.push_back(op);
+        CHECK(runtime::renderCpu(v, options).image.rgba != bare.image.rgba);
+    }
+    // Emissive lava pool.
+    {
+        seed::Seed v = base;
+        seed::WorldOp op;
+        op.kind = seed::WorldOpKind::MaterialLava;
+        op.centerX = 112.0f;
+        op.centerZ = -35.0f;
+        op.radius = 25.0f;
+        op.innerRadius = 10.0f;
+        op.intensity = 2.0f;
+        v.world.operations.push_back(op);
+        CHECK(runtime::renderCpu(v, options).image.rgba != bare.image.rgba);
+    }
+    // Eruption plume.
+    {
+        seed::Seed v = base;
+        seed::WorldOp op;
+        op.kind = seed::WorldOpKind::WeatherEruption;
+        op.centerX = 60.0f;
+        op.centerZ = -20.0f;
+        op.centerY = 24.0f;
+        op.radius = 8.0f;
+        op.height = 55.0f;
+        op.intensity = 0.9f;
+        v.world.operations.push_back(op);
+        CHECK(runtime::renderCpu(v, options).image.rgba != bare.image.rgba);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -814,6 +912,7 @@ int main() {
     testWaterOptics();
     testWorldOps();
     testGeometry();
+    testNextSlice3();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

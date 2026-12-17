@@ -8,7 +8,7 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v9**; v1–v8 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v10**; v1–v9 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
@@ -18,7 +18,9 @@ measurable foundation, not an editor, game engine or content generator:
   refraction of the seabed view, Schlick Fresnel)**, **declarative world operations (v8: valley/river carve,
   volcano cone/crater, snow/glacier materials, dense/dark clouds, rain/hail/snow overlay + rain water source)**,
   **SDF/CSG geometry (v9: spheres/ellipsoids, boxes, n-gonal prisms/pyramids/polygon plates, torus, capsule,
-  hyperboloid, platonic solids, union/subtract/intersect)**, procedural clouds and ecosystem palettes.
+  hyperboloid, platonic solids, union/subtract/intersect)**, **slice 3 world ops (v10: local 3D ellipsoid cave
+  cavities, forest canopy material, emissive animated lava, eruption plume)**, procedural clouds and ecosystem
+  palettes.
 - Temporal evolution: deterministic camera orbit sway, animated water ripples, drifting clouds and a fixed-step
   stateful shallow-water solver driven by simulation time `t` (`--time`; state replayed/advanced deterministically).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
@@ -98,6 +100,7 @@ build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
 build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
 build\seedlab.exe render seeds\geometry.seed.json --time 3 --output geometry.png
+build\seedlab.exe render seeds\volcano.seed.json --time 3 --output volcano.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
@@ -110,6 +113,7 @@ build\seedlab.exe benchmark seeds\currents.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\optics.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\geometry.seed.json --warmup 10 --frames 30
+build\seedlab.exe benchmark seeds\volcano.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\coast.seed.json --samples 1 --warmup 5 --frames 30 --json build\bench.json
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 --height 360 --frames 3
 
@@ -135,6 +139,11 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
+- [`seeds/volcano.seed.json`](seeds/volcano.seed.json) — **v10 slice 3**: volcanic coast with local 3D cave
+  cavity (`terrain.cave`), forest canopy (`flora.forest`), emissive animated lava (`material.lava`), eruption
+  plume (`weather.eruption`), valley/river, volcano, snow/glacier, dark clouds, charged objects and water optics.
+  Seed id `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7`; rendered still `volcano.png` at
+  `t=3 s` hash `18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b`.
 - [`seeds/geometry.seed.json`](seeds/geometry.seed.json) — **v9 SDF/CSG geometry**: the world scene plus 10 shapes
   (sphere, box minus sphere, hexagonal prism, pentagonal pyramid, pentagon plate, ellipsoid, hyperboloid, torus,
   icosahedron) sphere-traced/CSG-combined and shaded with the scene. Seed id
@@ -209,10 +218,11 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   MAE 0.0302/255, RMSE 0.1739/255, PSNR 63.33 dB; optics v7 at `t = 3 s` (90 steps, water optics on): MAE
   0.0316/255, RMSE 0.1778/255, PSNR 63.13 dB; world v8 at `t = 3 s` (90 steps, world ops + rain + materials +
   water optics): MAE 0.0322/255, RMSE 0.1803/255, PSNR 63.01 dB; geometry v9 at `t = 3 s` (90 steps, 10 SDF/CSG
-  shapes): MAE 0.0323/255, RMSE 0.1798/255, PSNR 63.03 dB. The cross-backend tests (`backend-cpu-gpu-match`,
-  `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-  `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`) enforce MAE ≤ 3/255, PSNR ≥ 28
-  dB. Shallow v5 at 128×72,
+  shapes): MAE 0.0323/255, RMSE 0.1798/255, PSNR 63.03 dB; volcano v10 at `t = 3 s` (90 steps, cave/forest/lava/
+  eruption + world/optics): MAE 0.0317/255, RMSE 0.1780/255, PSNR 63.12 dB. The cross-backend tests
+  (`backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
+  `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
+  `backend-cpu-gpu-volcano`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB. Shallow v5 at 128×72,
   `t = 1 s` (30 steps of stateful simulation): MAE 0.0290/255, RMSE 0.1704/255, PSNR 63.50 dB, GPU deterministic.
 - Seed format v4 adds `water.model` plus `water.spectral` (waves, amplitude, wavelength range, wind, spread,
   depth) for the spectral ocean; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain, center, dt,
@@ -222,8 +232,9 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   IOR, Fresnel F0); v8 adds `world.operations` (ordered declarative ops: `terrain.valley`, `hydrology.river`,
   `terrain.volcano`, `material.snow`, `material.glacier`, `weather.clouds`, `weather.precipitation`, max 16);
   v9 adds `world.geometry` (max 12 shapes: sphere/ellipsoid/box/prism/pyramid/polygon/torus/capsule/hyperboloid
-  and tetrahedron/octahedron/dodecahedron/icosahedron, with combine union/subtract/intersect). The flat model is
-  unchanged; `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants. v1–v8 seeds load
+  and tetrahedron/octahedron/dodecahedron/icosahedron, with combine union/subtract/intersect); v10 extends
+  `world.operations` with `terrain.cave`, `flora.forest`, `material.lava`, `weather.eruption`. The flat model is
+  unchanged; `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants. v1–v9 seeds load
   unchanged and keep their canonical bytes/ids and pixels.
 - AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
   PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
@@ -232,6 +243,7 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 
 | Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
+| Volcano v10, 1280x720, 2 samples, t=0 (30 frames) | 29.40 ms | 29.17 ms | 30.12 ms | 31.35 MPix/s | 11.4 MiB |
 | Geometry v9, 1280x720, 2 samples, t=0 (30 frames) | 32.96 ms | 32.69 ms | 34.34 ms | 27.96 MPix/s | 10.8 MiB |
 | World v8, 1280x720, 2 samples, t=0 (30 frames) | 26.25 ms | 26.02 ms | 26.86 ms | 35.11 MPix/s | 10.3 MiB |
 | Optics v7, 1280x720, 2 samples, t=0 (30 frames) | 19.29 ms | 18.88 ms | 21.64 ms | 47.77 MPix/s | 11.7 MiB |
@@ -251,6 +263,7 @@ Full methodology, memory figures, backend agreement, experiment results and opti
 ## Project layout
 
 ```
+seeds/volcano.seed.json        v10 sample: slice 3 (cave, forest, lava, eruption) + world/optics
 seeds/geometry.seed.json       v9 sample: world scene + SDF/CSG geometry primitives (10 shapes)
 seeds/world.seed.json          v8 sample: currents + world operations (valley/river, volcano, snow/glacier, clouds, rain)
 seeds/optics.seed.json         v7 sample: currents + water optics (Beer-Lambert, Snell refraction, Fresnel)
@@ -260,11 +273,11 @@ seeds/swell.seed.json           v4 sample: coast + spectral ocean (sum of waves,
 seeds/coast.seed.json           v3 sample: coast mountains, flat ocean, clouds, animation, auto ecosystem
 seeds/landscape.seed.json       v2 sample legacy: alpine lake, 4 AA samples
 shaders/common.slang            shared Globals layout (384 B) + GeomShape/WorldOp/SimObject/SimCell/Wave
-shaders/landscape.slang         GPU compute shader (legacy, SEEDLAB_WORLD and SEEDLAB_GEOMETRY variants)
+shaders/landscape.slang         GPU compute shader (legacy, SEEDLAB_WORLD, SEEDLAB_GEOMETRY, SEEDLAB_NEXT variants)
 shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash + rain source)
 shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator (v1..v9), canonical JSON, seed id
+src/seed/                       seed structs, strict loader/validator (v1..v10), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
@@ -287,10 +300,13 @@ experiments/run/                generated example experiment (ignored by git)
   view, Schlick Fresnel and depth-tinted colour; no caustics, underwater multiple scattering or total internal
   reflection yet. v8 world operations are a first vertical slice: valley/river height carve with wet river bed,
   volcano cone/crater, snow/glacier albedo caps, cloud overrides/darkness, screen-space rain/hail/snow overlay and
-  a uniform rain source in shallow water; v9 adds SDF/CSG geometry shapes ray-marched into the scene (no
-  mesh pipeline, textures, arbitrary rotations/transforms, triangles-mesh CSG or physics on the shapes yet).
-  Caves, flow-solved rivers, forests, lava/eruption and nonlinear/wet-dry shallow water are later slices.
-  Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
+  a uniform rain source in shallow water; v9 adds SDF/CSG geometry shapes ray-marched into the scene; v10 adds
+  slice 3: ellipsoid cave cavity carving through terrain (cave walls dark, no full voxel cave system), procedural
+  forest canopy material (no per-tree geometry/instancing yet), emissive animated lava disk and analytic eruption
+  plume (no fluid/thermal simulation, no ash/ember particles or fire spread). No mesh pipeline, textures,
+  arbitrary rotations/transforms, triangles-mesh CSG, physics on geometry, caustics, underwater multiple
+  scattering or total internal reflection yet. Flow-solved rivers, flood/wet-dry and nonlinear shallow water are
+  later slices. Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
   AA accumulation (spatial AA only). The fixed landscape v2 seed remains static by design.
 - Spatial AA costs nearly linearly with sample count (~4× at 4 samples at 720p); grazing silhouettes can still
   show crest skipping within a single sample.
@@ -302,7 +318,7 @@ experiments/run/                generated example experiment (ignored by git)
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
 - The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
   fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
-- The seed format is readable JSON (v9); it is versioned and backward-compatible for v1–v8 but not compact.
+- The seed format is readable JSON (v10); it is versioned and backward-compatible for v1–v9 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 

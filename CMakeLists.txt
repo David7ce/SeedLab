@@ -98,6 +98,7 @@ endfunction()
 add_shader_source(landscape.slang landscape.main main)
 add_shader_source(landscape.slang landscape_world.main main -DSEEDLAB_WORLD=1)
 add_shader_source(landscape.slang landscape_geo.main main -DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1)
+add_shader_source(landscape.slang landscape_next.main main -DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1)
 add_shader_source(shallow.slang shallow.simulate simulate)
 add_shader_source(objects.slang objects.simulate simulate)
 add_custom_target(shaders ALL DEPENDS ${SPIRV_FILES}
@@ -139,6 +140,8 @@ add_test(NAME backend-cpu-gpu-world COMMAND backend-check "${PROJECT_SOURCE_DIR}
 set_tests_properties(backend-cpu-gpu-world PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-geometry COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/geometry.seed.json" "3.0")
 set_tests_properties(backend-cpu-gpu-geometry PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-volcano COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/volcano.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-volcano PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

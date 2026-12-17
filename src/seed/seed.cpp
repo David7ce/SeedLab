@@ -513,6 +513,49 @@ LoadResult loadSeedString(std::string_view text) {
                             readNumber(item, "rate", path, result.errors, op.rate);
                             readNumber(item, "slant", path, result.errors, op.slant);
                             readNumber(item, "speed", path, result.errors, op.fallSpeed);
+                        } else if (s.version >= 10 && opName == "terrain.cave") {
+                            op.kind = WorldOpKind::TerrainCave;
+                            checkKeys(item, {"op", "center_x", "center_y", "center_z", "radius_x", "radius_y",
+                                             "radius_z"},
+                                      path, result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "center_y", path, result.errors, op.centerY);
+                            readNumber(item, "center_z", path, result.errors, op.centerZ);
+                            readNumber(item, "radius_x", path, result.errors, op.radiusX);
+                            readNumber(item, "radius_y", path, result.errors, op.radiusY);
+                            readNumber(item, "radius_z", path, result.errors, op.radiusZ);
+                        } else if (s.version >= 10 && opName == "flora.forest") {
+                            op.kind = WorldOpKind::FloraForest;
+                            checkKeys(item, {"op", "center_x", "center_z", "radius", "density", "min_height",
+                                             "max_height", "scale", "blend"},
+                                      path, result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "center_z", path, result.errors, op.centerZ);
+                            readNumber(item, "radius", path, result.errors, op.radius);
+                            readNumber(item, "density", path, result.errors, op.density);
+                            readNumber(item, "min_height", path, result.errors, op.minHeight);
+                            readNumber(item, "max_height", path, result.errors, op.maxHeight);
+                            readNumber(item, "scale", path, result.errors, op.canopyScale);
+                            readNumber(item, "blend", path, result.errors, op.blend);
+                        } else if (s.version >= 10 && opName == "material.lava") {
+                            op.kind = WorldOpKind::MaterialLava;
+                            checkKeys(item, {"op", "center_x", "center_z", "radius", "inner_radius", "intensity"},
+                                      path, result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "center_z", path, result.errors, op.centerZ);
+                            readNumber(item, "radius", path, result.errors, op.radius);
+                            readNumber(item, "inner_radius", path, result.errors, op.innerRadius);
+                            readNumber(item, "intensity", path, result.errors, op.intensity);
+                        } else if (s.version >= 10 && opName == "weather.eruption") {
+                            op.kind = WorldOpKind::WeatherEruption;
+                            checkKeys(item, {"op", "center_x", "center_z", "base_y", "radius", "height", "intensity"},
+                                      path, result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "center_z", path, result.errors, op.centerZ);
+                            readNumber(item, "base_y", path, result.errors, op.centerY);
+                            readNumber(item, "radius", path, result.errors, op.radius);
+                            readNumber(item, "height", path, result.errors, op.height);
+                            readNumber(item, "intensity", path, result.errors, op.intensity);
                         } else {
                             result.errors.push_back("'" + path + ".op' unknown world operation '" + opName + "'");
                             continue;
@@ -839,6 +882,43 @@ ValidationResult validateSeed(const Seed& s) {
                     checkRange(op.slant, path + ".slant", -2.0f, 2.0f, errors);
                     checkRange(op.fallSpeed, path + ".speed", 1.0f, 2000.0f, errors);
                     break;
+                case WorldOpKind::TerrainCave:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerY, path + ".center_y", -500.0f, 5000.0f, errors);
+                    checkRange(op.centerZ, path + ".center_z", -5000.0f, 5000.0f, errors);
+                    checkRange(op.radiusX, path + ".radius_x", 0.5f, 500.0f, errors);
+                    checkRange(op.radiusY, path + ".radius_y", 0.5f, 500.0f, errors);
+                    checkRange(op.radiusZ, path + ".radius_z", 0.5f, 500.0f, errors);
+                    break;
+                case WorldOpKind::FloraForest:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerZ, path + ".center_z", -5000.0f, 5000.0f, errors);
+                    checkRange(op.radius, path + ".radius", 1.0f, 2000.0f, errors);
+                    checkRange(op.density, path + ".density", 0.0f, 1.0f, errors);
+                    checkRange(op.minHeight, path + ".min_height", -500.0f, 2000.0f, errors);
+                    checkRange(op.maxHeight, path + ".max_height", -500.0f, 2000.0f, errors);
+                    if (op.maxHeight < op.minHeight)
+                        errors.push_back("'" + path + ".max_height' must be >= min_height");
+                    checkRange(op.canopyScale, path + ".scale", 0.02f, 5.0f, errors);
+                    checkRange(op.blend, path + ".blend", 0.0f, 1.0f, errors);
+                    break;
+                case WorldOpKind::MaterialLava:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerZ, path + ".center_z", -5000.0f, 5000.0f, errors);
+                    checkRange(op.radius, path + ".radius", 1.0f, 1000.0f, errors);
+                    checkRange(op.innerRadius, path + ".inner_radius", 0.0f, 1000.0f, errors);
+                    if (op.innerRadius > op.radius)
+                        errors.push_back("'" + path + ".inner_radius' must be <= radius");
+                    checkRange(op.intensity, path + ".intensity", 0.0f, 5.0f, errors);
+                    break;
+                case WorldOpKind::WeatherEruption:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerZ, path + ".center_z", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerY, path + ".base_y", -500.0f, 2000.0f, errors);
+                    checkRange(op.radius, path + ".radius", 0.5f, 500.0f, errors);
+                    checkRange(op.height, path + ".height", 1.0f, 1000.0f, errors);
+                    checkRange(op.intensity, path + ".intensity", 0.0f, 1.0f, errors);
+                    break;
             }
         }
     }
@@ -1093,6 +1173,39 @@ std::string canonicalJson(const Seed& s) {
                            ",\"speed\":" + core::formatFloat(op.fallSpeed) + "}";
                     break;
                 }
+                case WorldOpKind::TerrainCave:
+                    out += "{\"op\":\"terrain.cave\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"center_y\":" + core::formatFloat(op.centerY) +
+                           ",\"center_z\":" + core::formatFloat(op.centerZ) +
+                           ",\"radius_x\":" + core::formatFloat(op.radiusX) +
+                           ",\"radius_y\":" + core::formatFloat(op.radiusY) +
+                           ",\"radius_z\":" + core::formatFloat(op.radiusZ) + "}";
+                    break;
+                case WorldOpKind::FloraForest:
+                    out += "{\"op\":\"flora.forest\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"center_z\":" + core::formatFloat(op.centerZ) +
+                           ",\"radius\":" + core::formatFloat(op.radius) +
+                           ",\"density\":" + core::formatFloat(op.density) +
+                           ",\"min_height\":" + core::formatFloat(op.minHeight) +
+                           ",\"max_height\":" + core::formatFloat(op.maxHeight) +
+                           ",\"scale\":" + core::formatFloat(op.canopyScale) +
+                           ",\"blend\":" + core::formatFloat(op.blend) + "}";
+                    break;
+                case WorldOpKind::MaterialLava:
+                    out += "{\"op\":\"material.lava\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"center_z\":" + core::formatFloat(op.centerZ) +
+                           ",\"radius\":" + core::formatFloat(op.radius) +
+                           ",\"inner_radius\":" + core::formatFloat(op.innerRadius) +
+                           ",\"intensity\":" + core::formatFloat(op.intensity) + "}";
+                    break;
+                case WorldOpKind::WeatherEruption:
+                    out += "{\"op\":\"weather.eruption\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"center_z\":" + core::formatFloat(op.centerZ) +
+                           ",\"base_y\":" + core::formatFloat(op.centerY) +
+                           ",\"radius\":" + core::formatFloat(op.radius) +
+                           ",\"height\":" + core::formatFloat(op.height) +
+                           ",\"intensity\":" + core::formatFloat(op.intensity) + "}";
+                    break;
             }
         }
         out += "]";

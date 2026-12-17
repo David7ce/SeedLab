@@ -98,9 +98,15 @@ Fases:
       normales por diferencias centrales, sombreado Lambert+sombra+rim; tercer shader `landscape_geo.main.spv`
       (`-DSEEDLAB_GEOMETRY=1`); binding 6 `GeomShape`; uniforms 384 B; invariantes de 13 formas y CSG; CPU/GPU a
       t=3 s PSNR 63.03 dB; benchmark 32.96 ms wall / 27.96 MPix/s; seed `geometry.seed.json`; hashes v1–v8 intactos.
-- [ ] **Slice 3 - Cueva/volumen local, bosque/impostores, lava/erupción y acoplamientos de fases:** cuevas con
-      SDF 3D local, vegetación por densidad + instancias LOD, lava/fuego/erupción, temperatura/fases agua-nieve-hielo,
-      lluvia→shallow con impactos, hidrología de flujo; solo con operación concreta, invariantes y benchmark.
+- [x] **Slice 3 (núcleo v10): cueva local 3D, bosque/copa, lava y erupción:** `terrain.cave` (cavidad elipsoidal
+      que elimina el terreno y muestra pared oscura con reflexión/rim), `flora.forest` (copa procedural por
+      valueNoise), `material.lava` (disco emisivo animado), `weather.eruption` (penacho elipsoidal analítico con
+      glow); cuarta variante `landscape_next.main.spv` (`-DSEEDLAB_NEXT=1`); invariantes y CPU/GPU a t=3 s PSNR
+      63.12 dB; benchmark 29.40 ms wall / 31.35 MPix/s; seed `volcano.seed.json`; hashes v1–v9 intactos.
+- [ ] **Slice 3b - Ampliaciones:** cuevas multi-cavidad/túneles y volúmenes 3D, instancias de árboles con
+      impostores/sombra, flujo de lava y partículas de erupción/ceniza, propagación de fuego, fases agua-nieve-hielo
+      (temperatura/congelación/derretimiento), lluvia con impactos en shallow, ríos por flujo; rotaciones/transformaciones
+      y árboles CSG en geometría; solo con invariantes y benchmark.
 
 Regla de diseño: los modelos con estado (PDE/partículas) deben reproducirse con `seed + dt fijo + pasos +
 condiciones iniciales/frontera`; el `preview` no debe usar `dt` variable del reloj de pared para simulación con

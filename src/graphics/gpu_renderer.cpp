@@ -235,6 +235,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
             computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_world.main.spv", "main");
         geometryPipeline_ =
             computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_geo.main.spv", "main");
+        nextPipeline_ = computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_next.main.spv", "main");
         simPipeline_ = computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/shallow.simulate.spv", "simulate");
         objectPipeline_ =
             computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/objects.simulate.spv", "simulate");
@@ -493,6 +494,43 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
                 dst.b[0] = op.slant;
                 dst.b[1] = op.fallSpeed;
                 break;
+            case seed::WorldOpKind::TerrainCave:
+                dst.a[0] = 7.0f;
+                dst.a[1] = op.centerX;
+                dst.a[2] = op.centerY;
+                dst.a[3] = op.centerZ;
+                dst.b[0] = op.radiusX;
+                dst.b[1] = op.radiusY;
+                dst.b[2] = op.radiusZ;
+                break;
+            case seed::WorldOpKind::FloraForest:
+                dst.a[0] = 8.0f;
+                dst.a[1] = op.centerX;
+                dst.a[2] = op.centerZ;
+                dst.a[3] = op.radius;
+                dst.b[0] = op.density;
+                dst.b[1] = op.minHeight;
+                dst.b[2] = op.maxHeight;
+                dst.b[3] = op.canopyScale;
+                dst.c[0] = op.blend;
+                break;
+            case seed::WorldOpKind::MaterialLava:
+                dst.a[0] = 9.0f;
+                dst.a[1] = op.centerX;
+                dst.a[2] = op.centerZ;
+                dst.a[3] = op.radius;
+                dst.b[0] = op.innerRadius;
+                dst.b[1] = op.intensity;
+                break;
+            case seed::WorldOpKind::WeatherEruption:
+                dst.a[0] = 10.0f;
+                dst.a[1] = op.centerX;
+                dst.a[2] = op.centerZ;
+                dst.a[3] = op.centerY;
+                dst.b[0] = op.radius;
+                dst.b[1] = op.height;
+                dst.b[2] = op.intensity;
+                break;
         }
     }
     std::memcpy(worldOpsBuffer_.mapped, worldGpu.data(), WORLD_OPS_BYTES);
@@ -635,8 +673,9 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
         barrier(commandBuffer_);
 
     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE,
-                      seed.version >= 9 ? geometryPipeline_
-                                        : (seed.version >= 8 ? worldPipeline_ : pipeline_));
+                      seed.version >= 10 ? nextPipeline_
+                                         : (seed.version >= 9 ? geometryPipeline_
+                                                              : (seed.version >= 8 ? worldPipeline_ : pipeline_)));
     vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0,
                             nullptr);
     const std::uint32_t groupsX = (width + 7u) / 8u;
@@ -716,6 +755,8 @@ void GpuRenderer::destroy() {
         vkDestroyPipeline(device_->handle, worldPipeline_, nullptr);
     if (geometryPipeline_)
         vkDestroyPipeline(device_->handle, geometryPipeline_, nullptr);
+    if (nextPipeline_)
+        vkDestroyPipeline(device_->handle, nextPipeline_, nullptr);
     if (queryPool_)
         vkDestroyQueryPool(device_->handle, queryPool_, nullptr);
     if (fence_)
@@ -739,6 +780,7 @@ void GpuRenderer::destroy() {
     objectPipeline_ = VK_NULL_HANDLE;
     worldPipeline_ = VK_NULL_HANDLE;
     geometryPipeline_ = VK_NULL_HANDLE;
+    nextPipeline_ = VK_NULL_HANDLE;
     queryPool_ = VK_NULL_HANDLE;
     fence_ = VK_NULL_HANDLE;
     commandPool_ = VK_NULL_HANDLE;

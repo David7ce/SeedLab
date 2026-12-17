@@ -84,6 +84,7 @@ private:
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
     VkPipeline worldPipeline_ = VK_NULL_HANDLE;
     VkPipeline geometryPipeline_ = VK_NULL_HANDLE;
+    VkPipeline nextPipeline_ = VK_NULL_HANDLE;
     std::uint32_t simGrid_ = 0;
     std::string simKey_;
     long long simSteps_ = 0;

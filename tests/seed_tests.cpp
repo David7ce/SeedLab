@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 9);
-    CHECK(seed::LEGACY_VERSION == 8);
+    CHECK(seed::VERSION == 10);
+    CHECK(seed::LEGACY_VERSION == 9);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":10"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":11"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":10"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":11"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":10"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":11"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -505,7 +505,7 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":10"));
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":11"));
             expectInvalid("v10-unsupported", text, "version");
         }
     }
@@ -518,7 +518,6 @@ int main() {
     if (world.ok()) {
         const seed::Seed& w = *world.seed;
         CHECK(w.version == 8);
-        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.world.operations.size() == 7);
         CHECK(w.objects.size() == 3);
         CHECK(w.water.optics.enabled);
@@ -572,7 +571,7 @@ int main() {
         }
         {
             std::string text = worldCanonical;
-            CHECK(replaceOnce(text, "\"version\":8", "\"version\":10"));
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":11"));
             expectInvalid("world-v10", text, "version");
         }
     }
@@ -585,7 +584,6 @@ int main() {
     if (geometryLoaded.ok()) {
         const seed::Seed& w = *geometryLoaded.seed;
         CHECK(w.version == 9);
-        CHECK(w.version == seed::VERSION);
         CHECK(w.world.geometry.size() == 10);
         CHECK(w.world.operations.size() == 6);
         CHECK(w.world.geometry[2].combine == seed::GeomCombine::Subtract);
@@ -640,8 +638,75 @@ int main() {
         }
         {
             std::string text = geometryCanonical;
-            CHECK(replaceOnce(text, "\"version\":9", "\"version\":10"));
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":11"));
             expectInvalid("geometry-v10", text, "version");
+        }
+    }
+
+    // Version 10: slice 3 world ops (cave, forest canopy, lava, eruption).
+    const std::filesystem::path volcanoPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "volcano.seed.json";
+    const seed::LoadResult volcano = seed::loadSeedFile(volcanoPath);
+    CHECK(volcano.ok());
+    if (volcano.ok()) {
+        const seed::Seed& w = *volcano.seed;
+        CHECK(w.version == 10);
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.world.operations.size() == 10);
+        CHECK(w.world.geometry.empty());
+        const std::string volcanoId = seed::seedId(w);
+        CHECK(isHex64(volcanoId));
+        const std::string volcanoCanonical = seed::canonicalJson(w);
+        CHECK(volcanoCanonical.find("\"op\":\"terrain.cave\"") != std::string::npos);
+        CHECK(volcanoCanonical.find("\"op\":\"flora.forest\"") != std::string::npos);
+        CHECK(volcanoCanonical.find("\"op\":\"material.lava\"") != std::string::npos);
+        CHECK(volcanoCanonical.find("\"op\":\"weather.eruption\"") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(volcanoCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == volcanoId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == volcanoId);
+
+        {
+            // Legacy v9 geometry seed keeps its id and has no v10 ops.
+            if (geometryLoaded.ok()) {
+                CHECK(seed::seedId(*geometryLoaded.seed) ==
+                      "aaef2919d38362dd026176cf9a558647e914539e2bbe60cdeeff95baf927e735");
+            }
+        }
+        {
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"radius_x\":9", "\"radius_x\":0"));
+            expectInvalid("cave-radius", text, "radius_x");
+        }
+        {
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"min_height\":17,\"max_height\":34", "\"min_height\":34,\"max_height\":17"));
+            expectInvalid("forest-band", text, "max_height");
+        }
+        {
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"radius\":14,\"inner_radius\":5", "\"radius\":14,\"inner_radius\":20"));
+            expectInvalid("lava-inner", text, "inner_radius");
+        }
+        {
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"height\":42,\"intensity\":0.8", "\"height\":42,\"intensity\":1.8"));
+            expectInvalid("eruption-intensity", text, "intensity");
+        }
+        {
+            // v9 seeds must reject v10 operation names.
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"version\":10", "\"version\":9"));
+            expectInvalid("v9-v10-ops", text, "unknown world operation");
+        }
+        {
+            std::string text = volcanoCanonical;
+            CHECK(replaceOnce(text, "\"version\":10", "\"version\":11"));
+            expectInvalid("volcano-v11", text, "version");
         }
     }
 

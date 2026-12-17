@@ -338,6 +338,53 @@ Vec3 shadeObject(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, 
     return color;
 }
 
+void applyNextMaterials(const seed::Seed& s, const CompiledScene& cs, Vec3& albedo, Vec3 p, Vec3 n, Vec3& emission) {
+    if (s.version < 10)
+        return;
+    (void)n;
+    for (const seed::WorldOp& op : s.world.operations) {
+        if (op.kind == seed::WorldOpKind::FloraForest) {
+            const float dx = p.x - op.centerX;
+            const float dz = p.z - op.centerZ;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            if (dist >= op.radius)
+                continue;
+            const float region = 1.0f - core::smoothstep(0.82f, 1.0f, dist / op.radius);
+            const float span = op.maxHeight - op.minHeight;
+            const float fade = std::max(0.5f, std::min(4.0f, span * 0.25f));
+            const float altitude = core::smoothstep(op.minHeight, op.minHeight + fade, p.y) *
+                                   (1.0f - core::smoothstep(op.maxHeight - fade, op.maxHeight, p.y));
+            const float n1 = valueNoise(p.x * op.canopyScale, p.z * op.canopyScale, s.seed + 331u);
+            const float n2 = valueNoise(p.x * op.canopyScale * 2.1f + 7.3f, p.z * op.canopyScale * 2.1f - 3.1f,
+                                        s.seed + 337u);
+            const float crown = n1 * 0.65f + n2 * 0.35f;
+            const float mask = region * altitude *
+                               core::smoothstep(0.34f, 0.62f, crown + (op.density - 0.5f) * 0.5f) * op.blend;
+            const Vec3 canopy = core::mix(Vec3{0.05f, 0.14f, 0.045f}, Vec3{0.14f, 0.30f, 0.09f},
+                                          core::smoothstep(0.35f, 0.75f, crown));
+            albedo = core::mix(albedo, canopy, mask);
+        } else if (op.kind == seed::WorldOpKind::MaterialLava) {
+            const float dx = p.x - op.centerX;
+            const float dz = p.z - op.centerZ;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            if (dist >= op.radius)
+                continue;
+            const float mask = op.innerRadius >= op.radius
+                                   ? 1.0f
+                                   : (1.0f - core::smoothstep(op.innerRadius, op.radius, dist));
+            if (mask <= 0.0f)
+                continue;
+            const float noise = valueNoise(p.x * 0.18f + cs.time * 0.07f, p.z * 0.18f - cs.time * 0.05f, s.seed + 401u);
+            const float heat = mask * op.intensity * core::smoothstep(0.32f, 0.72f, noise);
+            const Vec3 crust{0.10f, 0.075f, 0.065f};
+            albedo = core::mix(albedo, crust, mask * 0.85f);
+            const Vec3 hot = core::mix(Vec3{1.0f, 0.22f, 0.02f}, Vec3{1.0f, 0.68f, 0.16f},
+                                       core::smoothstep(0.55f, 0.85f, noise));
+            emission = emission + hot * (heat * 2.2f);
+        }
+    }
+}
+
 Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
     const Vec3 n = sceneTerrainNormal(s, p.x, p.z, NORMAL_EPSILON);
     const float slope = 1.0f - n.y;
@@ -355,13 +402,16 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
     }
     if (!s.world.operations.empty())
         albedo = applyWorldMaterials(s, albedo, p, n);
+    Vec3 emission{0.0f, 0.0f, 0.0f};
+    if (s.version >= 10)
+        applyNextMaterials(s, cs, albedo, p, n, emission);
 
     const Vec3 sunDir = cs.sunDirection;
     const float ndl = std::max(core::dot(n, sunDir), 0.0f);
     const float visibility = shadowVisibility(s, cs, p, sunDir);
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
-    return albedo * (ambient + direct);
+    return albedo * (ambient + direct) + emission;
 }
 
 bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, int maxSteps, float& tHit);
@@ -1061,6 +1111,147 @@ Vec3 shadeGeometry(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd
     return color;
 }
 
+bool caveContains(const seed::Seed& s, Vec3 p) {
+    if (s.version < 10)
+        return false;
+    for (const seed::WorldOp& op : s.world.operations) {
+        if (op.kind != seed::WorldOpKind::TerrainCave)
+            continue;
+        const float dx = (p.x - op.centerX) / op.radiusX;
+        const float dy = (p.y - op.centerY) / op.radiusY;
+        const float dz = (p.z - op.centerZ) / op.radiusZ;
+        if (dx * dx + dy * dy + dz * dz < 1.0f)
+            return true;
+    }
+    return false;
+}
+
+bool caveExitAt(const seed::Seed& s, Vec3 ro, Vec3 rd, float tInside, float& tExit, Vec3& caveNormal) {
+    float bestT = 0.0f;
+    int bestIndex = -1;
+    for (std::size_t i = 0; i < s.world.operations.size(); ++i) {
+        const seed::WorldOp& op = s.world.operations[i];
+        if (op.kind != seed::WorldOpKind::TerrainCave)
+            continue;
+        const Vec3 pIn = ro + rd * tInside;
+        const float qx = (pIn.x - op.centerX) / op.radiusX;
+        const float qy = (pIn.y - op.centerY) / op.radiusY;
+        const float qz = (pIn.z - op.centerZ) / op.radiusZ;
+        if (qx * qx + qy * qy + qz * qz >= 1.0f)
+            continue;
+        const Vec3 o{(ro.x - op.centerX) / op.radiusX, (ro.y - op.centerY) / op.radiusY,
+                     (ro.z - op.centerZ) / op.radiusZ};
+        const Vec3 d{rd.x / op.radiusX, rd.y / op.radiusY, rd.z / op.radiusZ};
+        const float A = core::dot(d, d);
+        const float B = 2.0f * core::dot(o, d);
+        const float C = core::dot(o, o) - 1.0f;
+        const float disc = B * B - 4.0f * A * C;
+        if (disc < 0.0f)
+            continue;
+        const float tOut = (-B + std::sqrt(disc)) / (2.0f * A);
+        if (tOut > bestT) {
+            bestT = tOut;
+            bestIndex = static_cast<int>(i);
+        }
+    }
+    if (bestIndex < 0)
+        return false;
+    const seed::WorldOp& op = s.world.operations[static_cast<std::size_t>(bestIndex)];
+    const Vec3 pOut = ro + rd * bestT;
+    const Vec3 outward{(pOut.x - op.centerX) / (op.radiusX * op.radiusX),
+                        (pOut.y - op.centerY) / (op.radiusY * op.radiusY),
+                        (pOut.z - op.centerZ) / (op.radiusZ * op.radiusZ)};
+    caveNormal = -core::normalize(outward);
+    tExit = bestT;
+    return true;
+}
+
+void resolveCaveHit(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, int maxSteps, bool& hit,
+                    float& tHit, bool& caveWall, Vec3& caveNormal) {
+    caveWall = false;
+    caveNormal = {0.0f, 1.0f, 0.0f};
+    if (s.version < 10 || s.world.operations.empty())
+        return;
+    for (int guard = 0; guard < 4; ++guard) {
+        if (!hit || !caveContains(s, ro + rd * tHit))
+            break;
+        float tOut = 0.0f;
+        Vec3 nOut{0.0f, 1.0f, 0.0f};
+        if (!caveExitAt(s, ro, rd, tHit, tOut, nOut))
+            break;
+        const Vec3 q = ro + rd * tOut;
+        if (q.y <= sceneTerrainHeight(s, q.x, q.z)) {
+            tHit = tOut;
+            caveWall = true;
+            caveNormal = nOut;
+            break;
+        }
+        const float offset = 0.02f;
+        const Vec3 resumed = q + rd * offset;
+        float t2 = 0.0f;
+        if (intersectTerrain(s, cs, resumed, rd, maxSteps, t2)) {
+            hit = true;
+            tHit = tOut + offset + t2;
+        } else {
+            hit = false;
+            break;
+        }
+    }
+}
+
+Vec3 shadeCaveWall(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, Vec3 n) {
+    (void)p;
+    const Vec3 albedo{0.20f, 0.18f, 0.16f};
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
+    const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * 0.25f);
+    Vec3 color = albedo * (ambient * 0.55f + direct);
+    const float rim = std::pow(1.0f - std::max(core::dot(n, -rd), 0.0f), 3.0f);
+    color = color + Vec3{0.10f, 0.11f, 0.14f} * (rim * 0.35f);
+    return color;
+}
+
+Vec3 applyEruptions(const seed::Seed& s, const CompiledScene& cs, Vec3 color, Vec3 ro, Vec3 rd, float sceneDist) {
+    if (s.version < 10)
+        return color;
+    for (const seed::WorldOp& op : s.world.operations) {
+        if (op.kind != seed::WorldOpKind::WeatherEruption || op.intensity <= 0.0f)
+            continue;
+        const Vec3 center{op.centerX, op.centerY + op.height * 0.45f, op.centerZ};
+        const Vec3 radii{op.radius, op.height * 0.55f, op.radius};
+        const Vec3 o{(ro.x - center.x) / radii.x, (ro.y - center.y) / radii.y, (ro.z - center.z) / radii.z};
+        const Vec3 d{rd.x / radii.x, rd.y / radii.y, rd.z / radii.z};
+        const float A = core::dot(d, d);
+        const float B = 2.0f * core::dot(o, d);
+        const float C = core::dot(o, o) - 1.0f;
+        const float disc = B * B - 4.0f * A * C;
+        if (disc < 0.0f)
+            continue;
+        const float sq = std::sqrt(disc);
+        const float tEnter = (-B - sq) / (2.0f * A);
+        const float tExit = (-B + sq) / (2.0f * A);
+        if (tExit <= 0.0f || tEnter <= 0.01f || tEnter > sceneDist)
+            continue;
+        const Vec3 p = ro + rd * tEnter;
+        const Vec3 qr{(p.x - center.x) / radii.x, (p.y - center.y) / radii.y, (p.z - center.z) / radii.z};
+        const float falloff = core::clamp01(1.0f - core::dot(qr, qr));
+        const float n = valueNoise(p.x * 0.16f + cs.time * 0.10f, p.y * 0.20f - cs.time * 0.28f, s.seed + 1301u);
+        const float density = core::smoothstep(0.22f, 0.72f, n * 0.72f + falloff * 0.55f);
+        const float alpha = core::clamp01(density * op.intensity * 0.9f);
+        if (alpha <= 0.0f)
+            continue;
+        const float hFrac = std::clamp((p.y - op.centerY) / std::max(op.height, 0.01f), 0.0f, 1.0f);
+        const float hotMask = (1.0f - core::smoothstep(0.0f, 0.28f, hFrac)) * core::smoothstep(0.25f, 0.75f, n);
+        const Vec3 dark{0.10f, 0.09f, 0.09f};
+        const Vec3 hot{1.0f, 0.36f, 0.06f};
+        Vec3 smoke = core::mix(dark, hot, hotMask * 0.85f);
+        smoke = applyFog(s, cs, smoke, rd, tEnter, p.y);
+        color = core::mix(color, smoke, alpha);
+        color = color + hot * (hotMask * alpha * 0.35f);
+    }
+    return color;
+}
+
 Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, float pixelY, std::uint32_t width,
                  std::uint32_t height) {
     const float u = pixelX / static_cast<float>(width);
@@ -1073,7 +1264,11 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
                                     scene.camUp * (ndcY * scene.tanHalfFov));
 
     float tHit = 0.0f;
-    const bool hit = intersectTerrain(s, scene, ro, rd, static_cast<int>(s.execution.maxSteps), tHit);
+    bool hit = intersectTerrain(s, scene, ro, rd, static_cast<int>(s.execution.maxSteps), tHit);
+    bool caveWall = false;
+    Vec3 caveNormal{0.0f, 1.0f, 0.0f};
+    if (s.version >= 10)
+        resolveCaveHit(s, scene, ro, rd, static_cast<int>(s.execution.maxSteps), hit, tHit, caveWall, caveNormal);
     float tWater = 1e30f;
     bool waterHit = false;
     if (s.water.enabled && rd.y < -1e-6f) {
@@ -1121,10 +1316,22 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
         color = applyFog(s, scene, color, rd, tWater, p.y);
     } else if (hit) {
         const Vec3 p = ro + rd * tHit;
-        color = shadeTerrain(s, scene, p);
+        color = caveWall ? shadeCaveWall(s, scene, p, rd, caveNormal) : shadeTerrain(s, scene, p);
         color = applyFog(s, scene, color, rd, tHit, p.y);
     } else {
         color = skyColor(s, scene, rd);
+    }
+    if (s.version >= 10) {
+        float sceneDist = 1e30f;
+        if (hit)
+            sceneDist = std::min(sceneDist, tHit);
+        if (waterHit)
+            sceneDist = std::min(sceneDist, tWater);
+        if (hitObject)
+            sceneDist = std::min(sceneDist, objectHit.t);
+        if (hitGeom)
+            sceneDist = std::min(sceneDist, tGeom);
+        color = applyEruptions(s, scene, color, ro, rd, sceneDist);
     }
     return color;
 }

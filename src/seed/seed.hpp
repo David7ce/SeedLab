@@ -16,8 +16,8 @@ inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
 inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
 inline constexpr std::uint32_t MAX_GEOMETRY = 12;
-inline constexpr int VERSION = 9;
-inline constexpr int LEGACY_VERSION = 8;
+inline constexpr int VERSION = 10;
+inline constexpr int LEGACY_VERSION = 9;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -167,6 +167,11 @@ enum class WorldOpKind : std::uint32_t {
     MaterialGlacier = 4,
     WeatherClouds = 5,
     WeatherPrecipitation = 6,
+    // v10
+    TerrainCave = 7,
+    FloraForest = 8,
+    MaterialLava = 9,
+    WeatherEruption = 10,
 };
 
 struct WorldOp {
@@ -202,6 +207,14 @@ struct WorldOp {
     float rate = 0.0f;
     float slant = 0.0f;
     float fallSpeed = 600.0f;
+    // v10 terrain.cave (center_x/y/z + radii), flora.forest, material.lava, weather.eruption
+    float centerY = 0.0f;
+    float radiusX = 1.0f;
+    float radiusY = 1.0f;
+    float radiusZ = 1.0f;
+    float innerRadius = 0.0f;
+    float density = 0.5f;
+    float canopyScale = 0.35f;
 };
 
 // v9: analytic/SDF geometry primitives with sequential CSG combinations, rendered into the raymarched scene.
