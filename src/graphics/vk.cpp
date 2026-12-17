@@ -1,5 +1,5 @@
 #define VOLK_IMPLEMENTATION
-#include "vk.hpp"
+#include "graphics/vk.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -10,7 +10,7 @@
 #include <fstream>
 #include <stdexcept>
 
-namespace gpu {
+namespace seedlab::graphics {
 
 void check(VkResult result, const char* what) {
     if (result < 0)
@@ -36,25 +36,31 @@ bool has(const std::vector<VkExtensionProperties>& list, const char* name) {
 void Device::init(SDL_Window* window, bool validate) {
     VK_CHECK(volkInitialize());
 
-    Uint32 count = 0;
-    const char* const* wsi = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (!wsi)
-        throw std::runtime_error(SDL_GetError());
-    std::vector<const char*> extensions(wsi, wsi + count);
+    std::vector<const char*> extensions;
     std::vector<const char*> layers;
+    if (window) {
+        Uint32 count = 0;
+        const char* const* wsi = SDL_Vulkan_GetInstanceExtensions(&count);
+        if (!wsi)
+            throw std::runtime_error(SDL_GetError());
+        extensions.assign(wsi, wsi + count);
+    }
     if (validate) {
         std::uint32_t n = 0;
         vkEnumerateInstanceLayerProperties(&n, nullptr);
         std::vector<VkLayerProperties> available(n);
         vkEnumerateInstanceLayerProperties(&n, available.data());
-        if (!std::ranges::any_of(available, [](const auto& l) { return std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0; }))
+        if (!std::ranges::any_of(available, [](const auto& l) {
+                return std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+            }))
             throw std::runtime_error("validation requested but the layer is missing: run scripts/bootstrap.ps1 -Validation");
         layers.push_back("VK_LAYER_KHRONOS_validation");
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "reality-engine";
+    app.pApplicationName = "SeedLab";
+    app.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
     app.apiVersion = VK_API_VERSION_1_3;
 
     VkDebugUtilsMessengerCreateInfoEXT debug{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
@@ -80,15 +86,17 @@ void Device::init(SDL_Window* window, bool validate) {
     volkLoadInstance(instance);
     if (validate)
         VK_CHECK(vkCreateDebugUtilsMessengerEXT(instance, &debug, nullptr, &messenger));
-    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
+    if (window && !SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
         throw std::runtime_error(SDL_GetError());
 
-    // Prefer a discrete GPU with a queue that does graphics, compute and present.
+    // Pick a discrete GPU with a queue that fits headless compute or windowed present.
     std::uint32_t n = 0;
-    vkEnumeratePhysicalDevices(instance, &n, nullptr);
+    VK_CHECK(vkEnumeratePhysicalDevices(instance, &n, nullptr));
+    if (n == 0)
+        throw std::runtime_error("no Vulkan physical device found");
     std::vector<VkPhysicalDevice> devices(n);
-    vkEnumeratePhysicalDevices(instance, &n, devices.data());
-    int best = -1;
+    VK_CHECK(vkEnumeratePhysicalDevices(instance, &n, devices.data()));
+    int bestScore = -1;
     for (VkPhysicalDevice candidate : devices) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(candidate, &p);
@@ -99,39 +107,64 @@ void Device::init(SDL_Window* window, bool validate) {
         std::vector<VkQueueFamilyProperties> list(families);
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, list.data());
         for (std::uint32_t i = 0; i < families; ++i) {
-            VkBool32 present = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &present);
-            constexpr VkQueueFlags needed = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
-            if (!present || (list[i].queueFlags & needed) != needed)
+            constexpr VkQueueFlags needed = VK_QUEUE_COMPUTE_BIT;
+            if ((list[i].queueFlags & needed) != needed)
                 continue;
-            const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-            if (score > best) {
-                best = score;
+            if (window) {
+                VkBool32 present = VK_FALSE;
+                vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &present);
+                constexpr VkQueueFlags presentNeeded = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+                if (!present || (list[i].queueFlags & presentNeeded) != presentNeeded)
+                    continue;
+            }
+            int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
+                        : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
+                                                                                 : 1;
+            if (score > bestScore) {
+                bestScore = score;
                 physical = candidate;
                 family = i;
                 properties = p;
+                timestampSupported = properties.limits.timestampPeriod > 0.0f && list[i].timestampValidBits > 0;
             }
             break;
         }
     }
-    if (best < 0)
-        throw std::runtime_error("no Vulkan 1.3 GPU that can present to this window");
+    if (bestScore < 0)
+        throw std::runtime_error(window ? "no Vulkan 1.3 GPU that can present to this window"
+                                        : "no Vulkan 1.3 compute GPU found");
+
+    VkPhysicalDeviceDriverProperties driverProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driverProps};
+    vkGetPhysicalDeviceProperties2(physical, &props2);
+    properties = props2.properties;
+    driverName = driverProps.driverName;
+    driverInfo = driverProps.driverInfo;
 
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, available.data());
-    std::vector<const char*> wanted{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    std::vector<const char*> wanted;
+    if (window)
+        wanted.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     memoryBudget = has(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (memoryBudget)
         wanted.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
+    VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    vkGetPhysicalDeviceFeatures2(physical, &supported);
+    if (!supported.features.shaderStorageImageWriteWithoutFormat)
+        throw std::runtime_error("GPU lacks shaderStorageImageWriteWithoutFormat");
 
     VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     v13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceFeatures2 enabled{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v13};
     enabled.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-    enabled.features.shaderStorageImageReadWithoutFormat = VK_TRUE;
-    enabled.features.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
-    enabled.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    enabled.features.shaderStorageImageReadWithoutFormat = supported.features.shaderStorageImageReadWithoutFormat;
+    enabled.features.shaderStorageImageArrayDynamicIndexing =
+        supported.features.shaderStorageImageArrayDynamicIndexing;
+    enabled.features.shaderSampledImageArrayDynamicIndexing =
+        supported.features.shaderSampledImageArrayDynamicIndexing;
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -157,6 +190,10 @@ void Device::destroy() {
         vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
     if (instance)
         vkDestroyInstance(instance, nullptr);
+    handle = VK_NULL_HANDLE;
+    surface = VK_NULL_HANDLE;
+    messenger = VK_NULL_HANDLE;
+    instance = VK_NULL_HANDLE;
 }
 
 std::uint32_t Device::memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
@@ -165,7 +202,7 @@ std::uint32_t Device::memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags
     for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
         if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags)
             return i;
-    throw std::runtime_error("no suitable memory type");
+    throw std::runtime_error("no suitable Vulkan memory type");
 }
 
 Buffer Device::buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags) const {
@@ -216,15 +253,22 @@ Image Device::image(VkExtent3D extent, VkFormat format, VkImageUsageFlags usage)
 }
 
 void Device::destroy(Buffer& b) const {
-    vkDestroyBuffer(handle, b.handle, nullptr);
-    vkFreeMemory(handle, b.memory, nullptr);
+    if (b.mapped)
+        vkUnmapMemory(handle, b.memory);
+    if (b.handle)
+        vkDestroyBuffer(handle, b.handle, nullptr);
+    if (b.memory)
+        vkFreeMemory(handle, b.memory, nullptr);
     b = {};
 }
 
 void Device::destroy(Image& i) const {
-    vkDestroyImageView(handle, i.view, nullptr);
-    vkDestroyImage(handle, i.handle, nullptr);
-    vkFreeMemory(handle, i.memory, nullptr);
+    if (i.view)
+        vkDestroyImageView(handle, i.view, nullptr);
+    if (i.handle)
+        vkDestroyImage(handle, i.handle, nullptr);
+    if (i.memory)
+        vkFreeMemory(handle, i.memory, nullptr);
     i = {};
 }
 
@@ -279,6 +323,9 @@ void Swapchain::create(const Device& device, VkExtent2D wanted, bool vsync) {
             }
     }
 
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+        throw std::runtime_error("swapchain images cannot be blit targets");
+
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = device.surface;
     info.minImageCount = std::max(caps.minImageCount, 3u);
@@ -307,6 +354,7 @@ void Swapchain::destroy(const Device& device) {
     for (VkSemaphore s : rendered)
         vkDestroySemaphore(device.handle, s, nullptr);
     rendered.clear();
+    images.clear();
     if (handle)
         vkDestroySwapchainKHR(device.handle, handle, nullptr);
     handle = VK_NULL_HANDLE;
@@ -344,7 +392,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
 VkPipeline computePipeline(const Device& device, VkPipelineLayout layout, const std::string& spvPath, const char* entry) {
     std::ifstream file(spvPath, std::ios::binary | std::ios::ate);
     if (!file)
-        throw std::runtime_error("missing shader " + spvPath);
+        throw std::runtime_error("missing shader " + spvPath + " (run the build target 'shaders')");
     std::vector<std::uint32_t> code(static_cast<std::size_t>(file.tellg()) / 4);
     file.seekg(0);
     file.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(code.size() * 4));
@@ -352,7 +400,7 @@ VkPipeline computePipeline(const Device& device, VkPipelineLayout layout, const 
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = code.size() * 4;
     moduleInfo.pCode = code.data();
-    VkShaderModule module;
+    VkShaderModule module = VK_NULL_HANDLE;
     VK_CHECK(vkCreateShaderModule(device.handle, &moduleInfo, nullptr, &module));
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -367,4 +415,4 @@ VkPipeline computePipeline(const Device& device, VkPipelineLayout layout, const 
     return pipeline;
 }
 
-} // namespace gpu
+} // namespace seedlab::graphics

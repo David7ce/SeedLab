@@ -1,0 +1,246 @@
+# Architecture and Engineering Decisions
+
+Decisions are recorded with context and consequences. Revisit only when a concrete benchmark or use case justifies
+it; record the new decision here.
+
+## D1 — C++23, CMake, Ninja, pinned dependencies
+
+**Decision.** Use C++23 with CMake ≥3.28 and Ninja. On Windows the build uses the Visual Studio MSVC toolchain
+(verified VS 2026 18.13.2 / MSVC 19.52). Pin SDL3 `release-3.4.22`, Vulkan-Headers `vulkan-sdk-1.4.370.0`, volk at
+the same tag via FetchContent, and Slang `2026.24.1` downloaded by `scripts/bootstrap.ps1` with a SHA-256 check.
+
+**Why.** The required default stack is C++23/CMake/Ninja/Slang/Vulkan/SDL3. Pinning makes builds reproducible and
+avoids machine-specific installation. `scripts/bootstrap.ps1` keeps tools local in `tools/` (git-ignored); CMake
+FetchContent keeps library versions in one file.
+
+**Consequences.** First configure needs network access for FetchContent (and first bootstrap for Slang). Linux
+uses the same CMake definitions but is not yet verified. Build commands need the MSVC environment on Windows;
+`build.ps1` enters the VS dev shell automatically.
+
+## D2 — Vulkan compute only, via volk, no CUDA
+
+**Decision.** The GPU backend is one Vulkan 1.3 compute pipeline (`landscape.main.spv`) writing an RGBA8 storage
+image. Vulkan is loaded with volk and Vulkan-Headers (no link-time Vulkan library). No CUDA in the initial
+implementation; no graphics/raster pipeline; no meshes, textures or render-pass framework.
+
+**Why.** The milestone is a full-screen procedural landscape; a compute shader with ray-marched heightfield gives
+the best result-to-complexity ratio and clean separation from the seed model. volk avoids requiring the Vulkan SDK
+at build time (only headers + a runtime loader) while Slang compiles the shader to SPIR-V. CUDA would add a second
+shader path, vendor lock and optional-SDK requirements without a measured benefit.
+
+**Consequences.** Rendering requires a device with `shaderStorageImageWriteWithoutFormat` and Vulkan 1.3
+synchronization2; init fails with an explicit message otherwise. AMD/Intel Vulkan devices are supported in
+principle but untested. A future raster/geometry path can be added as another backend behind `runtime::Session`
+without touching core synthesis.
+
+## D3 — Headless CLI first; SDL3 for optional preview only
+
+**Decision.** `render`, `benchmark`, `experiment` and `info` create a headless Vulkan device with no window,
+surface or swapchain. SDL3 is initialized only by `preview`, which creates a window, Vulkan surface/swapchain and
+blits the compute output.
+
+**Why.** The CLI is the primary interface and automation/CI must work without a display. Keeping window code out
+of the render path avoids coupling measurements to presentation (vsync/present mode), keeps GPU timing clean and
+keeps startup small. SDL3 remains the window/input layer for optional interactive use.
+
+**Consequences.** `graphics::Device::init(window, validate)` branches on `window == nullptr`; headless selection
+only needs a compute queue, windowed selection needs graphics+compute+present. Preview does not persist seed edits
+and is not part of benchmarks.
+
+## D4 — Shared deterministic math between CPU reference and Slang shader
+
+**Decision.** Implement the landscape model once in C++ (`synthesis::landscape.cpp`) and mirror it in
+`shaders/landscape.slang`, using the same PCG hash (`pcgHash`), lattice hash (`hash2`), quintic value noise, fBm
+loop, adaptive march, shading order, ACES fit and gamma. Both consume the same compiled scene values; the CPU
+packs uniforms identically (`SceneUniforms` ↔ `Globals`, 192 bytes). A CTest executable renders 128×72 on both
+backends and enforces tolerance.
+
+**Why.** The milestone requires a CPU reference implementation of the relevant mathematical operations and proof
+that the GPU path computes the same thing. Sharing bit-identical integer hashing and keeping the float operation
+order aligned makes differences tiny (measured MAE 0.0293/255, PSNR 63.47 dB at 128×72) and localizes drift.
+A separate CPU-only "model" that the GPU does not share would not verify the shader.
+
+**Consequences.** Any operation change must be made twice (C++ and Slang) and cross-checked. Exact byte identity
+across CPU/GPU is not promised because of floating-point evaluation differences (GPU transcendental functions,
+contraction); tolerance test catches real divergence. The adaptive march and shading must stay step-for-step
+identical; do not "optimize" only one side without matching the other.
+
+## D5 — Full-screen ray-marched heightfield, analytic water plane, soft shadow marching
+
+**Decision.** Terrain is a procedural height function of (x, z) ray-marched between height bounds; normals via
+central differences; water is a flat plane with procedural ripple normals and sky reflection; shadows use a fixed
+number of samples toward the sun with clearance-based penumbra; atmosphere is a sky gradient plus exponential
+height fog; display uses exposure + ACES + gamma 2.2.
+
+**Why.** This meets "mountains, valleys, configurable sun, sky and atmospheric fog, basic lighting, controllable
+camera" without assets, meshes, textures, erosion or fluid simulation (explicitly deferred). It is deterministic and
+maps directly to both CPU and GPU.
+
+**Consequences.** No geometry pipeline yet. Stair-stepping artifacts remain on grazing silhouettes (fixed step
+budget/adaptive march); anti-aliasing/temporal accumulation is M1. Water has no reflection of terrain or
+refraction. Future volumetric or erosion work must be justified in the roadmap and measured.
+
+## D6 — Adaptive heightfield marching with bounded iterations
+
+**Decision.** Instead of a fixed uniform step, march from slab entry using `dt = max(required, min(desired,
+maxLeap))`: `required = remainingDistance / remainingSteps` guarantees reaching slab exit within `max_steps`;
+`desired = clearance * 0.6` takes large steps high above terrain (banking iterations); `maxLeap = 6%` of slab
+span caps leaps. On a sign change, 8 bisection iterations refine the hit. `execution.max_steps` defaults to 256.
+
+**Why.** The first uniform-step version (128 steps) was visibly stepped on distant silhouettes and spent most
+samples in empty air or descended with tiny steps far from ridges. Adaptive banking spends fewer steps in air and
+finer steps near the surface. The design keeps a hard per-pixel iteration bound (important for GPU worst case and
+determinism) and never skips slab exit due to running out of iterations.
+
+**Consequences.** Same algorithm must exist in C++ and Slang. More iterations increase worst-case cost; the
+candidate generator explores `max_steps` vs fidelity/time. Remaining stepping artfacts are documented limitations,
+not hidden.
+
+## D7 — Seed v1 as strict readable JSON; canonical SHA-256 identifier
+
+**Decision.** `seedlab.seed` v1 is a JSON document with a fixed 14-field schema (all required except
+`description`), strict unknown-field rejection, typed range validation, canonical serialization with shortest
+round-trip floats, and `seedId = SHA-256(canonicalJson)`. Execution knobs are part of the seed and its id.
+Seed identity includes human labels/description because they are part of the canonical document.
+
+**Why.** Inspectability and easy authoring/tests are valuable for bootstrap; canonicalization makes the id
+independent of whitespace/key order/number spelling and reproducible across tools using the same float formatting.
+Strict rejection catches typos and makes versioning honest. Recording execution knobs preserves the actual process
+for reproducibility and optimization (different max_steps is a different process).
+
+**Consequences.** v1 is not compact; a canonical binary representation is a future milestone. Any schema change
+requires a version bump and migration plan. The seed id changes if description/label changes even when pixels are
+identical; this is documented and deliberate (the seed is the process document).
+
+## D8 — In-repo minimal JSON parser and PNG writer; no external JSON/PNG dependency
+
+**Decision.** Implement a small JSON DOM/parser/writer (`src/core/json.*`) and PNG writer (`src/graphics/png.hpp`,
+uncompressed deflate blocks) in the repository instead of adding JSON/PNG libraries.
+
+**Why.** The seed schema is small and strict; a dependency-free parser keeps the dependency surface small and
+avoids heavyweight libraries for bootstrap. The PNG writer was already proven in this environment and removes an
+image dependency for outputs; PNGs are larger (uncompressed IDAT) but valid.
+
+**Consequences.** JSON parser covers standard JSON needed for seeds/records (no comments, nesting limit 64);
+non-finite metrics are serialized as `null`. PNG files are large (~2.7 MB for 1280×720); if artifact size matters,
+a small compressed writer or optional `stb_image_write` can be considered later with a use case and decision.
+
+## D9 — CPU reference is multi-threaded by row striping; GPU timing via Vulkan timestamps
+
+**Decision.** CPU rendering splits rows across `std::thread` workers pulling from an atomic row counter (default
+hardware concurrency, max 64); results are row-independent and deterministic regardless of thread count/time.
+GPU time is measured from two `vkCmdWriteTimestamp2` queries around the dispatch (when the device/queue supports
+timestamps); wall time is steady-clock around the whole render including uniform upload/recording/submit/fence.
+Benchmark timing loops use `readback=false`; final readback renders are outside the timing samples.
+
+**Why.** A single-thread CPU reference at 720p is slow (~seconds); threading makes CPU reference usable for
+verification on 12 threads while preserving determinism. Timestamp queries isolate shader pass time from CPU
+submission/readback overhead, while wall mean exposes end-to-end single-frame cost.
+
+**Consequences.** CPU wall time includes thread creation per call and is not a tuned CPU implementation; it is
+clearly labeled reference. GPU readback cost is excluded from benchmark wall ms but included in `render` command
+wall time; docs state this. Hidden-noise clock variance exists; results report median/p95/min/max, not only mean.
+
+## D10 — Memory measurements: exact host bytes, known GPU target estimate, process VRAM via memory budget
+
+**Decision.** Report host framebuffer bytes (`w·h·4`), GPU allocation estimate (`RGBA8 target + RGBA8 readback
+buffer + 256 B uniform`), and process device-local heap usage via `VK_EXT_MEMORY_BUDGET_EXTENSION_NAME` when
+present. Energy is reported as not measured. No GPU allocator suballocation or detailed per-object tracking yet.
+
+**Why.** These are available across vendors without vendor extensions beyond the widely supported memory budget
+extension. The estimate covers the two large buffers; memory budget gives real process VRAM including driver
+overhead. Faking energy numbers would violate measurement honesty.
+
+**Consequences.** `gpu_allocated_bytes` is an estimate for SeedLab's own targets, not driver/loader overhead;
+`vram_used_mib` includes context/runtime overhead and can vary with other GPU activity. Future memory objective
+work should replace the estimate with actual Vulkan allocation accounting.
+
+## D11 — Experiment score is a documented heuristic; Pareto frontier + raw metrics preserved
+
+**Decision.** The first experiment runner generates deterministic candidates by sampling `max_steps`,
+`shadow_steps` and terrain `octaves` deltas (and, since D14, spatial AA `samples` ∈ {1, 2, 4, 8}), renders
+baseline + candidates, compares candidate images to the baseline (MAE/RMSE/PSNR/hash), computes
+`score = wall_ms_mean · (1 + 8·mean_abs_error)`, selects the lowest score (tie → lower wall), marks non-dominated
+candidates on (wall time, MAE), and writes all seeds/images plus `experiment.json`, `best.seed.json`, `best.png`.
+
+**Why.** A single scalar is needed to preserve one "best" candidate for the CLI, but optimization objectives
+conflict. The weighted product is a simple explicit trade-off; preserving the Pareto set and raw metrics prevents
+the choice from becoming hidden or irreversible. No autonomous or LLM-driven search is introduced yet.
+
+**Consequences.** The score is opinionated: it can prefer removing shadows if the pixel fidelity loss is deemed
+small; users must inspect the frontier and raw numbers. Later milestones should accept explicit objective
+definitions/constraints rather than bake in one heuristic. Candidate generation is intentionally narrow (execution
+knobs) in M0; parameter/structural synthesis is roadmap work.
+
+## D12 — Water plane and stylized albedo included in the first landscape
+
+**Decision.** Include an optional flat water plane with ripple-normal sky reflection/Fresnel/sun glint and a
+six-line grass/rock/snow/shore albedo blend, controlled by seed fields, despite "no realistic vegetation, hydraulic
+erosion, fluid simulation or complex volumetrics yet".
+
+**Why.** Valleys and lakes make mountains/valleys and lighting legible; a flat plane is not fluid simulation and
+costs only a few hash/noise evaluations. Snow/rock/grass by height/slope is a cheap procedural material that
+makes the procedural terrain read clearly. All are mirrored in CPU/GPU and seed-controlled.
+
+**Consequences.** Still far from physically based rendering; no reflections of terrain, no refraction, no mask
+erosion. Any future water/terrain material upgrades must fit the same shared-math discipline.
+
+## D13 — Build and test workflow
+
+**Decision.** `build.ps1` configures Ninja Release, builds `seedlab` + `shaders` + tests and runs CTest; `-Run`
+renders the sample seed. Tests are standalone executables with no test framework. CTest registers six tests
+(`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`, `aa-quality-check`);
+`backend-cpu-gpu-match` exits 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside
+a VS developer shell is unsupported because MSVC environment variables are not loaded; docs and scripts use
+`pwsh build.ps1` or `Enter-VsDevShell`.
+
+**Why.** Minimizes dependencies and keeps tests fast (total run ≈0.5 s on the reference machine) and readable.
+Skip semantics let non-GPU machines run core tests without failing.
+
+**Consequences.** Tests are not auto-discovered; register new ones in `CMakeLists.txt`. Skipping backend check
+must be visible in CTest output (`SKIP_RETURN_CODE 77`). `SEEDLAB_SOURCE_DIR` / `SEEDLAB_SHADER_DIR` compile
+definitions are only for tests, never for runtime path resolution.
+
+## D14 — Deterministic spatial AA via R2 jitter; seed format v2 with v1 compatibility
+
+**Decision.** Add `execution.samples` (1..16, default 4 in the sample seed; `--samples` CLI override) and bump
+the seed format to version 2. For each pixel, `samples` rays are offset by the R2 low-discrepancy sequence
+(`(0.5 + s·0.7548776662466927, 0.5 + s·0.5698402909980532)` fractional part) rotated per pixel by
+`hash1(pixel·2+1/2)`; linear HDR radiance is accumulated across samples, divided by `samples`, and exposure/ACES/
+gamma is applied once at the end. With `samples = 1` the offset is the pixel centre, so non-AA output is
+bit-identical to the previous pipeline (confirmed by matching image hashes). CPU (`synthesis::shadeLinear` +
+`shadeSamplePixel` + `sampleOffset`) and GPU (`shadeLinear`, `sampleOffset`, per-pixel loop over `G.info.z` in
+`landscape.main.spv`) implement the same sequence and order. The executed sample count travels in
+`SceneUniforms.info[2]` (previously reserved), keeping the 192-byte layout. Version 1 seeds remain loadable:
+the loader ignores no fields, sets `samples = 1` for v1 and rejects a `samples` field in a v1 document; canonical
+v1 output omits `samples` so v1 ids are unchanged. Version 2 requires `samples` (1..16) and includes it in
+canonical form/id.
+
+**Why.** Spatial jittered supersampling directly addresses silhouette/shoreline aliasing deterministically without
+changing the static-single-frame architecture, and works identically on CPU and GPU. Putting the sample count in
+the seed (not only a CLI flag) keeps the seed as the description of the executed process; `--samples` remains a
+measurement/experimentation override reported alongside the seed id. Version 2 with an explicit v1 loader keeps
+old seeds reproducible while allowing the feature to be required in new seeds.
+
+**Measured cost/benefit.** At 1280×720 on the RTX 2060 SUPER, 4 samples cost 18.87 ms wall / 18.70 ms GPU
+(48.84 MPix/s) vs 4.64 ms wall / 4.50 ms GPU at 1 sample (198.79 MPix/s): ~4.07× wall time, nearly linear in
+sample count. Objective pixel-error quality is measured by `aa-quality-check` at 96×54 CPU against a 16-sample
+reference (deterministic, monotonically decreasing): MAE 3.10282 / 2.30620 / 1.33648 / 0.72460 per 255 and PSNR
+30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8. Backend agreement at 128×72, 4 samples:
+MAE 0.0288/255, PSNR 63.29 dB, GPU deterministic. Full tables in `docs/BENCHMARKS.md`; visual inspection
+confirms smoother ridge/shoreline edges.
+
+**Consequences.** Cost scales with samples; default 4 makes 720p ~53 fps and 1080p ~26 fps on the reference GPU;
+users can lower `samples`/`--samples` for speed. Each sample still uses the same adaptive heightfield march, so
+single-sample crest skipping is only visually mitigated by averaging, not eliminated; temporal AA and perceptual
+(not just pixel-error) quality metrics remain M1 work. Seed version handling is now version-conditional (v1
+legacy/v2 current); future schema changes follow D7 + D14 policy and must keep or explicitly migrate older
+versions.
+
+## Open questions / revisit triggers
+
+- Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).
+- Add real Vulkan allocation accounting if memory becomes a primary optimization objective (D10).
+- Define objective schemas/constraints for experiments and richer candidate transformations in M2–M4 (D11).
+- Evaluate packed seed encoding and a program/operation graph once seed size and structural search matter (D7).
+- Decide whether a small compressed PNG writer/dependency is worth artifact size (D8).

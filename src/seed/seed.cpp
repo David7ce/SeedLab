@@ -1,0 +1,433 @@
+#include "seed/seed.hpp"
+
+#include "core/hash.hpp"
+#include "core/json.hpp"
+
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+
+namespace seedlab::seed {
+
+namespace {
+
+using core::Json;
+
+constexpr double U32_MAX_D = 4294967295.0;
+
+std::string joinPath(std::string_view base, std::string_view key) {
+    return base.empty() ? std::string(key) : std::string(base) + "." + std::string(key);
+}
+
+void checkKeys(const Json::Object& object, std::initializer_list<std::string_view> allowed, std::string_view path,
+               std::vector<std::string>& errors) {
+    for (const auto& [key, ignored] : object) {
+        bool known = false;
+        for (std::string_view candidate : allowed)
+            if (candidate == key) {
+                known = true;
+                break;
+            }
+        if (!known) {
+            const std::string where = path.empty() ? key : std::string(path) + "." + key;
+            errors.push_back("unknown field '" + where + "'");
+        }
+    }
+}
+
+const Json* requireField(const Json::Object& object, std::string_view key, std::string_view path,
+                         std::vector<std::string>& errors) {
+    const auto it = object.find(key);
+    if (it == object.end()) {
+        errors.push_back("missing required field '" + joinPath(path, key) + "'");
+        return nullptr;
+    }
+    return &it->second;
+}
+
+void readObject(const Json::Object& parent, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+                const Json::Object*& out) {
+    out = nullptr;
+    const Json* value = requireField(parent, key, path, errors);
+    if (!value)
+        return;
+    if (!value->isObject()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be an object");
+        return;
+    }
+    out = &value->asObject();
+}
+
+bool readNumber(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+                float& out) {
+    const Json* value = requireField(object, key, path, errors);
+    if (!value)
+        return false;
+    if (!value->isNumber()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be a number");
+        return false;
+    }
+    const double number = value->asNumber();
+    if (!std::isfinite(number) || std::fabs(number) > std::numeric_limits<float>::max()) {
+        errors.push_back("'" + joinPath(path, key) + "' is out of range");
+        return false;
+    }
+    out = static_cast<float>(number);
+    return true;
+}
+
+bool readUInt(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+              std::uint32_t& out) {
+    const Json* value = requireField(object, key, path, errors);
+    if (!value)
+        return false;
+    if (!value->isNumber()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be an integer");
+        return false;
+    }
+    const double number = value->asNumber();
+    if (!std::isfinite(number) || number < 0.0 || number > U32_MAX_D || std::floor(number) != number) {
+        errors.push_back("'" + joinPath(path, key) + "' must be an integer in [0, 4294967295]");
+        return false;
+    }
+    out = static_cast<std::uint32_t>(number);
+    return true;
+}
+
+bool readInt(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+             int& out) {
+    const Json* value = requireField(object, key, path, errors);
+    if (!value)
+        return false;
+    if (!value->isNumber()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be an integer");
+        return false;
+    }
+    const double number = value->asNumber();
+    if (!std::isfinite(number) || number < -2147483648.0 || number > 2147483647.0 || std::floor(number) != number) {
+        errors.push_back("'" + joinPath(path, key) + "' must be an integer");
+        return false;
+    }
+    out = static_cast<int>(number);
+    return true;
+}
+
+bool readBool(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+              bool& out) {
+    const Json* value = requireField(object, key, path, errors);
+    if (!value)
+        return false;
+    if (!value->isBool()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be a boolean");
+        return false;
+    }
+    out = value->asBool();
+    return true;
+}
+
+bool readString(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+                std::string& out, bool required = true) {
+    const Json* value = required ? requireField(object, key, path, errors) : [&]() -> const Json* {
+        const auto it = object.find(key);
+        return it == object.end() ? nullptr : &it->second;
+    }();
+    if (!value)
+        return !required;
+    if (!value->isString()) {
+        errors.push_back("'" + joinPath(path, key) + "' must be a string");
+        return false;
+    }
+    out = value->asString();
+    return true;
+}
+
+bool readVec3(const Json::Object& object, std::string_view key, std::string_view path, std::vector<std::string>& errors,
+              core::Vec3& out) {
+    const Json* value = requireField(object, key, path, errors);
+    if (!value)
+        return false;
+    const std::string full = joinPath(path, key);
+    if (!value->isArray() || value->asArray().size() != 3) {
+        errors.push_back("'" + full + "' must be an array of three numbers");
+        return false;
+    }
+    const auto& items = value->asArray();
+    float components[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!items[i].isNumber()) {
+            errors.push_back("'" + full + "' must contain only numbers");
+            return false;
+        }
+        const double number = items[i].asNumber();
+        if (!std::isfinite(number) || std::fabs(number) > std::numeric_limits<float>::max()) {
+            errors.push_back("'" + full + "' contains a number out of range");
+            return false;
+        }
+        components[i] = static_cast<float>(number);
+    }
+    out = {components[0], components[1], components[2]};
+    return true;
+}
+
+void checkFinite(float value, std::string_view name, std::vector<std::string>& errors) {
+    if (!std::isfinite(value))
+        errors.push_back(std::string(name) + " must be finite");
+}
+
+void checkRange(float value, std::string_view name, float lo, float hi, std::vector<std::string>& errors) {
+    if (!std::isfinite(value) || value < lo || value > hi) {
+        errors.push_back(std::string(name) + " must be in [" + core::formatFloat(lo) + ", " + core::formatFloat(hi) +
+                         "] (got " + core::formatFloat(value) + ")");
+    }
+}
+
+void checkRangeU(std::uint32_t value, std::string_view name, std::uint32_t lo, std::uint32_t hi,
+                 std::vector<std::string>& errors) {
+    if (value < lo || value > hi) {
+        errors.push_back(std::string(name) + " must be in [" + std::to_string(lo) + ", " + std::to_string(hi) +
+                         "] (got " + std::to_string(value) + ")");
+    }
+}
+
+void checkVec3Range(core::Vec3 v, std::string_view name, float lo, float hi, std::vector<std::string>& errors) {
+    checkRange(v.x, std::string(name) + ".x", lo, hi, errors);
+    checkRange(v.y, std::string(name) + ".y", lo, hi, errors);
+    checkRange(v.z, std::string(name) + ".z", lo, hi, errors);
+}
+
+std::string vec3Json(core::Vec3 v) {
+    return "[" + core::formatFloat(v.x) + "," + core::formatFloat(v.y) + "," + core::formatFloat(v.z) + "]";
+}
+
+std::string quoteString(std::string_view text) { return "\"" + core::escapeJsonString(text) + "\""; }
+
+} // namespace
+
+LoadResult loadSeedString(std::string_view text) {
+    LoadResult result;
+    const auto parsed = core::parseJson(text);
+    if (!parsed.value) {
+        result.errors.push_back("JSON parse error: " + parsed.error);
+        return result;
+    }
+    if (!parsed.value->isObject()) {
+        result.errors.push_back("seed root must be a JSON object");
+        return result;
+    }
+    const Json::Object& root = parsed.value->asObject();
+    checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
+                     "terrain", "atmosphere", "water", "execution"},
+              "", result.errors);
+
+    Seed s;
+    readString(root, "format", "", result.errors, s.format);
+    readInt(root, "version", "", result.errors, s.version);
+    readString(root, "id", "", result.errors, s.id);
+    readString(root, "description", "", result.errors, s.description, false);
+    readString(root, "domain", "", result.errors, s.domain);
+    readUInt(root, "seed", "", result.errors, s.seed);
+
+    if (const Json::Object* resolution = nullptr; (readObject(root, "resolution", "", result.errors, resolution), resolution)) {
+        checkKeys(*resolution, {"width", "height"}, "resolution", result.errors);
+        readUInt(*resolution, "width", "resolution", result.errors, s.resolution.width);
+        readUInt(*resolution, "height", "resolution", result.errors, s.resolution.height);
+    }
+    if (const Json::Object* camera = nullptr; (readObject(root, "camera", "", result.errors, camera), camera)) {
+        checkKeys(*camera, {"position", "target", "fov_degrees"}, "camera", result.errors);
+        readVec3(*camera, "position", "camera", result.errors, s.camera.position);
+        readVec3(*camera, "target", "camera", result.errors, s.camera.target);
+        readNumber(*camera, "fov_degrees", "camera", result.errors, s.camera.fovDegrees);
+    }
+    if (const Json::Object* sun = nullptr; (readObject(root, "sun", "", result.errors, sun), sun)) {
+        checkKeys(*sun, {"azimuth_degrees", "elevation_degrees", "intensity", "color"}, "sun", result.errors);
+        readNumber(*sun, "azimuth_degrees", "sun", result.errors, s.sun.azimuthDegrees);
+        readNumber(*sun, "elevation_degrees", "sun", result.errors, s.sun.elevationDegrees);
+        readNumber(*sun, "intensity", "sun", result.errors, s.sun.intensity);
+        readVec3(*sun, "color", "sun", result.errors, s.sun.color);
+    }
+    if (const Json::Object* terrain = nullptr; (readObject(root, "terrain", "", result.errors, terrain), terrain)) {
+        checkKeys(*terrain, {"octaves", "amplitude", "base_frequency", "lacunarity", "gain", "ridge_mix", "warp"},
+                  "terrain", result.errors);
+        readUInt(*terrain, "octaves", "terrain", result.errors, s.terrain.octaves);
+        readNumber(*terrain, "amplitude", "terrain", result.errors, s.terrain.amplitude);
+        readNumber(*terrain, "base_frequency", "terrain", result.errors, s.terrain.baseFrequency);
+        readNumber(*terrain, "lacunarity", "terrain", result.errors, s.terrain.lacunarity);
+        readNumber(*terrain, "gain", "terrain", result.errors, s.terrain.gain);
+        readNumber(*terrain, "ridge_mix", "terrain", result.errors, s.terrain.ridgeMix);
+        readNumber(*terrain, "warp", "terrain", result.errors, s.terrain.warp);
+    }
+    if (const Json::Object* atmosphere = nullptr;
+        (readObject(root, "atmosphere", "", result.errors, atmosphere), atmosphere)) {
+        checkKeys(*atmosphere, {"fog_density", "fog_height_falloff", "ambient", "exposure", "sky_zenith", "sky_horizon"},
+                  "atmosphere", result.errors);
+        readNumber(*atmosphere, "fog_density", "atmosphere", result.errors, s.atmosphere.fogDensity);
+        readNumber(*atmosphere, "fog_height_falloff", "atmosphere", result.errors, s.atmosphere.fogHeightFalloff);
+        readNumber(*atmosphere, "ambient", "atmosphere", result.errors, s.atmosphere.ambient);
+        readNumber(*atmosphere, "exposure", "atmosphere", result.errors, s.atmosphere.exposure);
+        readVec3(*atmosphere, "sky_zenith", "atmosphere", result.errors, s.atmosphere.skyZenith);
+        readVec3(*atmosphere, "sky_horizon", "atmosphere", result.errors, s.atmosphere.skyHorizon);
+    }
+    if (const Json::Object* water = nullptr; (readObject(root, "water", "", result.errors, water), water)) {
+        checkKeys(*water, {"enabled", "level"}, "water", result.errors);
+        readBool(*water, "enabled", "water", result.errors, s.water.enabled);
+        readNumber(*water, "level", "water", result.errors, s.water.level);
+    }
+    if (const Json::Object* execution = nullptr; (readObject(root, "execution", "", result.errors, execution), execution)) {
+        if (s.version == LEGACY_VERSION) {
+            // v1 had no execution.samples: load at one sample per pixel to preserve its result.
+            checkKeys(*execution, {"backend", "max_steps", "shadow_steps", "render_scale"}, "execution",
+                      result.errors);
+            s.execution.samples = 1;
+        } else {
+            checkKeys(*execution, {"backend", "max_steps", "shadow_steps", "render_scale", "samples"}, "execution",
+                      result.errors);
+            readUInt(*execution, "samples", "execution", result.errors, s.execution.samples);
+        }
+        readString(*execution, "backend", "execution", result.errors, s.execution.backend);
+        readUInt(*execution, "max_steps", "execution", result.errors, s.execution.maxSteps);
+        readUInt(*execution, "shadow_steps", "execution", result.errors, s.execution.shadowSteps);
+        readNumber(*execution, "render_scale", "execution", result.errors, s.execution.renderScale);
+    }
+
+    if (!result.errors.empty())
+        return result;
+
+    const ValidationResult validation = validateSeed(s);
+    if (!validation.ok()) {
+        result.errors = validation.errors;
+        return result;
+    }
+    result.seed = std::move(s);
+    return result;
+}
+
+LoadResult loadSeedFile(const std::filesystem::path& path) {
+    LoadResult result;
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        result.errors.push_back("cannot open seed file '" + path.string() + "'");
+        return result;
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return loadSeedString(buffer.str());
+}
+
+ValidationResult validateSeed(const Seed& s) {
+    ValidationResult result;
+    auto& errors = result.errors;
+
+    if (s.format != FORMAT)
+        errors.push_back("format must be '" + std::string(FORMAT) + "' (got '" + s.format + "')");
+    if (s.version != LEGACY_VERSION && s.version != VERSION)
+        errors.push_back("unsupported seed version " + std::to_string(s.version) + " (supported: " +
+                         std::to_string(LEGACY_VERSION) + ", " + std::to_string(VERSION) + ")");
+    if (s.id.empty() || s.id.size() > 128)
+        errors.push_back("id must be a non-empty string of at most 128 characters");
+    if (s.description.size() > 1024)
+        errors.push_back("description must be at most 1024 characters");
+    if (s.domain != DOMAIN_LANDSCAPE)
+        errors.push_back("unsupported domain '" + s.domain + "' (supported: " + std::string(DOMAIN_LANDSCAPE) + ")");
+
+    checkRangeU(s.resolution.width, "resolution.width", 16, 16384, errors);
+    checkRangeU(s.resolution.height, "resolution.height", 16, 16384, errors);
+
+    checkFinite(s.camera.position.x, "camera.position.x", errors);
+    checkFinite(s.camera.position.y, "camera.position.y", errors);
+    checkFinite(s.camera.position.z, "camera.position.z", errors);
+    checkFinite(s.camera.target.x, "camera.target.x", errors);
+    checkFinite(s.camera.target.y, "camera.target.y", errors);
+    checkFinite(s.camera.target.z, "camera.target.z", errors);
+    checkRange(s.camera.fovDegrees, "camera.fov_degrees", 10.0f, 120.0f, errors);
+    if (core::length(s.camera.target - s.camera.position) < 1e-3f)
+        errors.push_back("camera.target must differ from camera.position");
+
+    checkFinite(s.sun.azimuthDegrees, "sun.azimuth_degrees", errors);
+    checkRange(s.sun.elevationDegrees, "sun.elevation_degrees", -10.0f, 90.0f, errors);
+    checkRange(s.sun.intensity, "sun.intensity", 0.0f, 20.0f, errors);
+    checkVec3Range(s.sun.color, "sun.color", 0.0f, 10.0f, errors);
+
+    checkRangeU(s.terrain.octaves, "terrain.octaves", 1, 10, errors);
+    checkRange(s.terrain.amplitude, "terrain.amplitude", 0.1f, 500.0f, errors);
+    checkRange(s.terrain.baseFrequency, "terrain.base_frequency", 0.0001f, 1.0f, errors);
+    checkRange(s.terrain.lacunarity, "terrain.lacunarity", 1.1f, 4.0f, errors);
+    checkRange(s.terrain.gain, "terrain.gain", 0.1f, 0.95f, errors);
+    checkRange(s.terrain.ridgeMix, "terrain.ridge_mix", 0.0f, 1.0f, errors);
+    checkRange(s.terrain.warp, "terrain.warp", 0.0f, 2.0f, errors);
+
+    checkRange(s.atmosphere.fogDensity, "atmosphere.fog_density", 0.0f, 0.2f, errors);
+    checkRange(s.atmosphere.fogHeightFalloff, "atmosphere.fog_height_falloff", 0.0f, 1.0f, errors);
+    checkRange(s.atmosphere.ambient, "atmosphere.ambient", 0.0f, 2.0f, errors);
+    checkRange(s.atmosphere.exposure, "atmosphere.exposure", 0.05f, 10.0f, errors);
+    checkVec3Range(s.atmosphere.skyZenith, "atmosphere.sky_zenith", 0.0f, 10.0f, errors);
+    checkVec3Range(s.atmosphere.skyHorizon, "atmosphere.sky_horizon", 0.0f, 10.0f, errors);
+
+    checkRange(s.water.level, "water.level", -100.0f, 100.0f, errors);
+
+    if (s.execution.backend != "gpu" && s.execution.backend != "cpu")
+        errors.push_back("execution.backend must be 'gpu' or 'cpu' (got '" + s.execution.backend + "')");
+    checkRangeU(s.execution.maxSteps, "execution.max_steps", 8, 1024, errors);
+    checkRangeU(s.execution.shadowSteps, "execution.shadow_steps", 0, 128, errors);
+    checkRange(s.execution.renderScale, "execution.render_scale", 0.25f, 2.0f, errors);
+    if (s.version >= 2)
+        checkRangeU(s.execution.samples, "execution.samples", 1, 16, errors);
+
+    return result;
+}
+
+std::string canonicalJson(const Seed& s) {
+    std::string out;
+    out.reserve(1200);
+    out += "{\"format\":" + quoteString(s.format);
+    out += ",\"version\":" + std::to_string(s.version);
+    out += ",\"id\":" + quoteString(s.id);
+    out += ",\"description\":" + quoteString(s.description);
+    out += ",\"domain\":" + quoteString(s.domain);
+    out += ",\"seed\":" + std::to_string(s.seed);
+    out += ",\"resolution\":{\"width\":" + std::to_string(s.resolution.width) + ",\"height\":" +
+           std::to_string(s.resolution.height) + "}";
+    out += ",\"camera\":{\"position\":" + vec3Json(s.camera.position) + ",\"target\":" + vec3Json(s.camera.target) +
+           ",\"fov_degrees\":" + core::formatFloat(s.camera.fovDegrees) + "}";
+    out += ",\"sun\":{\"azimuth_degrees\":" + core::formatFloat(s.sun.azimuthDegrees) +
+           ",\"elevation_degrees\":" + core::formatFloat(s.sun.elevationDegrees) +
+           ",\"intensity\":" + core::formatFloat(s.sun.intensity) + ",\"color\":" + vec3Json(s.sun.color) + "}";
+    out += ",\"terrain\":{\"octaves\":" + std::to_string(s.terrain.octaves) +
+           ",\"amplitude\":" + core::formatFloat(s.terrain.amplitude) +
+           ",\"base_frequency\":" + core::formatFloat(s.terrain.baseFrequency) +
+           ",\"lacunarity\":" + core::formatFloat(s.terrain.lacunarity) +
+           ",\"gain\":" + core::formatFloat(s.terrain.gain) +
+           ",\"ridge_mix\":" + core::formatFloat(s.terrain.ridgeMix) +
+           ",\"warp\":" + core::formatFloat(s.terrain.warp) + "}";
+    out += ",\"atmosphere\":{\"fog_density\":" + core::formatFloat(s.atmosphere.fogDensity) +
+           ",\"fog_height_falloff\":" + core::formatFloat(s.atmosphere.fogHeightFalloff) +
+           ",\"ambient\":" + core::formatFloat(s.atmosphere.ambient) +
+           ",\"exposure\":" + core::formatFloat(s.atmosphere.exposure) +
+           ",\"sky_zenith\":" + vec3Json(s.atmosphere.skyZenith) +
+           ",\"sky_horizon\":" + vec3Json(s.atmosphere.skyHorizon) + "}";
+    out += ",\"water\":{\"enabled\":" + std::string(s.water.enabled ? "true" : "false") +
+           ",\"level\":" + core::formatFloat(s.water.level) + "}";
+    out += ",\"execution\":{\"backend\":" + quoteString(s.execution.backend) +
+           ",\"max_steps\":" + std::to_string(s.execution.maxSteps) +
+           ",\"shadow_steps\":" + std::to_string(s.execution.shadowSteps);
+    if (s.version >= 2)
+        out += ",\"samples\":" + std::to_string(s.execution.samples);
+    out += ",\"render_scale\":" + core::formatFloat(s.execution.renderScale) + "}}";
+    return out;
+}
+
+std::string prettyJson(const Seed& seed) {
+    const std::string canonical = canonicalJson(seed);
+    const auto parsed = core::parseJson(canonical);
+    if (!parsed.value)
+        return canonical;
+    return core::dumpJson(*parsed.value, true) + "\n";
+}
+
+std::string seedId(const Seed& seed) { return core::sha256Hex(canonicalJson(seed)); }
+
+std::string backendOrDefault(const Seed& seed, std::string_view overrideBackend) {
+    return overrideBackend.empty() ? seed.execution.backend : std::string(overrideBackend);
+}
+
+} // namespace seedlab::seed

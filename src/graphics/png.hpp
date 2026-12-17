@@ -1,18 +1,21 @@
-// Minimal PNG writer (uncompressed deflate blocks) for screenshots: no image library needed.
+// Minimal PNG writer (uncompressed deflate blocks): no image library needed.
 #pragma once
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
 
+namespace seedlab::graphics {
+
 inline bool writePng(const char* path, const unsigned char* rgba, std::uint32_t width, std::uint32_t height) {
     std::vector<unsigned char> raw;
-    raw.reserve((std::size_t{width} * 3 + 1) * height);
+    raw.reserve((static_cast<std::size_t>(width) * 3 + 1) * height);
     for (std::uint32_t y = 0; y < height; ++y) {
         raw.push_back(0); // no filter
         for (std::uint32_t x = 0; x < width; ++x) {
-            const unsigned char* p = rgba + (std::size_t{y} * width + x) * 4;
+            const unsigned char* p = rgba + (static_cast<std::size_t>(y) * width + x) * 4;
             raw.insert(raw.end(), p, p + 3);
         }
     }
@@ -24,7 +27,8 @@ inline bool writePng(const char* path, const unsigned char* rgba, std::uint32_t 
         z.insert(z.end(), {static_cast<unsigned char>(at + len == raw.size()), static_cast<unsigned char>(len),
                            static_cast<unsigned char>(len >> 8), static_cast<unsigned char>(inverse),
                            static_cast<unsigned char>(inverse >> 8)});
-        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(at), raw.begin() + static_cast<std::ptrdiff_t>(at + len));
+        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(at),
+                 raw.begin() + static_cast<std::ptrdiff_t>(at + len));
     }
     std::uint32_t a = 1, b = 0;
     for (unsigned char c : raw) {
@@ -72,3 +76,5 @@ inline bool writePng(const char* path, const unsigned char* rgba, std::uint32_t 
     chunk("IEND", {});
     return std::fclose(f) == 0;
 }
+
+} // namespace seedlab::graphics

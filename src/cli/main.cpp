@@ -1,0 +1,806 @@
+#include "core/hash.hpp"
+#include "core/json.hpp"
+#include "core/math.hpp"
+#include "graphics/gpu_renderer.hpp"
+#include "graphics/png.hpp"
+#include "graphics/vk.hpp"
+#include "optimization/benchmark.hpp"
+#include "optimization/experiment.hpp"
+#include "runtime/session.hpp"
+#include "seed/seed.hpp"
+#include "synthesis/landscape.hpp"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace seedlab;
+
+constexpr const char* USAGE = R"(SeedLab — computational synthesis laboratory
+
+Usage:
+  seedlab info
+  seedlab validate <seed.json> [--canonical]
+  seedlab render <seed.json> --output <image.png> [options]
+  seedlab benchmark <seed.json> [options]
+  seedlab experiment <seed.json> [options]
+  seedlab preview <seed.json> [options]
+  seedlab version
+  seedlab help
+
+Common options:
+  --backend gpu|cpu     execution backend (default: seed execution.backend)
+  --width N --height N  override output resolution
+  --scale F             render scale relative to seed resolution (0.25..2)
+  --threads N           CPU backend worker threads (default: hardware concurrency)
+  --samples N           spatial AA samples per pixel, 1..16 (default: seed execution.samples)
+  --shaders DIR         directory containing compiled .spv shaders
+  --validate            enable Vulkan validation layers (needs tools/VulkanSDK)
+  --json FILE           write a JSON report (benchmark)
+
+Render options:
+  --output FILE.png     required PNG output path
+
+Benchmark options:
+  --warmup N            warmup renders (default 3)
+  --frames N            measured renders (default 20)
+
+Experiment options:
+  --output DIR          experiment directory (default experiments/run)
+  --candidates N        number of generated candidates (default 6)
+  --seed N              deterministic experiment seed (default 1)
+  --warmup N            warmup renders per candidate (default 1)
+  --frames N            measured renders per candidate (default 3)
+
+Preview keys:
+  Left/Right sun azimuth, Up/Down sun elevation, +/- exposure, R reset, S save preview.png, Esc quit
+)";
+
+[[nodiscard]] std::string compilerString() {
+#if defined(_MSC_VER)
+    return "MSVC " + std::to_string(_MSC_VER);
+#elif defined(__clang__)
+    return "Clang " + std::string(__clang_version__);
+#elif defined(__GNUC__)
+    return "GCC " + std::to_string(__GNUC__) + "." + std::to_string(__GNUC_MINOR__);
+#else
+    return "unknown compiler";
+#endif
+}
+
+[[nodiscard]] std::uint32_t parseU32(const std::string& text, const std::string& name) {
+    std::uint32_t value = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+        throw std::runtime_error(name + " expects a non-negative integer (got '" + text + "')");
+    return value;
+}
+
+[[nodiscard]] std::uint64_t parseU64(const std::string& text, const std::string& name) {
+    std::uint64_t value = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+        throw std::runtime_error(name + " expects a non-negative integer (got '" + text + "')");
+    return value;
+}
+
+[[nodiscard]] float parseFloat(const std::string& text, const std::string& name) {
+    float value = 0.0f;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !std::isfinite(value))
+        throw std::runtime_error(name + " expects a number (got '" + text + "')");
+    return value;
+}
+
+[[nodiscard]] std::filesystem::path executableDir(const char* argv0) {
+    std::error_code ec;
+    std::filesystem::path path = std::filesystem::absolute(argv0, ec);
+    if (ec)
+        path = argv0;
+    path = path.lexically_normal();
+    return path.parent_path();
+}
+
+[[nodiscard]] std::string resolveShaderDir(const char* argv0, const std::string& overrideDir) {
+    std::vector<std::filesystem::path> candidates;
+    if (!overrideDir.empty())
+        candidates.emplace_back(overrideDir);
+    if (const char* env = std::getenv("SEEDLAB_SHADERS"); env && *env)
+        candidates.emplace_back(env);
+    candidates.push_back(executableDir(argv0) / "shaders");
+    candidates.push_back(std::filesystem::current_path() / "shaders");
+    for (const auto& candidate : candidates)
+        if (std::filesystem::exists(candidate / "landscape.main.spv"))
+            return candidate.string();
+    return (executableDir(argv0) / "shaders").string();
+}
+
+[[nodiscard]] std::string formatMetric(double value, int precision = 3) {
+    if (std::isinf(value))
+        return "inf";
+    if (std::isnan(value))
+        return "n/a";
+    char buffer[64]{};
+    std::snprintf(buffer, sizeof buffer, "%.*f", precision, value);
+    return buffer;
+}
+
+void printSeedErrors(const std::vector<std::string>& errors) {
+    for (const auto& error : errors)
+        std::fprintf(stderr, "  error: %s\n", error.c_str());
+}
+
+[[nodiscard]] seed::Seed loadSeedOrThrow(const std::string& path) {
+    const seed::LoadResult loaded = seed::loadSeedFile(path);
+    if (!loaded.ok()) {
+        std::fprintf(stderr, "seed validation failed for %s:\n", path.c_str());
+        printSeedErrors(loaded.errors);
+        throw std::runtime_error("invalid seed");
+    }
+    return *loaded.seed;
+}
+
+[[nodiscard]] runtime::Backend selectBackend(const seed::Seed& seed, const std::string& overrideBackend) {
+    const std::string name = seed::backendOrDefault(seed, overrideBackend);
+    const auto backend = runtime::parseBackend(name);
+    if (!backend)
+        throw std::runtime_error("unknown backend '" + name + "' (expected gpu or cpu)");
+    return *backend;
+}
+
+struct CommonOptions {
+    std::string backend;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    float scale = 0.0f;
+    unsigned threads = 0;
+    std::uint32_t samples = 0;
+    std::string shaders;
+    bool validate = false;
+};
+
+void applyCommonOption(const std::string& arg, int& i, int argc, char** argv, CommonOptions& options, bool& handled,
+                       const std::string& value = {}) {
+    handled = true;
+    if (arg == "--backend") options.backend = value;
+    else if (arg == "--width") options.width = parseU32(value, "--width");
+    else if (arg == "--height") options.height = parseU32(value, "--height");
+    else if (arg == "--scale") {
+        options.scale = parseFloat(value, "--scale");
+        if (options.scale < 0.25f || options.scale > 2.0f)
+            throw std::runtime_error("--scale must be in [0.25, 2]");
+    } else if (arg == "--threads") options.threads = parseU32(value, "--threads");
+    else if (arg == "--samples") {
+        options.samples = parseU32(value, "--samples");
+        if (options.samples < 1 || options.samples > 16)
+            throw std::runtime_error("--samples must be in [1, 16]");
+    } else if (arg == "--shaders") options.shaders = value;
+    else if (arg == "--validate") options.validate = true;
+    else handled = false;
+    (void)i;
+    (void)argc;
+    (void)argv;
+}
+
+[[nodiscard]] bool needsValue(const std::string& arg) {
+    return arg == "--backend" || arg == "--width" || arg == "--height" || arg == "--scale" || arg == "--threads" ||
+           arg == "--samples" || arg == "--shaders";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// info
+// ---------------------------------------------------------------------------------------------------------------
+int cmdInfo() {
+    std::cout << "SeedLab " << SEEDLAB_VERSION << "\n";
+    std::cout << "  purpose: discover, execute, measure and optimize computational seeds\n";
+    std::cout << "  seed format: " << seed::FORMAT << " v" << seed::VERSION << " (domains: " << seed::DOMAIN_LANDSCAPE << ")\n";
+    std::cout << "  compiler: " << compilerString() << " (C++23)\n";
+    std::cout << "  cpu: " << std::max(1u, std::thread::hardware_concurrency()) << " hardware threads\n";
+    std::cout << "  backends: cpu (reference), gpu (Vulkan 1.3 compute + Slang SPIR-V)\n";
+    std::cout << "  energy measurement: not available (no counter exposed through Vulkan)\n";
+
+    try {
+        graphics::Device device;
+        device.init(nullptr, false);
+        const auto& p = device.properties;
+        std::cout << "  gpu: " << p.deviceName << "\n";
+        std::cout << "    api: Vulkan " << VK_API_VERSION_MAJOR(p.apiVersion) << "." << VK_API_VERSION_MINOR(p.apiVersion)
+                  << "." << VK_API_VERSION_PATCH(p.apiVersion) << "\n";
+        std::cout << "    driver: " << device.driverName << " " << device.driverInfo << "\n";
+        std::cout << "    device type: "
+                  << (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? "discrete"
+                      : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? "integrated"
+                                                                                : "other")
+                  << "\n";
+        std::cout << "    memory budget extension: " << (device.memoryBudget ? "yes" : "no") << "\n";
+        std::cout << "    timestamps: " << (device.timestampSupported ? "yes" : "no") << "\n";
+        device.destroy();
+    } catch (const std::exception& e) {
+        std::cout << "  gpu: unavailable (" << e.what() << ")\n";
+    }
+    std::cout << "  usage: seedlab help\n";
+    return 0;
+}
+
+int cmdVersion() {
+    std::cout << "SeedLab " << SEEDLAB_VERSION << " (seed format " << seed::FORMAT << " v" << seed::VERSION << ")\n";
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// validate
+// ---------------------------------------------------------------------------------------------------------------
+int cmdValidate(int argc, char** argv) {
+    bool canonical = false;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--canonical") canonical = true;
+        else if (arg == "--help" || arg == "-h") { std::cout << "Usage: seedlab validate <seed.json> [--canonical]\n"; return 0; }
+        else if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        else positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("validate expects exactly one seed file");
+    const seed::LoadResult loaded = seed::loadSeedFile(positional[0]);
+    if (!loaded.ok()) {
+        std::fprintf(stderr, "invalid seed %s:\n", positional[0].c_str());
+        printSeedErrors(loaded.errors);
+        return 1;
+    }
+    const seed::Seed& s = *loaded.seed;
+    if (canonical) {
+        std::cout << seed::canonicalJson(s) << "\n";
+        return 0;
+    }
+    std::cout << "valid seed\n";
+    std::cout << "  file: " << positional[0] << "\n";
+    std::cout << "  seed id: " << seed::seedId(s) << "\n";
+    std::cout << "  name: " << s.id << "\n";
+    std::cout << "  domain: " << s.domain << " (format " << s.format << " v" << s.version << ")\n";
+    std::cout << "  default backend: " << s.execution.backend << "\n";
+    std::cout << "  resolution: " << s.resolution.width << "x" << s.resolution.height << " (scale "
+              << s.execution.renderScale << ")\n";
+    std::cout << "  canonical bytes: " << seed::canonicalJson(s).size() << "\n";
+    std::cout << "  description: " << s.description << "\n";
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// render
+// ---------------------------------------------------------------------------------------------------------------
+int cmdRender(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    std::string output;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        if (arg == "--output" || arg == "-o") {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            output = argv[++i];
+            continue;
+        }
+        if (needsValue(arg)) {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            const std::string value = argv[++i];
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, value);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled) continue;
+        if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("render expects exactly one seed file");
+    if (output.empty())
+        throw std::runtime_error("render requires --output <file.png>");
+
+    const seed::Seed seed = loadSeedOrThrow(positional[0]);
+    const runtime::Backend backend = selectBackend(seed, common.backend);
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    runtime::RenderOptions options;
+    options.width = common.width;
+    options.height = common.height;
+    options.scale = common.scale;
+    options.threads = common.threads;
+    options.samples = common.samples;
+
+    runtime::Session session(backend, shaderDir, common.validate);
+    const runtime::RenderOutcome outcome = session.render(seed, options, true);
+    if (!graphics::writePng(output.c_str(), outcome.image.rgba.data(), outcome.image.width, outcome.image.height))
+        throw std::runtime_error("cannot write PNG '" + output + "'");
+
+    const runtime::RenderReport& r = outcome.report;
+    const std::string id = seed::seedId(seed);
+    const std::string hash = optimization::imageHash(outcome.image);
+    std::cout << "seedlab render\n";
+    std::cout << "  seed: " << positional[0] << "\n";
+    std::cout << "  seed id: " << id << "\n";
+    std::cout << "  backend: " << runtime::backendName(r.backend) << " (" << r.deviceName << ")\n";
+    std::cout << "  api: " << r.apiVersion << "\n";
+    std::cout << "  driver: " << r.driverInfo << "\n";
+    std::cout << "  resolution: " << r.width << "x" << r.height << " | samples: " << r.samples
+              << " (spatial AA)\n";
+    std::cout << "  wall time: " << formatMetric(r.wallMs) << " ms\n";
+    if (r.gpuTimingValid)
+        std::cout << "  gpu pass time: " << formatMetric(r.gpuMs) << " ms (Vulkan timestamp)\n";
+    std::cout << "  host memory: " << formatMetric(static_cast<double>(r.hostMemoryBytes) / (1024.0 * 1024.0), 2)
+              << " MiB (framebuffer)\n";
+    if (r.backend == runtime::Backend::Gpu) {
+        std::cout << "  gpu allocated: " << formatMetric(static_cast<double>(r.gpuAllocatedBytes) / (1024.0 * 1024.0), 2)
+                  << " MiB (targets + readback + uniforms)\n";
+        std::cout << "  vram used (process): "
+                  << (r.vramUsedMiB >= 0.0 ? formatMetric(r.vramUsedMiB, 1) + " MiB" : std::string("unavailable"))
+                  << "\n";
+    }
+    std::cout << "  image hash: " << hash << "\n";
+    std::cout << "  output: " << output << " (" << outcome.image.width << "x" << outcome.image.height << " PNG)\n";
+    std::cout << "  reproducibility: seed id + backend + resolution + image hash identify this result\n";
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// benchmark
+// ---------------------------------------------------------------------------------------------------------------
+int cmdBenchmark(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    std::string jsonPath;
+    int warmup = 3;
+    int frames = 20;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        if (arg == "--json") {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            jsonPath = argv[++i];
+            continue;
+        }
+        if (arg == "--warmup") {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            warmup = static_cast<int>(parseU32(argv[++i], arg));
+            continue;
+        }
+        if (arg == "--frames") {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            frames = static_cast<int>(parseU32(argv[++i], arg));
+            if (frames < 1) throw std::runtime_error("--frames must be at least 1");
+            continue;
+        }
+        if (needsValue(arg)) {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            const std::string value = argv[++i];
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, value);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled) continue;
+        if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("benchmark expects exactly one seed file");
+
+    const seed::Seed seed = loadSeedOrThrow(positional[0]);
+    const runtime::Backend backend = selectBackend(seed, common.backend);
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    runtime::RenderOptions options;
+    options.width = common.width;
+    options.height = common.height;
+    options.scale = common.scale;
+    options.threads = common.threads;
+    options.samples = common.samples;
+
+    runtime::Session session(backend, shaderDir, common.validate);
+    const optimization::BenchmarkResult r =
+        optimization::runBenchmark(session, seed, options, warmup, frames);
+
+    std::cout << "seedlab benchmark\n";
+    std::cout << "  seed: " << positional[0] << "\n";
+    std::cout << "  seed id: " << r.seedId << "\n";
+    std::cout << "  backend: " << runtime::backendName(r.backend) << " (" << r.deviceName << ")\n";
+    std::cout << "  api: " << r.apiVersion << " | driver: " << r.driverInfo << "\n";
+    std::cout << "  resolution: " << r.width << "x" << r.height << " | samples: " << r.samples
+              << " | warmup: " << r.warmup << " | frames: " << r.frames << "\n";
+    std::cout << "  wall ms: mean " << formatMetric(r.wallMs.mean) << ", median " << formatMetric(r.wallMs.median)
+              << ", p95 " << formatMetric(r.wallMs.p95) << ", min " << formatMetric(r.wallMs.min) << ", max "
+              << formatMetric(r.wallMs.max) << "\n";
+    if (r.gpuTimingValid)
+        std::cout << "  gpu ms:  mean " << formatMetric(r.gpuMs.mean) << ", median " << formatMetric(r.gpuMs.median)
+                  << ", p95 " << formatMetric(r.gpuMs.p95) << ", min " << formatMetric(r.gpuMs.min) << ", max "
+                  << formatMetric(r.gpuMs.max) << " (Vulkan timestamp)\n";
+    else
+        std::cout << "  gpu ms:  unavailable\n";
+    std::cout << "  throughput: " << formatMetric(r.mpixPerSec, 2) << " MPix/s ("
+              << formatMetric(r.wallMs.mean > 0.0 ? 1000.0 / r.wallMs.mean : 0.0, 1) << " fps from mean wall time)\n";
+    std::cout << "  host memory: " << formatMetric(static_cast<double>(r.hostMemoryBytes) / (1024.0 * 1024.0), 2)
+              << " MiB (framebuffer readback)\n";
+    if (r.backend == runtime::Backend::Gpu) {
+        std::cout << "  gpu allocated: " << formatMetric(static_cast<double>(r.gpuAllocatedBytes) / (1024.0 * 1024.0), 2)
+                  << " MiB (targets + readback + uniforms)\n";
+        std::cout << "  vram used (process): "
+                  << (r.vramUsedMiB >= 0.0 ? formatMetric(r.vramUsedMiB, 1) + " MiB" : std::string("unavailable"))
+                  << "\n";
+    }
+    std::cout << "  energy: not measured (no counter exposed through Vulkan)\n";
+    std::cout << "  image hash: " << r.imageHash << "\n";
+    std::cout << "  deterministic: " << (r.deterministic ? "yes" : "NO") << "\n";
+
+    if (!jsonPath.empty()) {
+        std::ofstream file(jsonPath, std::ios::binary);
+        if (!file)
+            throw std::runtime_error("cannot write '" + jsonPath + "'");
+        file << optimization::benchmarkJson(r);
+        std::cout << "  json: " << jsonPath << "\n";
+    }
+    return r.deterministic ? 0 : 2;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// experiment
+// ---------------------------------------------------------------------------------------------------------------
+int cmdExperiment(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    std::string outputDir = "experiments/run";
+    std::uint32_t candidates = 6;
+    std::uint64_t experimentSeed = 1;
+    int warmup = 1;
+    int frames = 3;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            return argv[++i];
+        };
+        if (arg == "--output" || arg == "-o") { outputDir = value(); continue; }
+        if (arg == "--candidates") { candidates = parseU32(value(), arg); continue; }
+        if (arg == "--seed") { experimentSeed = parseU64(value(), arg); continue; }
+        if (arg == "--warmup") { warmup = static_cast<int>(parseU32(value(), arg)); continue; }
+        if (arg == "--frames") {
+            frames = static_cast<int>(parseU32(value(), arg));
+            if (frames < 1) throw std::runtime_error("--frames must be at least 1");
+            continue;
+        }
+        if (needsValue(arg)) {
+            const std::string v = value();
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, v);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled) continue;
+        if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("experiment expects exactly one seed file");
+    if (candidates == 0)
+        throw std::runtime_error("--candidates must be at least 1");
+
+    const seed::Seed seed = loadSeedOrThrow(positional[0]);
+    const runtime::Backend backend = selectBackend(seed, common.backend);
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    runtime::RenderOptions options;
+    options.width = common.width;
+    options.height = common.height;
+    options.scale = common.scale;
+    options.threads = common.threads;
+    options.samples = common.samples;
+
+    runtime::Session session(backend, shaderDir, common.validate);
+    const optimization::ExperimentResult r =
+        optimization::runExperiment(session, seed, options, candidates, experimentSeed, warmup, frames, outputDir);
+
+    std::cout << "seedlab experiment\n";
+    std::cout << "  seed: " << positional[0] << " (id " << r.baseSeedId << ")\n";
+    std::cout << "  backend: " << runtime::backendName(r.baselineReport.backend) << " ("
+              << r.baselineReport.deviceName << ")\n";
+    std::cout << "  resolution: " << r.width << "x" << r.height << " | samples: " << r.samples
+              << " | experiment seed: " << r.experimentSeed << " | candidates: " << r.candidates.size() << "/"
+              << r.requestedCandidates << "\n";
+    std::cout << "  score: " << r.scoreFormula << " (lower is better; raw metrics preserved)\n";
+    std::cout << "  baseline: wall " << formatMetric(r.baseWallMs.mean) << " ms";
+    if (r.baseGpuTimingValid)
+        std::cout << ", gpu " << formatMetric(r.baseGpuMs.mean) << " ms";
+    std::cout << ", image " << r.baseImageHash.substr(0, 16) << "...\n\n";
+
+    std::printf("  %-14s %-42s %10s %10s %10s %9s %10s %6s %5s\n", "label", "mutation", "wall_ms", "gpu_ms",
+                "mae", "psnr_db", "score", "pareto", "det");
+    for (const auto& c : r.candidates) {
+        const std::string wall = formatMetric(c.wallMs.mean);
+        const std::string gpu = c.gpuTimingValid ? formatMetric(c.gpuMs.mean) : "-";
+        const std::string psnr = formatMetric(c.metrics.psnrDb, 2);
+        std::printf("  %-14s %-42s %10s %10s %10s %9s %10s %6s %5s\n", c.label.c_str(), c.mutation.c_str(),
+                    wall.c_str(), gpu.c_str(), formatMetric(c.metrics.meanAbsError, 5).c_str(), psnr.c_str(),
+                    formatMetric(c.score).c_str(), c.pareto ? "yes" : "no", c.deterministic ? "yes" : "NO");
+    }
+
+    const auto& best = r.candidates[static_cast<std::size_t>(r.bestIndex)];
+    const auto frontier = std::count_if(r.candidates.begin(), r.candidates.end(),
+                                        [](const auto& c) { return c.pareto; });
+    std::cout << "\n  best: " << best.label << " (" << best.mutation << ")\n";
+    std::cout << "  pareto frontier: " << frontier << " of " << r.candidates.size() << " candidates\n";
+    std::cout << "  preserved: " << (r.outputDir / "best.seed.json").string() << " and "
+              << (r.outputDir / "best.png").string() << "\n";
+    std::cout << "  record: " << (r.outputDir / "experiment.json").string() << "\n";
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// preview (optional windowed frontend; CLI remains primary)
+// ---------------------------------------------------------------------------------------------------------------
+struct PreviewContext {
+    SDL_Window* window = nullptr;
+    graphics::Device device;
+    graphics::Swapchain swapchain;
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE;
+    VkSemaphore acquired = VK_NULL_HANDLE;
+
+    void cleanup() {
+        if (device.handle)
+            vkDeviceWaitIdle(device.handle);
+        swapchain.destroy(device);
+        if (fence) vkDestroyFence(device.handle, fence, nullptr);
+        if (acquired) vkDestroySemaphore(device.handle, acquired, nullptr);
+        if (commandPool) vkDestroyCommandPool(device.handle, commandPool, nullptr);
+        device.destroy();
+        if (window) SDL_DestroyWindow(window);
+    }
+};
+
+int cmdPreview(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    std::uint32_t windowWidth = 0;
+    std::uint32_t windowHeight = 0;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
+        if (needsValue(arg)) {
+            if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
+            const std::string value = argv[++i];
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, value);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled) continue;
+        if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+    if (positional.size() != 1)
+        throw std::runtime_error("preview expects exactly one seed file");
+    windowWidth = common.width;
+    windowHeight = common.height;
+
+    const seed::Seed initialSeed = loadSeedOrThrow(positional[0]);
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    seed::Seed current = initialSeed;
+
+    if (!SDL_Init(SDL_INIT_VIDEO))
+        throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
+
+    PreviewContext ctx;
+    const std::uint32_t w = windowWidth != 0 ? windowWidth : std::min<std::uint32_t>(initialSeed.resolution.width, 1600);
+    const std::uint32_t h = windowHeight != 0 ? windowHeight : (windowWidth != 0
+        ? static_cast<std::uint32_t>(std::max(16.0, static_cast<double>(windowWidth) * initialSeed.resolution.height /
+                                                        initialSeed.resolution.width))
+        : std::min<std::uint32_t>(initialSeed.resolution.height, 900));
+    ctx.window = SDL_CreateWindow("SeedLab preview", static_cast<int>(w), static_cast<int>(h),
+                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!ctx.window) {
+        SDL_Quit();
+        throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
+    }
+
+    try {
+        ctx.device.init(ctx.window, common.validate);
+        graphics::GpuRenderer renderer(ctx.device, shaderDir);
+
+        const auto pixelSize = [&]() {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(ctx.window, &pw, &ph);
+            return VkExtent2D{static_cast<std::uint32_t>(std::max(pw, 0)), static_cast<std::uint32_t>(std::max(ph, 0))};
+        };
+        VkExtent2D extent = pixelSize();
+        if (extent.width == 0 || extent.height == 0)
+            extent = {w, h};
+        ctx.swapchain.create(ctx.device, extent, true);
+
+        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        poolInfo.queueFamilyIndex = ctx.device.family;
+        VK_CHECK(vkCreateCommandPool(ctx.device.handle, &poolInfo, nullptr, &ctx.commandPool));
+        VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocate.commandPool = ctx.commandPool;
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1;
+        VK_CHECK(vkAllocateCommandBuffers(ctx.device.handle, &allocate, &ctx.commandBuffer));
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VK_CHECK(vkCreateFence(ctx.device.handle, &fenceInfo, nullptr, &ctx.fence));
+        VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VK_CHECK(vkCreateSemaphore(ctx.device.handle, &semaphoreInfo, nullptr, &ctx.acquired));
+
+        std::cout << "SeedLab preview: " << ctx.device.properties.deviceName << "\n"
+                  << "  " << USAGE << "\n";
+
+        bool running = true;
+        bool dirty = true;
+        while (running) {
+            SDL_Event event;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT) {
+                    running = false;
+                } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                    switch (event.key.key) {
+                        case SDLK_ESCAPE: running = false; break;
+                        case SDLK_LEFT: current.sun.azimuthDegrees -= 5.0f; dirty = true; break;
+                        case SDLK_RIGHT: current.sun.azimuthDegrees += 5.0f; dirty = true; break;
+                        case SDLK_UP: current.sun.elevationDegrees = std::min(90.0f, current.sun.elevationDegrees + 3.0f); dirty = true; break;
+                        case SDLK_DOWN: current.sun.elevationDegrees = std::max(-10.0f, current.sun.elevationDegrees - 3.0f); dirty = true; break;
+                        case SDLK_EQUALS: case SDLK_KP_PLUS:
+                            current.atmosphere.exposure = std::min(10.0f, current.atmosphere.exposure * 1.08f); dirty = true; break;
+                        case SDLK_MINUS: case SDLK_KP_MINUS:
+                            current.atmosphere.exposure = std::max(0.05f, current.atmosphere.exposure / 1.08f); dirty = true; break;
+                        case SDLK_R: current = initialSeed; dirty = true; break;
+                        case SDLK_S: {
+                            core::Image shot;
+                            runtime::RenderOptions previewOptions;
+                            previewOptions.samples = common.samples;
+                            renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height,
+                                            runtime::resolveSamples(current, previewOptions), &shot);
+                            if (graphics::writePng("preview.png", shot.rgba.data(), shot.width, shot.height))
+                                std::cout << "saved preview.png\n";
+                            dirty = true;
+                            break;
+                        }
+                        default: break;
+                    }
+                }
+            }
+            if (!running)
+                break;
+            if ((SDL_GetWindowFlags(ctx.window) & SDL_WINDOW_MINIMIZED) || !graphics::Swapchain::surfaceHasArea(ctx.device)) {
+                SDL_Delay(16);
+                continue;
+            }
+            const VkExtent2D wanted = pixelSize();
+            if (wanted.width != ctx.swapchain.extent.width || wanted.height != ctx.swapchain.extent.height) {
+                vkDeviceWaitIdle(ctx.device.handle);
+                ctx.swapchain.destroy(ctx.device);
+                ctx.swapchain.create(ctx.device, wanted, true);
+                dirty = true;
+            }
+            if (dirty) {
+                runtime::RenderOptions previewOptions;
+                previewOptions.samples = common.samples;
+                renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height,
+                                runtime::resolveSamples(current, previewOptions), nullptr);
+                dirty = false;
+            }
+
+            std::uint32_t imageIndex = 0;
+            const VkResult acquire = vkAcquireNextImageKHR(ctx.device.handle, ctx.swapchain.handle, UINT64_MAX,
+                                                           ctx.acquired, VK_NULL_HANDLE, &imageIndex);
+            if (acquire == VK_ERROR_OUT_OF_DATE_KHR || acquire == VK_SUBOPTIMAL_KHR) {
+                vkDeviceWaitIdle(ctx.device.handle);
+                ctx.swapchain.destroy(ctx.device);
+                ctx.swapchain.create(ctx.device, pixelSize(), true);
+                dirty = true;
+                continue;
+            }
+            VK_CHECK(acquire);
+
+            VK_CHECK(vkResetCommandPool(ctx.device.handle, ctx.commandPool, 0));
+            VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            VK_CHECK(vkBeginCommandBuffer(ctx.commandBuffer, &beginInfo));
+            graphics::transition(ctx.commandBuffer, ctx.swapchain.images[imageIndex], VK_IMAGE_LAYOUT_UNDEFINED,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageBlit region{};
+            region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.srcOffsets[1] = {static_cast<std::int32_t>(renderer.output().extent.width),
+                                    static_cast<std::int32_t>(renderer.output().extent.height), 1};
+            region.dstOffsets[1] = {static_cast<std::int32_t>(ctx.swapchain.extent.width),
+                                    static_cast<std::int32_t>(ctx.swapchain.extent.height), 1};
+            vkCmdBlitImage(ctx.commandBuffer, renderer.output().handle, VK_IMAGE_LAYOUT_GENERAL,
+                           ctx.swapchain.images[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
+                           VK_FILTER_LINEAR);
+            graphics::transition(ctx.commandBuffer, ctx.swapchain.images[imageIndex],
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            VK_CHECK(vkEndCommandBuffer(ctx.commandBuffer));
+
+            VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submit.waitSemaphoreCount = 1;
+            submit.pWaitSemaphores = &ctx.acquired;
+            submit.pWaitDstStageMask = &waitStage;
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &ctx.commandBuffer;
+            submit.signalSemaphoreCount = 1;
+            submit.pSignalSemaphores = &ctx.swapchain.rendered[imageIndex];
+            VK_CHECK(vkQueueSubmit(ctx.device.queue, 1, &submit, ctx.fence));
+            VK_CHECK(vkWaitForFences(ctx.device.handle, 1, &ctx.fence, VK_TRUE, UINT64_MAX));
+            VK_CHECK(vkResetFences(ctx.device.handle, 1, &ctx.fence));
+
+            VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+            present.waitSemaphoreCount = 1;
+            present.pWaitSemaphores = &ctx.swapchain.rendered[imageIndex];
+            present.swapchainCount = 1;
+            present.pSwapchains = &ctx.swapchain.handle;
+            present.pImageIndices = &imageIndex;
+            const VkResult presented = vkQueuePresentKHR(ctx.device.queue, &present);
+            if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
+                vkDeviceWaitIdle(ctx.device.handle);
+                ctx.swapchain.destroy(ctx.device);
+                ctx.swapchain.create(ctx.device, pixelSize(), true);
+                dirty = true;
+            } else {
+                VK_CHECK(presented);
+            }
+        }
+    } catch (...) {
+        ctx.cleanup();
+        SDL_Quit();
+        throw;
+    }
+    ctx.cleanup();
+    SDL_Quit();
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc < 2) {
+            std::cout << USAGE;
+            return 0;
+        }
+        const std::string command = argv[1];
+        if (command == "help" || command == "--help" || command == "-h") {
+            std::cout << USAGE;
+            return 0;
+        }
+        if (command == "version" || command == "--version") return cmdVersion();
+        if (command == "info") return cmdInfo();
+        if (command == "validate") return cmdValidate(argc, argv);
+        if (command == "render") return cmdRender(argc, argv, argv[0]);
+        if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
+        if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
+        if (command == "preview") return cmdPreview(argc, argv, argv[0]);
+        std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());
+        return 2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        return 1;
+    }
+}

@@ -1,0 +1,237 @@
+# Benchmarks and Measurements
+
+This document records the measurement methodology and actual results. Claims require a recorded run; rerun the
+commands below after any renderer/shader/backend change and update the tables with the new environment and numbers.
+
+## Verified environment
+
+| Item | Value |
+| --- | --- |
+| Date | 2026-12-17 |
+| OS | Windows 11 |
+| CPU threads available | 12 |
+| GPU | NVIDIA GeForce RTX 2060 SUPER (discrete) |
+| GPU driver | NVIDIA 621.47 (driverInfo `621.47`) |
+| Vulkan API reported by driver | 1.4.357; SeedLab requests Vulkan 1.3 features |
+| Compiler | Visual Studio 2026 18.13.2, MSVC 19.52 (`/O2 /DNDEBUG`, C++23) |
+| CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
+| Slang | 2026.24.1 |
+| SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
+| Seed | `seeds/landscape.seed.json` (v2, seed id `36585f3dbcdc032d4bbe0ed08aa16030755cdc2c726c266543953cde092f94be`) |
+| Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
+
+## Commands
+
+```powershell
+# GPU, 1280x720, 4 AA samples, 10 warmup + 60 measured frames, JSON report
+build\seedlab.exe benchmark seeds\landscape.seed.json --backend gpu --warmup 10 --frames 60 --json build\bench-gpu-720.json
+
+# GPU, same seed, single sample (no AA) for the cost comparison
+build\seedlab.exe benchmark seeds\landscape.seed.json --backend gpu --samples 1 --warmup 10 --frames 60
+
+# GPU, 1920x1080, 4 AA samples, 5 warmup + 30 measured frames
+build\seedlab.exe benchmark seeds\landscape.seed.json --backend gpu --width 1920 --height 1080 --warmup 5 --frames 30
+
+# CPU reference, 1280x720, 4 AA samples, 1 warmup + 3 measured frames (12 hardware threads)
+build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --warmup 1 --frames 3
+
+# CPU reference, same seed, single sample
+build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --samples 1 --warmup 1 --frames 3
+
+# Cross-backend correctness (also CTest backend-cpu-gpu-match)
+build\backend-check.exe seeds\landscape.seed.json
+
+# AA error vs 16-sample reference at 96x54 (also CTest aa-quality-check)
+build\aa-check.exe seeds\landscape.seed.json
+```
+
+## Methodology
+
+- **Warmup**: `warmup` renders run before timed samples, excluding one-time device/pipeline/target allocation.
+- **Timed sample (GPU)**: `Session::render(seed, options, readback=false)` runs one compute dispatch and waits on
+  its fence. **Wall ms** is steady-clock time around uniform upload, command recording, queue submit and fence
+  wait, i.e. the single-frame end-to-end host-observed latency without readback. **GPU ms** comes from two
+  `vkCmdWriteTimestamp2` queries (`ALL_COMMANDS`) surrounding the dispatch; converted with `timestampPeriod`.
+  Readback is excluded from the timed loop; two additional readback renders after the loop compute the image
+  SHA-256 and verify determinism (byte-identical hashes).
+- **Timed sample (CPU)**: steady-clock time around the whole `renderCpu` call (all pixels and AA samples, worker
+  thread startup/join). `--threads` defaults to hardware concurrency (12 here).
+- **Statistics**: samples sorted; mean is arithmetic mean; median at 50th percentile index; p95 at 95th percentile
+  index (`floor(0.95·(n-1))`); min/max are sample extremes.
+- **Throughput**: `width·height / wall_mean` in MPix/s; single-frame FPS equivalent is `1000 / wall_mean`.
+- **Host memory**: framebuffer bytes `w·h·4` (`3.52 MiB` at 1280×720, `7.91 MiB` at 1920×1080).
+- **GPU allocated**: SeedLab's own target estimate = RGBA8 storage target + RGBA8 readback buffer + 256 B UBO
+  (`7.03 MiB` at 1280×720, `15.82 MiB` at 1920×1080). It excludes driver/loader overhead.
+- **VRAM used (process)**: device-local heap usage reported by `VK_EXT_memory_budget` for this process, including
+  driver overhead; it varies with other GPU activity/system state. Measured 9.8 MiB (720p run) and 14.4 MiB
+  (1080p run) this pass; an earlier M0 pass reported 23.7/28.4 MiB with the same code paths, so treat it as an
+  upper-bound-ish observation rather than a stable benchmark constant.
+- **Energy**: not measured. No energy counter is exposed through Vulkan and no vendor-specific telemetry is
+  introduced yet. Benchmark/experiment JSON records `energy_measured: false`.
+
+## Results
+
+### GPU backend — 1280×720, 4 AA samples (warmup 10, frames 60)
+
+| Metric | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms (render submit+wait, no readback) | 18.868 | 18.704 | 20.483 | 17.387 | 21.382 |
+| GPU ms (Vulkan timestamp around dispatch) | 18.696 | 18.547 | 20.341 | 17.227 | 21.226 |
+
+- Throughput: **48.84 MPix/s** (≈53 fps from mean wall time).
+- Host memory: 3.52 MiB; GPU allocated (SeedLab targets estimate): 7.03 MiB; process VRAM observed: 9.8 MiB.
+- Output image hash: `3f38e4101d723cfed580932285075f536a10f810a44c2c89b0a406e86e9de76c`.
+- Determinism: yes (two readback renders byte-identical).
+
+### GPU backend — 1280×720, 1 sample (no AA; warmup 10, frames 60)
+
+| Metric | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 4.636 | 4.445 | 5.276 | 4.334 | 6.002 |
+| GPU ms | 4.496 | 4.307 | 5.128 | 4.205 | 5.701 |
+
+- Throughput: **198.79 MPix/s** (≈216 fps from mean wall time).
+- Output image hash: `fc4f256f2fe4397d7c2ffc4efe55d081bd8fc60f2c8f11493606ad68b5dbbf92` (identical to the M0
+  single-sample render, confirming `samples=1` preserves the old pixel-centre result).
+- Determinism: yes.
+
+### Anti-aliasing cost / quality
+
+| Configuration | Wall mean | GPU mean | Throughput | Image hash |
+| --- | --- | --- | --- | --- |
+| 1280×720, samples=1 | 4.636 ms | 4.496 ms | 198.79 MPix/s | `fc4f256f…` |
+| 1280×720, samples=4 | 18.868 ms | 18.696 ms | 48.84 MPix/s | `3f38e410…` |
+
+Four jittered samples cost ≈4.07× single-sample wall time (≈4.16× GPU time) at 720p, almost exactly scaling with
+sample count. Visual inspection shows smoother ridge/shore edges. Objective pixel-error quality is measured by the
+`aa-quality-check` CTest entry (96×54 CPU renders vs a 16-sample reference; deterministic, monotonically
+decreasing):
+
+| Samples | MAE (/255) | RMSE (/255) | PSNR dB |
+| --- | --- | --- | --- |
+| 1 | 3.10282 | 7.30882 | 30.85 |
+| 2 | 2.30620 | 5.20533 | 33.80 |
+| 4 | 1.33648 | 3.16861 | 38.11 |
+| 8 | 0.72460 | 1.81421 | 42.96 |
+
+The default sample seed uses `samples=4` for quality; `--samples 1`/candidate execution fields can trade quality
+for speed. The error metric is pixel error against a finite (16-sample) reference, not a perceptual metric.
+
+### GPU backend — 1920×1080, 4 AA samples (warmup 5, frames 30)
+
+| Metric | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 38.888 | 39.076 | 41.109 | 36.128 | 42.231 |
+| GPU ms | 38.711 | 38.863 | 40.868 | 35.976 | 42.092 |
+
+- Throughput: **53.32 MPix/s** (≈25.7 fps from mean wall time).
+- Process VRAM observed: 14.4 MiB (host framebuffer 7.91 MiB, target estimate 15.82 MiB).
+- Image hash: `133a589b0aac83583c6336d152b4607889a747caec7a9953ecc9191b26770523`.
+- Determinism: yes.
+
+### CPU reference — 1280×720, 4 AA samples (warmup 1, frames 3, 12 threads)
+
+| Metric | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 2307.073 | 2308.898 | 2308.898 | 2301.243 | 2311.078 |
+
+- Throughput: **0.40 MPix/s** (≈0.4 fps single-frame). GPU mean wall time is ~122× faster at the same quality
+  (18.87 ms vs 2.31 s).
+- Host memory: 3.52 MiB framebuffer.
+- Output image hash: `b074731a76b2c76854b2b2a6ceb93d9f000bf9a8d5cbaf19bc7f05f99f1cef30` (differs from the GPU hash
+  because some pixels round by one 8-bit step; see backend agreement below).
+- Determinism: yes (same backend; byte-identical across CPU thread counts in unit tests).
+
+### CPU reference — 1280×720, 1 sample (warmup 1, frames 3, 12 threads)
+
+| Metric | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 614.715 | 598.029 | 598.029 | 597.641 | 648.473 |
+
+- Throughput: 1.50 MPix/s. Output hash `d2ace95d03c9a7823fc85f7bee865c4f806fd0145fcd8eed686d88181d08e619`
+  (same as the M0 CPU single-sample hash). Four CPU samples cost ≈3.75× the single-sample wall time.
+
+### CPU/GPU agreement — `backend-check` at 128×72
+
+| Metric | Value |
+| --- | --- |
+| MAE (RGB, normalized to [0,255]) | **0.0288 / 255** |
+| RMSE | 0.1746 / 255 |
+| PSNR | **63.29 dB** |
+| Byte-identical | no (floating-point rounding) |
+| GPU deterministic | yes |
+| GPU pass / wall | 1.40 ms / 2.75 ms (single small dispatch, 4 samples/pixel; includes submit latency) |
+
+The threshold in `tests/backend_check.cpp` is MAE ≤ 3/255 and PSNR ≥ 28 dB, far looser than observed so real
+shader/reference divergence is caught while platform floating-point differences remain tolerable. Do not loosen
+the threshold to hide divergence.
+
+### Memory summary
+
+| Resolution | Host framebuffer | GPU targets estimate | Process VRAM observed |
+| --- | --- | --- | --- |
+| 1280×720 | 3.52 MiB | 7.03 MiB | 9.8 MiB (this pass) / 23.7 MiB (earlier M0 pass) |
+| 1920×1080 | 7.91 MiB | 15.82 MiB | 14.4 MiB (this pass) / 28.4 MiB (earlier M0 pass) |
+
+VRAM figure includes device/context runtime overhead and varies with other GPU work; it is not the sum of
+SeedLab's targets. `vramUsedMiB` can be `-1` (`unavailable`) when the device does not expose the memory budget
+extension.
+
+## First experiment run (M1, baseline samples=4, warmup 2, frames 5, 6 candidates, experiment seed 1)
+
+Command:
+
+```powershell
+build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run --candidates 6 --seed 1 --warmup 2 --frames 5
+```
+
+Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 samples. Candidate generation now varies
+`max_steps`, `shadow_steps`, `octaves` and `samples`.
+
+| Label | Mutation | Wall mean ms | GPU mean ms | MAE (normalized) | PSNR dB | Score | Pareto | Deterministic |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| candidate-00 | max_steps=96 shadow_steps=16 octaves=6 samples=2 | 6.300 | 6.177 | 0.00425 | 34.10 | 6.515 | yes | yes |
+| candidate-01 | max_steps=64 shadow_steps=4 octaves=6 samples=4 | 11.256 | 11.097 | 0.00499 | 31.96 | 11.706 | no | yes |
+| candidate-02 | max_steps=80 shadow_steps=0 octaves=6 samples=1 | 2.746 | 2.639 | 0.00727 | 31.20 | 2.906 | yes | yes |
+| candidate-03 | max_steps=96 shadow_steps=0 octaves=6 samples=8 | 24.268 | 24.112 | 0.00634 | 32.34 | 25.499 | no | yes |
+| candidate-04 | max_steps=112 shadow_steps=16 octaves=6 samples=4 | 13.931 | 13.824 | 0.00321 | 35.13 | 14.288 | yes | yes |
+| candidate-05 | max_steps=48 shadow_steps=16 octaves=5 samples=4 | 9.701 | 9.580 | 0.01614 | 27.26 | 10.953 | no | yes |
+
+- Best by documented score: `candidate-02` (`max_steps=80`, `shadow_steps=0`, `octaves=6`, `samples=1`) — fastest
+  (2.75 ms wall), trading away AA and shadows (MAE 0.00727 normalized ≈ 1.85/255, PSNR 31.20 dB).
+- Pareto frontier: **3 of 6** (candidate-00, candidate-02, candidate-04). candidate-04 has the best fidelity of
+  the frontier (PSNR 35.13 dB, 13.93 ms); candidate-02 is the fastest cheap candidate; candidate-00 (6.30 ms,
+  PSNR 34.10 dB) sits between. candidate-03 is dominated by candidate-04; candidate-01/05 are dominated by
+  candidate-00.
+- All candidates deterministic. Artifacts preserved in `experiments/run/`: `baseline.seed.json`, `baseline.png`,
+  `candidate_XX.seed.json/.png`, `best.seed.json`, `best.png`, `experiment.json`.
+- Baseline wall time varies a few percent between runs (22.5 ms in the preceding run); compare timings within the
+  same run. With 5 frames on a desktop GPU, run-to-run variation is visible; use larger `--frames` for decisions.
+  Raw metrics and the Pareto set are preserved so the score-based choice can be revisited.
+
+## Optimisation/quality log
+
+| Change | Measurement | Result |
+| --- | --- | --- |
+| Adaptive step/banking heightfield march (replacing fixed 128-step march), 1 sample | 1280×720 GPU benchmark mean, final scene | 4.50 ms GPU / 4.64 ms wall; visibly less stair-stepping than early fixed march (early scene measured 8.1 ms single-shot; not a strict A/B because scene changed) |
+| Deterministic spatial AA: R2 jittered samples with per-pixel hash rotation (`execution.samples`, `--samples`) | 1280×720 GPU benchmark, samples 1 vs 4 | 4.64 ms → 18.87 ms wall (≈4.07×) for 4 samples; smoother silhouettes/shorelines; `samples=1` output hash unchanged from M0 |
+| Seed format v2 with v1 compatibility | `seed-tests` | v1 seeds load at samples=1 with original canonical v1 id; v2 requires 1..16 samples; unknown fields still rejected |
+| Objective AA error metric | `aa-quality-check` (96×54 CPU vs 16-sample reference) | MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8; deterministic, monotonic |
+| Candidate generation includes `samples` | Experiment run (6 candidates) | Candidate set now mixes 1/2/4/8 samples; best by score is single-sample/no-shadow candidate-02; Pareto frontier 3 of 6 preserves higher-fidelity candidates (00, 04) |
+
+## Known measurement limitations
+
+- GPU memory target estimate is analytic (RGBA8 target + readback + UBO) and excludes driver overhead; process
+  VRAM includes overhead and varies between runs. Neither is a full per-allocation audit.
+- Energy consumption is not measured.
+- The benchmark's `wall_ms` excludes image readback; use `render` wall time when end-to-end cost including readback
+  is needed.
+- Small sample counts (3–60 frames) can be affected by GPU clocks, desktop activity and warm-up; p95 is reported to
+  expose spread. CPU 720p measurements with 3 frames are expensive (~2.3 s/frame at 4 samples); use a lower
+  resolution when iterating on CPU optimizations.
+- Anti-aliasing quality currently has only visual inspection; no objective metric against a high-sample reference
+  is recorded yet.
+- Cross-backend hashes differ because CPU uses scalar float operations and the GPU uses vendor math; agreement is
+  measured by MAE/RMSE/PSNR rather than byte equality.
+- AA quality uses pixel error (MAE/RMSE/PSNR) against a finite 16-sample CPU reference at 96×54; it does not yet
+  measure perceptual/structural quality or temporal stability.

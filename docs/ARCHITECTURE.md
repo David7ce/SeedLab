@@ -1,0 +1,209 @@
+# SeedLab Architecture
+
+This is the M0 bootstrap architecture: small, explicit modules with one working GPU path, one CPU reference path
+and an optimization loop around them. The CLI is the primary interface. Optional preview is a thin frontend.
+
+## Module map and dependency direction
+
+```
+                      +-------------------------------+
+                      |           seedlab (CLI)       |
+                      |  src/cli/main.cpp             |
+                      +---------------+---------------+
+                                      |
+        +-----------------------------+-----------------------------+
+        |                                                           |
++-------v---------------------+                       +-------------v--------------+
+|  seedlab_gpu (static lib)   |                       |  seedlab_core (static lib) |
+|  src/graphics/vk.*          |---------------------->|  src/core/*                |
+|  src/graphics/gpu_renderer.*|                       |  src/seed/*                |
+|  src/runtime/session.*      |                       |  src/synthesis/*           |
+|  src/optimization/benchmark |                       |  src/runtime/cpu_renderer  |
+|  src/optimization/experiment|                       |  src/optimization/metrics  |
++-----------------------------+                       +----------------------------+
+        |  Vulkan 1.3, volk, Vulkan-Headers, SDL3               |  no Vulkan/SDL deps
+        v                                                       v
+  GPU backend: Vulkan compute + Slang SPIR-V             CPU reference math + unit-testable logic
+```
+
+- `seedlab_core` is pure C++23 (Threads only). It can be tested without a GPU or window.
+- `seedlab_gpu` owns Vulkan and SDL3. CLI, benchmark and experiment talk to backends through
+  `runtime::Session`, `runtime::RenderOptions`, `runtime::RenderOutcome`, `runtime::RenderReport`.
+- The renderer is headless-first: `graphics::Device::init(nullptr, validate)` creates a compute device with no
+  surface or swapchain extensions. SDL3 is used only for the optional `preview` command (window, events, Vulkan
+  surface/swapchain).
+- Shaders are compiled separately from the core model: CMake invokes `slangc` on `shaders/landscape.slang`
+  (`-target spirv -profile spirv_1_5 -stage compute`) into `build/shaders/landscape.main.spv`.
+
+## Data flow of one render
+
+```
+seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
+                                         |
+                     +-------------------+--------------------+
+                     |                                        |
+             CPU reference path                      GPU path
+   synthesis::compileScene + shadeSamplePixel  synthesis::compileScene + makeUniforms(..., samples)
+   samples x shadeLinear + one tone map        SceneUniforms (192 B UBO) + dispatch landscape.main.spv
+   multi-threaded row striping                 samples x shadeLinear + one tone map per pixel
+   RGBA8 Image                                 compute writes RGBA8 storage image (GENERAL layout)
+                                               copy-image-to-buffer readback when requested
+                     \                                        /
+                      +--------------------------------------+
+                                         |
+                             core::Image + RenderReport
+                                         |
+                     PNG writer / metrics / benchmark / experiment record
+```
+
+### Shared scene compilation
+
+`synthesis::compileScene(seed, width, height)` derives values once per frame on the CPU for both backends:
+
+- sun direction from azimuth/elevation (azimuth measured from +Z toward +X, Y up);
+- camera basis (`forward`, `right`, `up`), `tan(fov/2)` and aspect;
+- terrain height bounds `[minHeight, maxHeight]` used by both the CPU and GPU march.
+
+`makeUniforms` packs these into `SceneUniforms` (12 vectors of 4 × 32-bit words, 192 bytes), which is exactly
+`Globals` in `shaders/common.slang`:
+
+| Uniform vector | xyz / rgb | w |
+| --- | --- | --- |
+| `camPos` | eye position | tan(fov/2) |
+| `camRight` | camera right | aspect |
+| `camUp` | camera up | exposure |
+| `camFwd` | camera forward | unused |
+| `sunDir` | direction to sun | sun intensity |
+| `sunColor` | sun colour | ambient |
+| `skyZenith` | zenith colour | fog density |
+| `skyHorizon` | horizon colour | fog height falloff |
+| `terrainA` | amplitude, base frequency, lacunarity, gain | |
+| `terrainB` | ridge mix, warp, water level, water enabled (0/1) | |
+| `misc` | width, height, max steps, shadow steps | |
+| `info` | seed, octaves, AA samples, reserved (uints) | |
+
+The `static_assert(sizeof(SceneUniforms) == 192)` in `src/synthesis/landscape.hpp` guards the layout size; field
+semantics must be kept in step manually with `shaders/common.slang`.
+
+## Procedural landscape model
+
+Operations implemented identically in `src/synthesis/landscape.cpp` and `shaders/landscape.slang`:
+
+1. **Deterministic hash/noise** — PCG hash (`pcgHash`) and lattice `hash2`; value noise with quintic interpolation.
+   `hash2` uses wrapping 32-bit unsigned arithmetic so negative lattice coordinates behave the same in C++ and
+   SPIR-V/Slang.
+2. **Domain warp + fBm** — two warp noise lookups displace the base coordinates (when `warp > 0`); octaves of value
+   noise blended with a ridged variant (`1 - |2n - 1|`) by `ridge_mix`, scaled by `gain`/`lacunarity`, normalized
+   by the amplitude sum, then mapped to height `(fbm - 0.35) * amplitude`. Guaranteed raw range [0,1], so terrain
+   height lies within `[-0.35·amp, 0.65·amp]`.
+3. **Terrain normal** — central differences with epsilon 0.2.
+4. **Ray intersection** — per-pixel camera ray through a pinhole camera. Rays intersect the slab between
+   `minHeight` and `maxHeight`, then adaptively march: high above the terrain the ray takes larger steps and banks
+   unused iterations; near the surface the remaining budget shrinks the step. A sign change is refined with 8
+   bisection steps. Max iterations = `execution.max_steps` (default 256). Rays that leave the slab or exceed 900
+   units miss.
+5. **Water plane** — optional flat plane at `water.level`; when a ray descends through it before the terrain hit,
+   the water is shaded with rippled normal from value noise, Fresnel blend of deep-water colour and a tinted sky
+   reflection, and a sun specular term. No simulation or refraction.
+6. **Shadows / sun visibility** — up to `execution.shadow_steps` samples toward the sun over 160 units; soft
+   penumbra from normalized clearance. Zero steps disables shadow marching.
+7. **Terrain material and lighting** — slope/height/noise blended grass (low), rock (steep) and snow (above
+   `0.36·amplitude`), shoreline sand when water is enabled; Lambert direct sun + sky-tinted ambient.
+8. **Sky and fog** — gradient from horizon to zenith colour with `pow(up, 0.35)`, sun glow + disk from angular
+   dot product, below-horizon darkening. Fog blends toward sky colour along the ray using exponential optical
+   depth scaled by height `max(y, 0)`: `1 - exp(-density · dist · exp(-falloff · height))`.
+9. **Anti-aliasing** — deterministic spatial AA: for `execution.samples` in 1..16, ray directions are jittered
+   with the R2 low-discrepancy sequence plus a per-pixel Cranley–Patterson rotation from `hash1(pixel*2+1/2)`
+   (`sampleOffset` in C++ and Slang). Linear radiance is accumulated and averaged before exposure/ACES/gamma is
+   applied once. With `samples = 1` the offset is the pixel centre, matching the pre-AA result exactly.
+10. **Display transform** — exposure multiply, per-channel ACES fit, gamma 1/2.2, clamped, converted to bytes
+    (CPU: `floor(v·255 + 0.5)`; GPU: UNORM storage write).
+
+The project intentionally uses a single full-screen ray-marched heightfield with no geometry pipeline, no textures
+and no external assets. This gives a small, inspectable, deterministic testbed for seeds, benchmarks and
+experiments. Spatial AA smooths edges and shorelines but costs nearly linearly in sample count (~4× at 4 samples).
+Within one sample the march can still miss thin crests at grazing angles; temporal accumulation and perceptual
+AA quality metrics are future work. Pixel-error AA quality is measured by `aa-quality-check` (96×54 CPU, 1/2/4/8
+samples vs 16-sample reference: MAE 3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/38.11/42.96 dB).
+
+## Runtime and backends
+
+`runtime::Session(Backend, shaderDir, validate)` creates either:
+
+- **CPU:** just calls `renderCpu` per render. `RenderOptions` derives resolution (`--width/--height` or seed
+  resolution × scale) and AA sample count (`--samples` or `execution.samples`, clamped 1..16).
+  `renderCpu` compiles the scene, then renders rows with one or more worker threads (`std::thread` workers pull
+  rows from an atomic counter; thread count defaults to hardware concurrency, clamped 1..64). Each pixel calls
+  `shadeSamplePixel` (samples × `shadeLinear`, one tone map); results are independent of thread count. Time is
+  steady-clock wall time around the whole render.
+- **GPU:** creates one headless `graphics::Device` and one `graphics::GpuRenderer` at session construction.
+  `GpuRenderer` owns a descriptor set layout (binding 0 uniform buffer, binding 1 storage image), compute pipeline,
+  command pool/buffer, fence, query pool (2 timestamps when supported), 256-byte host-visible UBO, RGBA8 storage
+  target (`STORAGE | TRANSFER_SRC`) and host-visible readback buffer. Each `render` uploads uniforms, records one
+  dispatch (`ceil(w/8) × ceil(h/8) × 1`), writes timestamps before/after dispatch with `ALL_COMMANDS` stage,
+  optionally copies the target to the readback buffer after a full barrier, submits and waits on its fence, and
+  reads the timestamps if the queue/device supports timestamps (`timestampPeriod`, `timestampValidBits`). Targets
+  are recreated only when the resolution changes.
+
+`RenderReport` is the backend-independent measurement record: backend, width/height, resolved AA sample count,
+wall ms, GPU ms + validity, host framebuffer bytes, GPU allocated bytes estimate, process VRAM used via
+`VK_EXT_memory_budget` (if present), device name, API version, driver info. Energy is not exposed and is recorded
+as unmeasured.
+
+`Session::render(seed, options, readback=false)` skips the GPU copy-to-host for timing loops; `benchmark` and
+`experiment` do final readback renders outside timed samples to hash the result and verify determinism.
+
+## Vulkan device details
+
+- Instance API version 1.3; device requested with `synchronization2` and
+  `shaderStorageImageWriteWithoutFormat` (the latter is required; init fails with a clear message if absent).
+- Prefers discrete GPUs; select a queue family with compute (and graphics+compute+present for windowed preview).
+- `volk` loads Vulkan dynamically, so build only needs headers and a loader at runtime.
+- Shaders are SPIR-V 1.5 compute, entry `main`, loaded from `shaderDir/landscape.main.spv`.
+- Device memory budget extension is enabled when available (reported VRAM is this process's device-local heap
+  usage, not total board memory).
+- Optional `--validate` enables `VK_LAYER_KHRONOS_validation` plus synchronization validation. The validation layer
+  is downloaded by `scripts/bootstrap.ps1 -Validation` into `tools/VulkanSDK/Bin`.
+
+## Seed representation and validation
+
+- `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
+  rejection, `\u` escapes, nesting limit).
+- `src/seed/seed.*` holds the versioned structs. Current format version is 2; version 1 seeds are loaded as
+  `execution.samples = 1` and canonicalized without the `samples` field so old ids survive. The loader requires
+  every v2 field except `description`; unknown fields, wrong types, non-integers for integer fields, and
+  out-of-range values produce explicit error strings with field paths. Ranges and the full schema are in
+  [`SEED_FORMAT.md`](SEED_FORMAT.md).
+- `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
+  `prettyJson` is for humans and preserving best candidates. `seed::Seed` carries an `execution` section (backend,
+  max steps, shadow steps, samples for v2, render scale) that is also part of the seed id.
+
+## Optimization layer
+
+- `optimization::compareImages(reference, candidate)` computes normalized mean absolute error over RGB samples
+  (alpha excluded), RMSE, PSNR (infinite when identical), byte-identical flag and candidate image SHA-256.
+- `optimization::runBenchmark` warms up, collects wall/GPU samples, fits mean/median/p95/min/max, reads back two
+  images for hash/determinism, and estimates throughput and memory.
+- `synthesis::generateCandidates(base, count, experimentSeed)` uses PCG32 deterministic sampling over a small grid
+  of cost/quality controls and deduplicates candidates.
+- `optimization::runExperiment` renders a baseline, measures each candidate, compares images to the baseline,
+  computes the documented score, marks the Pareto frontier on (wall time, mean absolute error), preserves every
+  candidate seed/image and writes `experiment.json`, `best.seed.json`, `best.png` into the output directory.
+- No LLM or external service is involved anywhere at runtime.
+
+## Tests
+
+| CTest name | Source | What it covers |
+| --- | --- | --- |
+| `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
+| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, samples range errors, invalid seeds rejected with field errors |
+| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, resolution and sample rules, backend parsing |
+| `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
+| `backend-cpu-gpu-match` | `tests/backend_check.cpp` | renders 128×72 with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU is available |
+| `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
+
+## Deliberately absent
+
+No scene graph, meshes, texture assets, animation timeline, audio, UI framework, editor, networking, background
+services, CUDA path, or autonomous AI loop. These are not needed to establish a reliable execution/measurement
+environment and will be added only with a concrete working use case and a decision record.

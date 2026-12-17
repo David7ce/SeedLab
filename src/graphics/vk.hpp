@@ -1,4 +1,4 @@
-// The thin Vulkan layer: exactly what a compute-only renderer needs, nothing more.
+// Thin Vulkan layer: headless compute device plus optional SDL window/swapchain for preview.
 #pragma once
 #include <volk.h>
 
@@ -8,9 +8,9 @@
 
 struct SDL_Window;
 
-#define VK_CHECK(expr) ::gpu::check((expr), #expr)
+#define VK_CHECK(expr) ::seedlab::graphics::check((expr), #expr)
 
-namespace gpu {
+namespace seedlab::graphics {
 
 void check(VkResult result, const char* what);
 
@@ -37,9 +37,13 @@ struct Device {
     VkQueue queue = VK_NULL_HANDLE;
     std::uint32_t family = 0;
     VkPhysicalDeviceProperties properties{};
+    std::string driverName;
+    std::string driverInfo;
     bool memoryBudget = false;
+    bool timestampSupported = false;
     int validationErrors = 0;
 
+    // window may be null: creates a headless compute device with no WSI extensions.
     void init(SDL_Window* window, bool validate);
     void destroy();
 
@@ -48,7 +52,8 @@ struct Device {
     [[nodiscard]] Image image(VkExtent3D extent, VkFormat format, VkImageUsageFlags usage) const;
     void destroy(Buffer& b) const;
     void destroy(Image& i) const;
-    [[nodiscard]] double usedVramMiB() const; // this process, device-local heaps
+    // Device-local memory currently reported as used by this process (MiB), or -1 if unavailable.
+    [[nodiscard]] double usedVramMiB() const;
 };
 
 struct Swapchain {
@@ -64,9 +69,9 @@ struct Swapchain {
     void destroy(const Device& device);
 };
 
-// Whole-pipeline memory barrier: passes are few and coarse, finer barriers would not be measurable.
 void barrier(VkCommandBuffer cmd);
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to);
-VkPipeline computePipeline(const Device& device, VkPipelineLayout layout, const std::string& spvPath, const char* entry);
+VkPipeline computePipeline(const Device& device, VkPipelineLayout layout, const std::string& spvPath,
+                           const char* entry);
 
-} // namespace gpu
+} // namespace seedlab::graphics

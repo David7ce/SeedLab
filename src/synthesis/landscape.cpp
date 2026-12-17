@@ -1,0 +1,386 @@
+#include "synthesis/landscape.hpp"
+
+#include "core/hash.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace seedlab::synthesis {
+
+using core::Vec3;
+
+namespace {
+
+constexpr float MAX_RAY_DISTANCE = 900.0f;
+constexpr float SUN_SHADOW_DISTANCE = 160.0f;
+constexpr float NORMAL_EPSILON = 0.2f;
+constexpr int MARCH_REFINE_STEPS = 8;
+
+float hash2(int x, int z, std::uint32_t seed) { return core::hash2(x, z, seed); }
+
+float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 sunDir) {
+    if (s.execution.shadowSteps == 0)
+        return 1.0f;
+    if (sunDir.y <= 0.0f)
+        return 0.0f;
+    const float stepLen = SUN_SHADOW_DISTANCE / static_cast<float>(s.execution.shadowSteps);
+    float dist = 0.75f;
+    float visibility = 1.0f;
+    for (std::uint32_t i = 0; i < s.execution.shadowSteps; ++i) {
+        const Vec3 q = p + sunDir * dist;
+        if (q.y > cs.maxHeight)
+            break;
+        const float h = terrainHeight(s.terrain, s.seed, q.x, q.z);
+        const float clearance = q.y - h;
+        if (clearance < 0.0f) {
+            visibility = 0.0f;
+            break;
+        }
+        visibility = std::min(visibility, core::clamp01(clearance * 8.0f / dist));
+        dist += stepLen;
+    }
+    return visibility;
+}
+
+Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
+    const Vec3 n = terrainNormal(s.terrain, s.seed, p.x, p.z, NORMAL_EPSILON);
+    const float slope = 1.0f - n.y;
+    const float variation = valueNoise(p.x * 0.12f, p.z * 0.12f, s.seed + 53u) - 0.5f;
+    const float rockMix = core::smoothstep(0.18f, 0.55f, slope + 0.15f * variation);
+    const float snowLine = 0.36f * s.terrain.amplitude;
+    const float snowMix = core::smoothstep(snowLine, snowLine + 6.0f, p.y - slope * 10.0f + variation * 2.0f);
+
+    Vec3 albedo = core::mix(Vec3{0.18f, 0.26f, 0.13f}, Vec3{0.27f, 0.23f, 0.19f}, rockMix);
+    albedo = core::mix(albedo, Vec3{0.86f, 0.89f, 0.93f}, snowMix);
+    if (s.water.enabled) {
+        const float shore = 1.0f - core::smoothstep(s.water.level, s.water.level + 2.5f, p.y);
+        albedo = core::mix(albedo, Vec3{0.45f, 0.40f, 0.30f}, 0.6f * shore);
+    }
+
+    const Vec3 sunDir = cs.sunDirection;
+    const float ndl = std::max(core::dot(n, sunDir), 0.0f);
+    const float visibility = shadowVisibility(s, cs, p, sunDir);
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
+    return albedo * (ambient + direct);
+}
+
+Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
+    const float rippleScale = 0.35f;
+    const float n0 = valueNoise(p.x * rippleScale, p.z * rippleScale, s.seed + 91u);
+    const float nx = valueNoise((p.x + 0.5f) * rippleScale, p.z * rippleScale, s.seed + 91u) - n0;
+    const float nz = valueNoise(p.x * rippleScale, (p.z + 0.5f) * rippleScale, s.seed + 91u) - n0;
+    const Vec3 wn = core::normalize(Vec3{-nx * 2.0f, 1.0f, -nz * 2.0f});
+
+    const float dn = core::dot(rd, wn);
+    Vec3 reflDir = rd - wn * (2.0f * dn);
+    if (reflDir.y < 0.03f)
+        reflDir.y = 0.03f;
+    reflDir = core::normalize(reflDir);
+
+    const Vec3 reflected = skyColor(s, cs, reflDir) * Vec3{0.45f, 0.60f, 0.78f};
+    const float cosI = std::max(-dn, 0.0f);
+    const float fresnel = 0.03f + 0.55f * std::pow(1.0f - cosI, 5.0f);
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const Vec3 deep = Vec3{0.012f, 0.055f, 0.075f} * (ambient + s.sun.color * (s.sun.intensity * 0.35f));
+    Vec3 color = core::mix(deep, reflected, fresnel);
+    const float spec = std::pow(std::max(core::dot(reflDir, cs.sunDirection), 0.0f), 350.0f) * 2.5f * s.sun.intensity;
+    color = color + s.sun.color * spec;
+    return color;
+}
+
+Vec3 applyFog(const seed::Seed& s, const CompiledScene& cs, Vec3 color, Vec3 rd, float dist, float height) {
+    if (s.atmosphere.fogDensity <= 0.0f)
+        return color;
+    const float optical = s.atmosphere.fogDensity * dist *
+                          std::exp(-s.atmosphere.fogHeightFalloff * std::max(height, 0.0f));
+    const float fog = core::clamp01(1.0f - std::exp(-optical));
+    const Vec3 fogDir = core::normalize(Vec3{rd.x, 0.03f, rd.z});
+    const Vec3 fogColor = skyColor(s, cs, fogDir);
+    return core::mix(color, fogColor, fog);
+}
+
+bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, int maxSteps, float& tHit) {
+    const float minH = cs.minHeight;
+    const float maxH = cs.maxHeight;
+    float tStart = 0.0f;
+    float tEnd = 0.0f;
+    if (ro.y > maxH) {
+        if (rd.y >= -1e-6f)
+            return false;
+        tStart = (maxH - ro.y) / rd.y;
+        tEnd = (minH - ro.y) / rd.y;
+    } else if (ro.y < minH) {
+        return false;
+    } else if (rd.y > 1e-6f) {
+        tEnd = (maxH - ro.y) / rd.y;
+    } else if (rd.y < -1e-6f) {
+        tEnd = (minH - ro.y) / rd.y;
+    } else {
+        tEnd = MAX_RAY_DISTANCE;
+    }
+    if (tStart < 0.0f)
+        tStart = 0.0f;
+    if (tEnd > MAX_RAY_DISTANCE)
+        tEnd = MAX_RAY_DISTANCE;
+    if (tEnd <= tStart)
+        return false;
+
+    const float span = tEnd - tStart;
+    const float maxLeap = std::max(span * 0.06f, 1e-4f);
+    const Vec3 startPoint = ro + rd * tStart;
+    float lowerD = startPoint.y - terrainHeight(s.terrain, s.seed, startPoint.x, startPoint.z);
+    if (lowerD <= 0.0f) {
+        tHit = tStart;
+        return true;
+    }
+    float t = tStart;
+    // Adaptive stepping: far above the terrain the ray takes large steps and banks unused
+    // iterations; near the surface the remaining budget shrinks the step, sharpening silhouettes.
+    for (int i = 0; i < maxSteps; ++i) {
+        const float remainingSteps = static_cast<float>(maxSteps - i);
+        const float required = (tEnd - t) / remainingSteps;
+        const float desired = lowerD * 0.6f;
+        const float dt = std::max(required, std::min(desired, maxLeap));
+        float nextT = t + dt;
+        if (nextT > tEnd)
+            nextT = tEnd;
+        const Vec3 p = ro + rd * nextT;
+        const float d = p.y - terrainHeight(s.terrain, s.seed, p.x, p.z);
+        if (d <= 0.0f) {
+            float a = t;
+            float b = nextT;
+            for (int j = 0; j < MARCH_REFINE_STEPS; ++j) {
+                const float m = 0.5f * (a + b);
+                const Vec3 q = ro + rd * m;
+                const float dm = q.y - terrainHeight(s.terrain, s.seed, q.x, q.z);
+                if (dm > 0.0f)
+                    a = m;
+                else
+                    b = m;
+            }
+            tHit = 0.5f * (a + b);
+            return true;
+        }
+        t = nextT;
+        lowerD = d;
+        if (t >= tEnd)
+            break;
+    }
+    return false;
+}
+
+float acesChannel(float x) {
+    return core::clamp01((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+}
+
+Vec3 toneMapColor(Vec3 linear, float exposure) {
+    const Vec3 x = linear * exposure;
+    const Vec3 mapped{acesChannel(x.x), acesChannel(x.y), acesChannel(x.z)};
+    const float invGamma = 1.0f / 2.2f;
+    return {std::pow(mapped.x, invGamma), std::pow(mapped.y, invGamma), std::pow(mapped.z, invGamma)};
+}
+
+// R2 low-discrepancy sequence offset by a per-pixel Cranley-Patterson rotation (hash1).
+// Samples == 1 keeps the pixel centre so non-AA output is unchanged.
+void sampleOffset(std::uint32_t px, std::uint32_t py, std::uint32_t width, std::uint32_t sample,
+                  std::uint32_t samples, float& ox, float& oy) {
+    if (samples <= 1) {
+        ox = 0.5f;
+        oy = 0.5f;
+        return;
+    }
+    const std::uint32_t pixel = px + py * width;
+    const float jx = core::hash1(pixel * 2u + 1u);
+    const float jy = core::hash1(pixel * 2u + 2u);
+    float rx = 0.5f + static_cast<float>(sample) * 0.7548776662466927f;
+    float ry = 0.5f + static_cast<float>(sample) * 0.5698402909980532f;
+    rx -= std::floor(rx);
+    ry -= std::floor(ry);
+    ox = rx + jx;
+    ox -= std::floor(ox);
+    oy = ry + jy;
+    oy -= std::floor(oy);
+}
+
+} // namespace
+
+CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height) {
+    CompiledScene scene;
+    const float az = core::radians(s.sun.azimuthDegrees);
+    const float el = core::radians(s.sun.elevationDegrees);
+    scene.sunDirection = core::normalize(Vec3{std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)});
+    scene.camPosition = s.camera.position;
+    scene.camForward = core::normalize(s.camera.target - s.camera.position);
+    const Vec3 worldUp{0.0f, 1.0f, 0.0f};
+    Vec3 rightRaw = core::cross(scene.camForward, worldUp);
+    if (core::length(rightRaw) < 1e-5f)
+        rightRaw = Vec3{1.0f, 0.0f, 0.0f};
+    scene.camRight = core::normalize(rightRaw);
+    scene.camUp = core::cross(scene.camRight, scene.camForward);
+    scene.tanHalfFov = std::tan(0.5f * core::radians(s.camera.fovDegrees));
+    scene.aspect = static_cast<float>(width) / static_cast<float>(height);
+    scene.minHeight = -0.35f * s.terrain.amplitude - 0.01f;
+    scene.maxHeight = 0.65f * s.terrain.amplitude + 0.01f;
+    return scene;
+}
+
+SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std::uint32_t width, std::uint32_t height,
+                           std::uint32_t samples) {
+    SceneUniforms u{};
+    const auto store = [](float (&dst)[4], Vec3 v, float w) {
+        dst[0] = v.x;
+        dst[1] = v.y;
+        dst[2] = v.z;
+        dst[3] = w;
+    };
+    store(u.camPos, scene.camPosition, scene.tanHalfFov);
+    store(u.camRight, scene.camRight, scene.aspect);
+    store(u.camUp, scene.camUp, s.atmosphere.exposure);
+    store(u.camFwd, scene.camForward, 0.0f);
+    store(u.sunDir, scene.sunDirection, s.sun.intensity);
+    store(u.sunColor, s.sun.color, s.atmosphere.ambient);
+    store(u.skyZenith, s.atmosphere.skyZenith, s.atmosphere.fogDensity);
+    store(u.skyHorizon, s.atmosphere.skyHorizon, s.atmosphere.fogHeightFalloff);
+    u.terrainA[0] = s.terrain.amplitude;
+    u.terrainA[1] = s.terrain.baseFrequency;
+    u.terrainA[2] = s.terrain.lacunarity;
+    u.terrainA[3] = s.terrain.gain;
+    u.terrainB[0] = s.terrain.ridgeMix;
+    u.terrainB[1] = s.terrain.warp;
+    u.terrainB[2] = s.water.level;
+    u.terrainB[3] = s.water.enabled ? 1.0f : 0.0f;
+    u.misc[0] = static_cast<float>(width);
+    u.misc[1] = static_cast<float>(height);
+    u.misc[2] = static_cast<float>(s.execution.maxSteps);
+    u.misc[3] = static_cast<float>(s.execution.shadowSteps);
+    u.info[0] = s.seed;
+    u.info[1] = s.terrain.octaves;
+    u.info[2] = samples;
+    u.info[3] = 0;
+    return u;
+}
+
+float valueNoise(float x, float z, std::uint32_t noiseSeed) {
+    const float fx = std::floor(x);
+    const float fz = std::floor(z);
+    const int ix = static_cast<int>(fx);
+    const int iz = static_cast<int>(fz);
+    const float tx = x - fx;
+    const float tz = z - fz;
+    const float ux = tx * tx * tx * (tx * (tx * 6.0f - 15.0f) + 10.0f);
+    const float uz = tz * tz * tz * (tz * (tz * 6.0f - 15.0f) + 10.0f);
+    const float a = hash2(ix, iz, noiseSeed);
+    const float b = hash2(ix + 1, iz, noiseSeed);
+    const float c = hash2(ix, iz + 1, noiseSeed);
+    const float d = hash2(ix + 1, iz + 1, noiseSeed);
+    return core::mix(core::mix(a, b, ux), core::mix(c, d, ux), uz);
+}
+
+float terrainHeight(const seed::TerrainParams& t, std::uint32_t noiseSeed, float x, float z) {
+    float u = x * t.baseFrequency;
+    float v = z * t.baseFrequency;
+    if (t.warp > 0.0f) {
+        const float wu = valueNoise(u * 0.5f + 11.3f, v * 0.5f - 7.1f, noiseSeed + 17u) - 0.5f;
+        const float wv = valueNoise(u * 0.5f - 5.7f, v * 0.5f + 3.9f, noiseSeed + 29u) - 0.5f;
+        u += t.warp * wu * 2.0f;
+        v += t.warp * wv * 2.0f;
+    }
+    float sum = 0.0f;
+    float amplitudeSum = 0.0f;
+    float amplitude = 1.0f;
+    for (std::uint32_t i = 0; i < t.octaves; ++i) {
+        float n = valueNoise(u, v, noiseSeed + i * 101u);
+        const float ridged = 1.0f - std::fabs(2.0f * n - 1.0f);
+        n = core::mix(n, ridged, t.ridgeMix);
+        sum += amplitude * n;
+        amplitudeSum += amplitude;
+        u = u * t.lacunarity + 17.3f;
+        v = v * t.lacunarity - 9.1f;
+        amplitude *= t.gain;
+    }
+    return (sum / amplitudeSum - 0.35f) * t.amplitude;
+}
+
+Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, float x, float z, float eps) {
+    const float hL = terrainHeight(terrain, noiseSeed, x - eps, z);
+    const float hR = terrainHeight(terrain, noiseSeed, x + eps, z);
+    const float hD = terrainHeight(terrain, noiseSeed, x, z - eps);
+    const float hU = terrainHeight(terrain, noiseSeed, x, z + eps);
+    return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
+}
+
+Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
+    const auto& a = s.atmosphere;
+    const float up = core::clamp01(direction.y);
+    Vec3 sky = core::mix(a.skyHorizon, a.skyZenith, std::pow(up, 0.35f));
+    const float sd = std::max(core::dot(direction, scene.sunDirection), 0.0f);
+    const Vec3 sun = s.sun.color * s.sun.intensity;
+    sky = sky + sun * (std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f);
+    const float disk = core::smoothstep(0.99955f, 0.99985f, sd);
+    sky = sky + sun * (disk * 2.0f);
+    if (direction.y < 0.0f) {
+        const float below = core::clamp01(-direction.y * 4.0f);
+        sky = core::mix(sky, a.skyHorizon * 0.55f, below);
+    }
+    return sky;
+}
+
+Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, float pixelY, std::uint32_t width,
+                 std::uint32_t height) {
+    const float u = pixelX / static_cast<float>(width);
+    const float v = pixelY / static_cast<float>(height);
+    const float ndcX = u * 2.0f - 1.0f;
+    const float ndcY = 1.0f - v * 2.0f;
+    const Vec3 ro = scene.camPosition;
+    const Vec3 rd = core::normalize(scene.camForward +
+                                    scene.camRight * (ndcX * scene.tanHalfFov * scene.aspect) +
+                                    scene.camUp * (ndcY * scene.tanHalfFov));
+
+    float tHit = 0.0f;
+    const bool hit = intersectTerrain(s, scene, ro, rd, static_cast<int>(s.execution.maxSteps), tHit);
+    float tWater = 1e30f;
+    bool waterHit = false;
+    if (s.water.enabled && rd.y < -1e-6f) {
+        const float tw = (s.water.level - ro.y) / rd.y;
+        if (tw > 0.0f && tw < MAX_RAY_DISTANCE) {
+            tWater = tw;
+            waterHit = true;
+        }
+    }
+
+    Vec3 color;
+    if (waterHit && (!hit || tWater < tHit)) {
+        const Vec3 p = ro + rd * tWater;
+        color = shadeWater(s, scene, p, rd);
+        color = applyFog(s, scene, color, rd, tWater, p.y);
+    } else if (hit) {
+        const Vec3 p = ro + rd * tHit;
+        color = shadeTerrain(s, scene, p);
+        color = applyFog(s, scene, color, rd, tHit, p.y);
+    } else {
+        color = skyColor(s, scene, rd);
+    }
+    return color;
+}
+
+Vec3 displayColor(const seed::Seed& s, Vec3 linear) { return toneMapColor(linear, s.atmosphere.exposure); }
+
+Vec3 shadeSamplePixel(const seed::Seed& s, const CompiledScene& scene, std::uint32_t px, std::uint32_t py,
+                      std::uint32_t width, std::uint32_t height, std::uint32_t samples) {
+    const std::uint32_t count = std::max(samples, 1u);
+    Vec3 sum{0.0f, 0.0f, 0.0f};
+    for (std::uint32_t sample = 0; sample < count; ++sample) {
+        float ox = 0.5f, oy = 0.5f;
+        sampleOffset(px, py, width, sample, count, ox, oy);
+        sum = sum + shadeLinear(s, scene, static_cast<float>(px) + ox, static_cast<float>(py) + oy, width, height);
+    }
+    return displayColor(s, sum / static_cast<float>(count));
+}
+
+Vec3 shadePixel(const seed::Seed& s, const CompiledScene& scene, std::uint32_t px, std::uint32_t py,
+                std::uint32_t width, std::uint32_t height) {
+    return shadeSamplePixel(s, scene, px, py, width, height, 1);
+}
+
+} // namespace seedlab::synthesis

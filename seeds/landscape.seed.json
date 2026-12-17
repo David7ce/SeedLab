@@ -1,0 +1,71 @@
+{
+  "format": "seedlab.seed",
+  "version": 2,
+  "id": "alpine-lake",
+  "description": "Alpine lake at golden hour: ridged fBm terrain, low sun, sky, height fog and water.",
+  "domain": "landscape",
+  "seed": 1337,
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "camera": {
+    "position": [
+      0,
+      26,
+      62
+    ],
+    "target": [
+      0,
+      8,
+      -60
+    ],
+    "fov_degrees": 58
+  },
+  "sun": {
+    "azimuth_degrees": 200,
+    "elevation_degrees": 15,
+    "intensity": 1.2,
+    "color": [
+      1.0,
+      0.72,
+      0.42
+    ]
+  },
+  "terrain": {
+    "octaves": 6,
+    "amplitude": 40,
+    "base_frequency": 0.015,
+    "lacunarity": 2.03,
+    "gain": 0.5,
+    "ridge_mix": 0.7,
+    "warp": 0.4
+  },
+  "atmosphere": {
+    "fog_density": 0.004,
+    "fog_height_falloff": 0.055,
+    "ambient": 0.2,
+    "exposure": 1.05,
+    "sky_zenith": [
+      0.03,
+      0.12,
+      0.48
+    ],
+    "sky_horizon": [
+      0.5,
+      0.62,
+      0.76
+    ]
+  },
+  "water": {
+    "enabled": true,
+    "level": 8.0
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 256,
+    "shadow_steps": 12,
+    "samples": 4,
+    "render_scale": 1
+  }
+}

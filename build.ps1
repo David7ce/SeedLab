@@ -1,11 +1,14 @@
-# Configure, build and test on Windows with the compiler and Ninja that ship with Visual Studio.
-#   pwsh build.ps1             release build in build/
-#   pwsh build.ps1 -Run        ... and start it
-param([switch]$Run)
+# Configure, build and test SeedLab on Windows with the compiler and Ninja that ship with Visual Studio.
+#   pwsh build.ps1             release build in build/ and run CTest
+#   pwsh build.ps1 -Run        ... then render seeds/landscape.seed.json to landscape.png
+#   pwsh build.ps1 -Clean      remove build/ first
+param([switch]$Run, [switch]$Clean)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
 if (-not (Test-Path "$root/tools/slang/bin/slangc.exe")) { & "$root/scripts/bootstrap.ps1" }
+
+if ($Clean -and (Test-Path "$root/build")) { Remove-Item -Recurse -Force "$root/build" }
 
 if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
     $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -29,4 +32,7 @@ cmake --build "$root/build"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 ctest --test-dir "$root/build" --output-on-failure
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-if ($Run) { & "$root/build/reality-engine.exe" }
+if ($Run) {
+    & "$root/build/seedlab.exe" render "$root/seeds/landscape.seed.json" --output "$root/landscape.png"
+    exit $LASTEXITCODE
+}

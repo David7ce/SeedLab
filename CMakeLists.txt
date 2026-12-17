@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(reality_engine VERSION 0.1.0 LANGUAGES C CXX)
+project(seedlab VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,27 +16,59 @@ FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL GIT_T
 FetchContent_Declare(VulkanHeaders GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers GIT_TAG vulkan-sdk-1.4.370.0 GIT_SHALLOW ON EXCLUDE_FROM_ALL SYSTEM)
 # Header-only use: SOURCE_SUBDIR points nowhere so their own build files are not processed.
 FetchContent_Declare(volk GIT_REPOSITORY https://github.com/zeux/volk GIT_TAG vulkan-sdk-1.4.370.0 GIT_SHALLOW ON SOURCE_SUBDIR none)
-FetchContent_Declare(miniaudio GIT_REPOSITORY https://github.com/mackron/miniaudio GIT_TAG 0.11.26 GIT_SHALLOW ON SOURCE_SUBDIR none)
-FetchContent_MakeAvailable(SDL3 VulkanHeaders volk miniaudio)
+FetchContent_MakeAvailable(SDL3 VulkanHeaders volk)
 
+find_package(Threads REQUIRED)
 find_program(SLANGC slangc HINTS "${PROJECT_SOURCE_DIR}/tools/slang/bin" "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 
-add_executable(reality-engine src/main.cpp src/renderer.cpp src/vk.cpp src/audio.cpp)
-target_link_libraries(reality-engine PRIVATE SDL3::SDL3-static Vulkan::Headers ${CMAKE_DL_LIBS})
-target_include_directories(reality-engine SYSTEM PRIVATE "${volk_SOURCE_DIR}" "${miniaudio_SOURCE_DIR}")
-target_compile_definitions(reality-engine PRIVATE VK_NO_PROTOTYPES)
-if(WIN32)
-    target_compile_definitions(reality-engine PRIVATE VK_USE_PLATFORM_WIN32_KHR NOMINMAX)
-endif()
-if(MSVC)
-    target_compile_options(reality-engine PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(reality-engine PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
-endif()
+function(seedlab_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    endif()
+endfunction()
 
-# One SPIR-V file per entry point, next to the executable.
-set(SPV_DIR "$<TARGET_FILE_DIR:reality-engine>/shaders")
+# Core: pure logic without windowing, Vulkan or graphics dependencies.
+add_library(seedlab_core STATIC
+    src/core/hash.cpp
+    src/core/json.cpp
+    src/core/rng.cpp
+    src/seed/seed.cpp
+    src/synthesis/landscape.cpp
+    src/synthesis/explore.cpp
+    src/runtime/cpu_renderer.cpp
+    src/optimization/metrics.cpp
+)
+target_include_directories(seedlab_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(seedlab_core PUBLIC SEEDLAB_VERSION="${PROJECT_VERSION}")
+target_link_libraries(seedlab_core PUBLIC Threads::Threads)
+seedlab_warnings(seedlab_core)
+
+# GPU: Vulkan device, compute renderer, runtime session, benchmark and experiment.
+add_library(seedlab_gpu STATIC
+    src/graphics/vk.cpp
+    src/graphics/gpu_renderer.cpp
+    src/runtime/session.cpp
+    src/optimization/benchmark.cpp
+    src/optimization/experiment.cpp
+)
+target_link_libraries(seedlab_gpu PUBLIC seedlab_core SDL3::SDL3-static Vulkan::Headers ${CMAKE_DL_LIBS})
+target_include_directories(seedlab_gpu SYSTEM PUBLIC "${volk_SOURCE_DIR}")
+target_compile_definitions(seedlab_gpu PUBLIC VK_NO_PROTOTYPES)
+if(WIN32)
+    target_compile_definitions(seedlab_gpu PUBLIC VK_USE_PLATFORM_WIN32_KHR NOMINMAX)
+endif()
+seedlab_warnings(seedlab_gpu)
+
+add_executable(seedlab src/cli/main.cpp)
+target_link_libraries(seedlab PRIVATE seedlab_gpu)
+seedlab_warnings(seedlab)
+
+# One SPIR-V file per entry point, copied next to the executable.
 set(SPV_OUT "${PROJECT_BINARY_DIR}/shaders")
+set(SPV_DIR "$<TARGET_FILE_DIR:seedlab>/shaders")
 set(SPIRV_FILES)
 function(add_shader module entry)
     set(out "${SPV_OUT}/${module}.${entry}.spv")
@@ -48,21 +80,34 @@ function(add_shader module entry)
         VERBATIM)
     set(SPIRV_FILES ${SPIRV_FILES} "${out}" PARENT_SCOPE)
 endfunction()
-add_shader(noise bake)
-add_shader(noise flow)
-add_shader(particles init)
-add_shader(particles simulate)
-add_shader(particles splat)
-add_shader(scene cone)
-add_shader(scene main)
-add_shader(volume main)
-add_shader(post down)
-add_shader(post up)
-add_shader(post composite)
+add_shader(landscape main)
 add_custom_target(shaders ALL DEPENDS ${SPIRV_FILES}
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SPV_OUT}" "${SPV_DIR}")
-add_dependencies(shaders reality-engine)
+add_dependencies(shaders seedlab)
 
 enable_testing()
-add_executable(music-test src/music_test.cpp)
-add_test(NAME music COMMAND music-test)
+function(add_seedlab_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE seedlab_core)
+    target_compile_definitions(${name} PRIVATE SEEDLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    seedlab_warnings(${name})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+add_seedlab_test(core-tests tests/core_tests.cpp)
+add_seedlab_test(seed-tests tests/seed_tests.cpp)
+add_seedlab_test(synthesis-tests tests/synthesis_tests.cpp)
+add_seedlab_test(optimization-tests tests/optimization_tests.cpp)
+
+add_executable(backend-check tests/backend_check.cpp)
+target_link_libraries(backend-check PRIVATE seedlab_gpu)
+target_compile_definitions(backend-check PRIVATE SEEDLAB_SHADER_DIR="${PROJECT_BINARY_DIR}/shaders")
+seedlab_warnings(backend-check)
+add_dependencies(backend-check shaders)
+add_test(NAME backend-cpu-gpu-match COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/landscape.seed.json")
+set_tests_properties(backend-cpu-gpu-match PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(aa-check tests/aa_check.cpp)
+target_link_libraries(aa-check PRIVATE seedlab_core)
+seedlab_warnings(aa-check)
+add_test(NAME aa-quality-check COMMAND aa-check "${PROJECT_SOURCE_DIR}/seeds/landscape.seed.json")

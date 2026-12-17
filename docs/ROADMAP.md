@@ -1,0 +1,140 @@
+# SeedLab Roadmap
+
+This document tracks milestones and future research directions. Each milestone must end with working code, tests,
+measurements and updated docs. Do not skip the measurement foundation to chase visuals or autonomy.
+
+## M0 — Initial bootstrap (complete)
+
+Objective: establish the smallest reliable, reproducible, measurable foundation.
+
+Delivered:
+
+- Versioned `seedlab.seed` v1 JSON with strict validation, canonical serialization and SHA-256 seed id.
+- Deterministic core (SHA-256, PCG hash/noise, PCG32 RNG) shared bit-identically between C++ and Slang.
+- Procedural landscape generator: ridged fBm terrain, mountains/valleys, configurable sun, soft terrain shadows,
+  sky gradient with sun disk/glow, height fog, snow/rock/grass shading and a flat reflective lake plane.
+- GPU path: headless Vulkan 1.3 compute device + Slang SPIR-V full-screen ray-marched shader + PNG readback.
+- CPU reference path implementing the same math, multi-threaded by row, deterministic across thread counts.
+- CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, optional `preview`.
+- Benchmarking: wall time, Vulkan GPU timestamps, mean/median/p95/min/max, host/GPU memory, process VRAM via
+  memory budget, throughput, determinism verification, JSON report.
+- Experiment runner: deterministic candidate generation, baseline image comparison (MAE/RMSE/PSNR/hash),
+  Pareto marking, score-based best selection, preservation of all candidates + best seed/image + `experiment.json`.
+- CTest: 6 test executables including a CPU-vs-GPU consistency check (skip if no GPU) and an AA quality check
+  (added in M1).
+- Documentation: README, AGENTS.md, architecture, roadmap, decisions, benchmarks, seed format, experiments.
+
+Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
+are reproducible, measurements recorded, docs sufficient to continue.
+
+## M1 — Rendering fidelity and robustness (in progress)
+
+Goal: make the landscape result visibly solid and portable before expanding the seed/optimization complexity.
+
+Status (2026-12-17):
+
+- [x] Validation-layer pass (`--validate`, including synchronization validation) completed on the sample seed.
+- [x] CPU reference vs GPU shader agreement test in CTest; preview smoke test.
+- [x] Project roadmap/benchmark/decision docs established.
+- [x] Deterministic spatial anti-aliasing with CPU/GPU parity: `execution.samples` 1..16 (seed format **v2**,
+      v1 seeds load at samples=1 with original canonical bytes/id), `--samples` override, R2 jitter + per-pixel
+      hash rotation, linear accumulation before tone mapping; `samples=1` output hash unchanged from M0.
+- Measurements recorded: 720p RTX 2060 SUPER, samples 1 → 4: GPU wall 4.64 → 18.87 ms (~4.07×), 198.8 → 48.8
+      MPix/s; backend-check 4 samples: MAE 0.0288/255, PSNR 63.29 dB; experiment rerun updated. See
+      `docs/BENCHMARKS.md` / `docs/EXPERIMENTS.md`.
+- [x] Objective AA quality metric against a 16-sample reference: CTest `aa-quality-check` at 96×54 (CPU) —
+      samples 1/2/4/8: MAE 3.103/2.306/1.336/0.725 per 255, PSNR 30.85/33.80/38.11/42.96 dB, monotonically
+      decreasing and deterministic; not a perceptual metric yet.
+- [ ] Temporal accumulation / animation controls: deterministic time field and per-frame hashes; keep static
+      default and don't lose the `samples=1` baseline.
+- [ ] Linux build and run: verify CMake/GCC/Clang/SDL3/Slang on Linux; document distro packages and differences.
+- [ ] AMD/Intel GPU smoke test if hardware becomes available; CPU SIMD (e.g. 4-wide row math) experiment and record
+      speedup vs scalar reference (keep bit-level agreement or document tolerance).
+- [x] Candidate generation explores `execution.samples` alongside march/shadow/octave knobs; latest experiment
+      (6 candidates) has Pareto frontier 3 of 6 and preserves both a fast 2.75 ms single-sample candidate and
+      35.13 dB 4-sample candidate. See `docs/EXPERIMENTS.md`.
+- [ ] Improve remaining visible artifacts found in review (e.g. crest skipping at grazing angles, shadow banding)
+      only if measured.
+- [ ] Perceptual/structural quality metrics beyond pixel error; validate with a small reference set.
+
+Exit: updated `landscape.png` accepted visually, cross-backend tolerance and determinism preserved, benchmark
+before/after recorded in `docs/BENCHMARKS.md`, seed format/docs updated.
+
+## M2 — Richer procedural domain (within the landscape domain)
+
+Goal: broaden expressive range without architectural rewrites.
+
+- More procedural operations with CPU/GPU parity: e.g. terraced plateaus, directional ridges, flat-shaded strata,
+  river/lake carving via analytic masks, atmospheric scattering approximation, cloud layer (analytic or simple
+  ray-marched noise) only after a use case is defined.
+- Seed composition: multiple operations in a small ordered program (e.g. height = fbm -> warp -> terrace) with
+  versioned operation list; keep v1 seeds loading (bump format version if needed and migrate old seeds).
+- Parameter exploration beyond execution knobs: deterministic synthesis candidate generation over visual
+  parameters with objective-relative metrics (target image, structural similarity or user-selected objectives).
+- Visual quality metrics: add structural/edge or luminance/contrast metrics alongside MAE/RMSE/PSNR; validate they
+  discriminate what humans see (with a small reference set).
+- Energy proxy research: investigate best-effort measurement paths (vendor APIs such as NVML/RAPL are optional and
+  platform-specific; keep unmeasured when unavailable; do not fake numbers).
+
+Exit: new operations covered by tests and cross-backend check; v1 seeds still load or are cleanly migrated; new
+metrics recorded with raw values and rationale.
+
+## M3 — Seed as an executable computational process
+
+Goal: move from "parameters + fixed renderer" to seeds that describe the computation itself.
+
+- Seed schema for operations/dependencies: ordered procedural graph/AST with deterministic evaluation, parameter
+  references, a small standard operation set and versioned semantics.
+- Portable seed representation: canonical JSON for development, defined canonical binary encoding for compact seeds
+  and size measurement; exact float semantics documented; seed-size objective becomes measurable.
+- Specialized implementations: allow a seed to carry an optimized variant/implementation reference and validate
+  equivalence against a reference computation within tolerance (this is the basis for candidate acceptance).
+- CPU interpreter for the operation program (reference) and GPU lowering/compilation path (Slang/SPIR-V generation
+  or a compute interpreter); keep both within the same seed semantics.
+- Reproducibility manifest: record seed id, canonical bytes size, shader/binary hash, backend, driver, resolution,
+  image hash, tolerances and environment in every render/experiment record.
+
+Exit: a seed can define a small computation program (not only fixed landscape parameters), CPU reference and GPU
+execute it, tests validate semantics and tolerance, size/time/memory recorded.
+
+## M4 — Optimization loop without a mandatory LLM
+
+Goal: automated search over seeds/implementations with correctness gates and multi-objective records.
+
+- Candidate transformation framework: mutate numeric parameters, restructure operation graphs, try execution knobs
+  and implementation variants; deterministic experiment seeds and unique candidate ids.
+- Correctness gate: accept a candidate only if its output matches the specified result within a declared tolerance
+  or satisfies declared constraints; record failure reasons.
+- Search policies: grid/random over parameters, local search, evolutionary or bandit-style selection over the
+  Pareto frontier; keep policies external/pluggable (not baked into seed execution).
+- Multi-objective archive: preserve Pareto-optimal candidates with full measurements (time, memory, GPU resources,
+  seed size, fidelity, determinism, portability, energy when measurable); selection policy is explicit and
+  re-runnable from records.
+- Experiment report format v2 with before/after comparisons, objective definitions, budgets and acceptance gates.
+- Optional external AI agent integration at the boundary: agents may propose seeds/patches through files/CLI, but
+  runtime execution, validation and measurement never require an LLM.
+
+Exit: experiment runs automatically produce a Pareto archive over multiple objectives, preserve best/interesting
+candidates, and can be re-evaluated from recorded artifacts alone.
+
+## M5 — Multi-domain synthesis platform
+
+Goal: validate that SeedLab is a general computational synthesis substrate, not only a landscape renderer.
+
+- Additional experimental domains (e.g. abstract fractal/mathematical structures, procedural audio-reactive or
+  animation systems, texture/material synthesis) with their own seed sections, synthesis operations, objective
+  metrics and backends as needed.
+- Domain registry/versioning in the seed format and CLI selection; avoid a universal language or universal physics
+  system.
+- Cross-domain benchmark/experiment methodology and documentation; comparative case studies showing discovered
+  better processes.
+
+Exit: at least one non-landscape domain shares the seed/execution/measurement/optimization infrastructure without
+forking the core or duplicating the optimization layer.
+
+## Non-goals / guardrails
+
+- Not an Unreal/Unity/Godot alternative, editor, dashboard or content generator.
+- No mandatory CUDA, LLM, cloud service or heavyweight framework.
+- No speculative universality before a working use case; no features without measurement and tests.
+- Do not optimize blindly: record baseline numbers and trade-offs before and after.
