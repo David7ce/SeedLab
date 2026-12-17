@@ -7,7 +7,8 @@ un laboratorio de render y un banco de medición para optimización multi-objeti
 ## Antes de tocar nada
 
 Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
-`docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md` y `docs/ROADMAP.md`.
+`docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
+licencias; revisar antes de adoptar algoritmos externos).
 
 ## Estado actual
 
