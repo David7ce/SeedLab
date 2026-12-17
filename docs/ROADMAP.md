@@ -83,8 +83,8 @@ Status (2026-12-17):
 - [x] Validation-layer pass (`--validate`, including synchronization validation) completed on the sample seed.
 - [x] CPU reference vs GPU shader agreement test in CTest; preview smoke test.
 - [x] Built-in compact preview HUD (bitmap font, no external dependency): 2-line status/controls, minimized 1-line
-      mode and hidden mode via `H`/`Tab`, no last-key echo; `play` alias, `--no-hud`, compact terminal launch
-      output (+~6.5 KiB exe, `hud-tests`).
+      mode and hidden mode via `H`/`Tab`, no last-key echo; `play` alias, `--no-hud`, `--fullscreen`, `--no-vsync`,
+      `[`/`]` playback speed, `F` fullscreen, compact terminal launch output (+~7.5 KiB exe, `hud-tests`).
 - [x] Project roadmap/benchmark/decision docs established.
 - [x] Deterministic spatial anti-aliasing with CPU/GPU parity: `execution.samples` 1..16 (seed format **v2**,
       v1 seeds load at samples=1 with original canonical bytes/id), `--samples` override, R2 jitter + per-pixel

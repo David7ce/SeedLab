@@ -80,11 +80,14 @@ Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
 
 Preview options:
   --no-hud              start with the on-screen controls/status panel hidden
+  --fullscreen          start in fullscreen
+  --no-vsync            disable vsync (uncapped preview, higher FPS)
   --samples N           override AA samples (e.g. 1 for fastest live preview)
 
 Preview keys (shown in the built-in HUD):
   Space pause/play, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
-  R reset, S save preview.png, H/Tab cycle HUD (normal/minimized/hidden), Esc quit
+  [ / ] playback speed, F fullscreen, R reset, S save preview.png,
+  H/Tab cycle HUD (normal/minimized/hidden), Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -753,6 +756,8 @@ struct PreviewContext {
 int cmdPreview(int argc, char** argv, const char* argv0) {
     CommonOptions common;
     bool hudEnabled = true;
+    bool previewFullscreen = false;
+    bool previewVsync = true;
     std::uint32_t windowWidth = 0;
     std::uint32_t windowHeight = 0;
     std::vector<std::string> positional;
@@ -760,6 +765,8 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
         const std::string arg = argv[i];
         if (arg == "--help" || arg == "-h") { std::cout << USAGE; return 0; }
         if (arg == "--no-hud") { hudEnabled = false; continue; }
+        if (arg == "--fullscreen") { previewFullscreen = true; continue; }
+        if (arg == "--no-vsync") { previewVsync = false; continue; }
         if (needsValue(arg)) {
             if (i + 1 >= argc) throw std::runtime_error(arg + " needs a value");
             const std::string value = argv[++i];
@@ -807,10 +814,12 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             SDL_GetWindowSizeInPixels(ctx.window, &pw, &ph);
             return VkExtent2D{static_cast<std::uint32_t>(std::max(pw, 0)), static_cast<std::uint32_t>(std::max(ph, 0))};
         };
+        if (previewFullscreen)
+            SDL_SetWindowFullscreen(ctx.window, true);
         VkExtent2D extent = pixelSize();
         if (extent.width == 0 || extent.height == 0)
             extent = {w, h};
-        ctx.swapchain.create(ctx.device, extent, true);
+        ctx.swapchain.create(ctx.device, extent, previewVsync);
 
         VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -833,14 +842,18 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                   << "  gpu: " << ctx.device.properties.deviceName << "\n"
                   << "  window: " << ctx.swapchain.extent.width << "x" << ctx.swapchain.extent.height
                   << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
-                  << " | HUD: " << (hudEnabled ? "normal (H cycles normal/mini/off)" : "off (H cycles on)") << "\n"
-                  << "  keys: Space pause/play | arrows sun | +/- exposure | R reset | S save preview.png | H HUD | Esc quit\n"
+                  << " | HUD: " << (hudEnabled ? "normal (H cycles normal/mini/off)" : "off (H cycles on)")
+                  << " | vsync: " << (previewVsync ? "on" : "off") << "\n"
+                  << "  keys: Space pause/play | arrows sun | +/- exposure | [ ] speed | F fullscreen | R reset | S PNG | H HUD | Esc quit\n"
                   << std::flush;
 
         bool running = true;
         bool dirty = true;
         bool paused = false;
         int hudMode = hudEnabled ? 0 : 2; // 0 = normal (2 lines), 1 = minimized (1 line), 2 = hidden
+        constexpr std::array<float, 5> SPEEDS{0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
+        int speedIndex = 2;
+        bool fullscreen = previewFullscreen;
         float previewTime = 0.0f;
         float smoothedFps = 0.0f;
         Uint64 lastTick = SDL_GetPerformanceCounter();
@@ -869,6 +882,13 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             break;
                         case SDLK_MINUS: case SDLK_KP_MINUS:
                             current.atmosphere.exposure = std::max(0.05f, current.atmosphere.exposure / 1.08f);
+                            dirty = true;
+                            break;
+                        case SDLK_LEFTBRACKET: speedIndex = std::max(0, speedIndex - 1); dirty = true; break;
+                        case SDLK_RIGHTBRACKET: speedIndex = std::min(4, speedIndex + 1); dirty = true; break;
+                        case SDLK_F:
+                            fullscreen = !fullscreen;
+                            SDL_SetWindowFullscreen(ctx.window, fullscreen);
                             dirty = true;
                             break;
                         case SDLK_SPACE: paused = !paused; dirty = true; break;
@@ -909,7 +929,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             if (wanted.width != ctx.swapchain.extent.width || wanted.height != ctx.swapchain.extent.height) {
                 vkDeviceWaitIdle(ctx.device.handle);
                 ctx.swapchain.destroy(ctx.device);
-                ctx.swapchain.create(ctx.device, wanted, true);
+                ctx.swapchain.create(ctx.device, wanted, previewVsync);
                 dirty = true;
             }
             const Uint64 nowTick = SDL_GetPerformanceCounter();
@@ -926,7 +946,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                                   current.animation.waterSpeed > 0.0f || current.water.model == "shallow" ||
                                   (current.water.model == "spectral" && current.water.spectral.amplitude > 0.0f);
             if (animated && !paused) {
-                previewTime += dt;
+                previewTime += dt * SPEEDS[static_cast<std::size_t>(speedIndex)];
                 if (current.animation.durationSeconds > 0.0f) {
                     const float duration = current.animation.durationSeconds;
                     previewTime = std::fmod(previewTime, duration);
@@ -946,7 +966,8 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 SDL_SetWindowTitle(ctx.window, title);
 
                 if (hudMode != 2) {
-                    const int hudWidth = std::min<int>(static_cast<int>(ctx.swapchain.extent.width), 1020);
+                    const int hudWidth = std::min<int>(static_cast<int>(ctx.swapchain.extent.width),
+                                                        hudMode == 0 ? 1120 : 900);
                     const int hudHeight = cli::hudHeightForLines(hudMode == 0 ? 2 : 1);
                     if (hudWidth >= 32 && ctx.swapchain.extent.height >= 16) {
                         if (hudWidth != ctx.hudWidth || hudHeight != ctx.hudHeight || !ctx.hudBuffer.handle) {
@@ -962,15 +983,19 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                         }
                         std::vector<std::string> lines;
                         char line[256]{};
+                        const float speed = SPEEDS[static_cast<std::size_t>(speedIndex)];
                         if (hudMode == 0)
-                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %s",
-                                          initialSeed.id.c_str(), previewTime, smoothedFps, paused ? "PAUSA" : "PLAY");
+                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s",
+                                          initialSeed.id.c_str(), previewTime, smoothedFps, speed,
+                                          paused ? "PAUSA" : "PLAY");
                         else
-                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %s | H: AYUDA",
-                                          initialSeed.id.c_str(), previewTime, smoothedFps, paused ? "PAUSA" : "PLAY");
+                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s | H: AYUDA",
+                                          initialSeed.id.c_str(), previewTime, smoothedFps, speed,
+                                          paused ? "PAUSA" : "PLAY");
                         lines.emplace_back(line);
                         if (hudMode == 0)
-                            lines.emplace_back("ESPACIO PAUSA | FLECHAS SOL | +/- EXPOSICION | R RESET | S PNG | H HUD | ESC");
+                            lines.emplace_back(
+                                "ESPACIO PAUSA | FLECHAS SOL | +/- EXP | R RESET | S PNG | [ ] VEL | F FULL | H HUD | ESC");
                         cli::renderHud(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
                                        lines, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
                     }
@@ -984,7 +1009,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             if (acquire == VK_ERROR_OUT_OF_DATE_KHR || acquire == VK_SUBOPTIMAL_KHR) {
                 vkDeviceWaitIdle(ctx.device.handle);
                 ctx.swapchain.destroy(ctx.device);
-                ctx.swapchain.create(ctx.device, pixelSize(), true);
+                ctx.swapchain.create(ctx.device, pixelSize(), previewVsync);
                 dirty = true;
                 continue;
             }
@@ -1048,7 +1073,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
                 vkDeviceWaitIdle(ctx.device.handle);
                 ctx.swapchain.destroy(ctx.device);
-                ctx.swapchain.create(ctx.device, pixelSize(), true);
+                ctx.swapchain.create(ctx.device, pixelSize(), previewVsync);
                 dirty = true;
             } else {
                 VK_CHECK(presented);

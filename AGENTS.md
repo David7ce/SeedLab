@@ -136,7 +136,8 @@ cloud advection and water ripple advection. Pass ordering and full details are i
 re-renders each frame for animated seeds (Space toggles pause). It draws a small built-in HUD (`src/cli/hud.hpp`, 5×7
 bitmap font, no external libs) into a host buffer copied to the swapchain top-left: compact status line (seed,
 time, FPS, play/pause) + available keys; no last-key echo. `H`/`Tab` cycles normal (2 lines) → minimized
-(1 status line with H hint) → hidden; `--no-hud` starts hidden. Keep the HUD dependency-free and tiny (~6.5 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
+(1 status line with H hint) → hidden; `--no-hud` starts hidden. Preview also supports `[`/`]` playback speed
+(0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`. Keep the HUD dependency-free and tiny (~7.5 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
 buffers (`shallow.simulate.spv` pass) and advances to `floor(time/dt)` steps deterministically, reusing state when
 time increases and resetting to the initial state when the seed changes or time goes backwards. `renderCpu`
 replays from the initial state to `floor(time/dt)` on every call (reference; slower).

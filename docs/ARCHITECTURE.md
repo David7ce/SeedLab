@@ -277,12 +277,13 @@ as unmeasured.
   `GpuRenderer`, and renders the current seed. For seeds with clouds/camera sway/water speed/shallow-or-spectral
   water it advances `previewTime` from the SDL performance counter (clamped dt, looped by
   `animation.duration_seconds`) and re-renders each frame; Space toggles pause, R resets time/seed, S saves
-  `preview.png`, arrows change sun, +/- exposure, H/Tab cycles the HUD (normal 2 lines → minimized 1 line →
-  hidden; `--no-hud` starts hidden), Esc quits. Static v2 seeds render only on edits/resize. The HUD
-  (`src/cli/hud.hpp`) is a header-only 5×7 bitmap font drawn into a small host-visible buffer
-  (width = min(window width, 1020), height 52 for 2 lines / 30 for 1 line) and copied over the top-left of the
-  swapchain image with `vkCmdCopyBufferToImage` after the blit; no extra font/GUI dependency, no last-key echo.
-  Preview is never part of benchmark timings.
+  `preview.png`, arrows change sun, +/- exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, H/Tab
+  cycles the HUD (normal 2 lines → minimized 1 line → hidden; `--no-hud` starts hidden; `--fullscreen` and
+  `--no-vsync` are preview options), Esc quits. Static v2 seeds render only on edits/resize. The HUD
+  (`src/cli/hud.hpp`) is a header-only 5×7 bitmap font drawn into a small host-visible buffer (width =
+  min(window width, 1120) normal / 900 minimized, height 52 for 2 lines / 30 for 1 line) and copied over the
+  top-left of the swapchain image with `vkCmdCopyBufferToImage` after the blit; no extra font/GUI dependency, no
+  last-key echo. Preview is never part of benchmark timings.
 
 ## Deliberately absent
 
