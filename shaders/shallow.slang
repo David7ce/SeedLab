@@ -131,6 +131,8 @@ void simulate(uint3 tid : SV_DispatchThreadID)
     }
 
     float etaNew = eta - P.a.w * dt * ((u - uLeft) / dx + (v - vDown) / dx);
+    if (P.e.w != 0.0)
+        etaNew += P.e.w * dt;
 
     uint objectCount = uint(P.e.z + 0.5);
     if (objectCount > 0)

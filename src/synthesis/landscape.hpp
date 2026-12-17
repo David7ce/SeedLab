@@ -72,8 +72,10 @@ struct SceneUniforms {
     std::uint32_t info[4];
     float opticsA[4]; // v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b
     float opticsB[4]; // v7 ior, fresnel F0, reserved, reserved
+    float worldA[4]; // v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity
+    float worldB[4]; // v8 precipitation rate (shallow source), slant, fall speed (px/s), reserved
 };
-static_assert(sizeof(SceneUniforms) == 320, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 352, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
                                          float time = 0.0f, bool simulateShallow = true);
@@ -83,8 +85,11 @@ static_assert(sizeof(SceneUniforms) == 320, "SceneUniforms must stay in step wit
 // Core mathematical operations. Bit-compatible with the Slang implementations.
 [[nodiscard]] float valueNoise(float x, float z, std::uint32_t noiseSeed);
 [[nodiscard]] float terrainHeight(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, float x, float z);
+// Includes v8 world terrain operations (valley/river carve, volcano); equals the base height for legacy seeds.
+[[nodiscard]] float terrainHeight(const seed::Seed& seed, float x, float z);
 [[nodiscard]] core::Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, float x, float z,
                                        float eps);
+[[nodiscard]] core::Vec3 terrainNormal(const seed::Seed& seed, float x, float z, float eps);
 [[nodiscard]] core::Vec3 skyColor(const seed::Seed& seed, const CompiledScene& scene, core::Vec3 direction);
 
 [[nodiscard]] WaveTable buildWaveTable(const seed::Seed& seed);

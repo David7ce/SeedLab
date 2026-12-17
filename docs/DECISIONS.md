@@ -192,7 +192,7 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
 `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-`backend-cpu-gpu-optics`, `aa-quality-check`, `hud-tests`);
+`backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `aa-quality-check`, `hud-tests`);
 backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
@@ -482,6 +482,47 @@ media, no total internal reflection from inside water, refraction/seabed march o
 water surface spheres). Cost is about 2× when enabled; keep it opt-in for benchmarks/experiments until further
 optimization (e.g. sharing march or lower refracted march budget) is measured. Next phase 3 items if desired:
 caustics/underwater scattering and atmospheric scattering; or phase 2b nonlinear/wet-dry shallow water.
+
+## D22 — Declarative world operations, slice 1 (seed v8)
+
+**Decision.** Add required top-level `world.operations` in seed **v8** (ordered array, ≤16 registered ops, strict
+per-op fields/ranges): `terrain.valley`, `hydrology.river`, `terrain.volcano`, `material.snow`,
+`material.glacier`, `weather.clouds`, `weather.precipitation`. Legacy v1–v7 load with empty operations and keep
+canonical bytes/ids and pixels bit-identical (verified hashes incl. optics `ce7a3a31…`). The slice deliberately
+covers the first vertical slice of the world-operation program (terrain/hydrology/materials/weather) before
+geometry SDFs/caves/forests/lava.
+
+**Implementation.** `shaders/landscape.slang` is compiled twice: legacy `landscape.main.spv` (macro undefined,
+source path kept intact) and `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`); `GpuRenderer` selects by seed
+version ≥ 8, so adding world code does not perturb legacy GPU codegen. World ops pack into binding 5
+(`StructuredBuffer<WorldOp>`, 16 × 48 B) and `SceneUniforms` grows to 22 vec4 = **352 B** (`worldA`: op count,
+cloud darkness, precipitation kind/intensity; `worldB`: rain rate, slant, fall speed). CPU mirrors in
+`landscape.cpp`: `worldTerrainOffset` (valley/river sinusoidal-path Gaussian carve, volcano cone minus Gaussian
+crater), `sceneTerrainHeight`/`sceneTerrainNormal`, `applyWorldMaterials` (snow/glacier altitude×slope×blend
+albedo, river wetness darkening), `effectiveClouds` (last `weather.clouds` overrides base clouds + darkness),
+`applyPrecipOverlay` (hash2 screen-space cells in display space). `weather.precipitation.rate` is uploaded in
+`shallowParams.e.w` and added as `rate·dt` to every shallow cell per step (uniform mass source, CPU `gridStep`
+and shader `shallow.slang`), tested by mass gain. Weather.py overlay is applied after tone mapping per pixel on
+CPU and GPU (same hash2 cell math).
+
+**Measured results.** `seeds/world.seed.json` (v8 = optics + 7 ops; seed id
+`fa89c49ed5e94e7047f54bc9bd60c6702c1cb66fe34777e32e410c09f0cabd68`, rendered t=3 s hash
+`4666b056da49292a93d8c5a1d346d9125d06dedf039fd15d2bfb31235b02275f`). Backend check 128×72 t=3 s (90 steps):
+MAE 0.0322/255, RMSE 0.1803/255, PSNR **63.01 dB**, GPU deterministic. Benchmark 1280×720, 2 AA, t=0, 30 frames
+(second clean run): wall mean **26.248 ms** (median 26.380, p95 27.062), GPU mean **26.018 ms** (p95 26.861),
+**35.11 MPix/s**, process VRAM 10.3 MiB; first run showed heavy variance (mean 40.37 ms, p95 67.3 ms) likely
+desktop/clock noise — record both honestly. Footprint: `seedlab.exe` 3,297,792 B (3.15 MiB; +22,528 B vs v7);
+shaders `landscape.main.spv` 223,140 + `landscape_world.main.spv` 260,700 + `shallow.simulate.spv` 12,940 +
+`objects.simulate.spv` 9,236 = 506,016 B (494.2 KiB); total ≈3.63 MiB; no new dependencies. 13/13 CTest pass
+with new `backend-cpu-gpu-world`; legacy hashes landscape/coast/swell/shallow/currents/optics unchanged.
+
+**Consequences.** Ops are intentionally phenomenological: river is a terrain carve below the water plane plus
+wetness (no flow solver), snow/glacier are albedo overlays without thermal simulation, precipitation is a
+deterministic screen-space overlay + uniform shallow mass source (not 3D particles or drop impacts), clouds are
+an overridden 2D fBm layer with darkening. Terrain height loops all ops in every march step and optics adds a
+second march, so v8 is ~1.7–2× the v7 cost; further ops should be batched/typed and benchmarked. Next slices:
+caves/local 3D SDF, geometry primitives (polygons/polyhedra/ellipsoids/hyperboloids/CSG), forests/instancing,
+lava/eruption/fire, phase-field water/snow/glacier and hydrology coupling, or nonlinear wet-dry shallow water.
 
 ## Open questions / revisit triggers
 

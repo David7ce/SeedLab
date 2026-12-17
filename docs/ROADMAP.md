@@ -26,7 +26,7 @@ Delivered:
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
 are reproducible, measurements recorded, docs sufficient to continue.
 
-## Track transversal - Física y matemáticas (fases 1–3: v4–v7)
+## Track transversal - Física y matemáticas (fases 1–4: v4–v8)
 
 Mapa de referencia (no es un checklist de "asignaturas": cada bloque entra solo cuando una operación/seed concreta
 lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benchmark):
@@ -44,6 +44,7 @@ lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benc
 | Termodinámica (difusión, convección, cambios de estado) | nubes volumétricas/evaporación/niebla térmica | diferido hasta caso de uso visual claro |
 | Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; **v7: refracción Snell del fondo, Beer-Lambert por profundidad, Fresnel Schlick, color por profundidad** | **hecho** base fase 3; falta caústicas/scattering y óptica atmosférica |
 | Electromagnetismo | **campos efectivos E/B v6**: fuerza de Lorentz en objetos, Coulomb entre cargas, acoplamiento E al agua; gravedad/viento como campos efectivos estilizados | **hecho** fase 2c; ampliar solo con operación/seed concreta |
+| Mundo procedural / operadores | **v8 slice 1**: `world.operations` declarativas (valle/río, volcán, nieve/glaciar, nubes densas/oscuras, lluvia/granizo/nieve + fuente de masa shallow); registro estricto y variante de shader `SEEDLAB_WORLD` | **hecho** slice 1; siguiente: cuevas 3D/SDF, geometría SDF/CSG, bosques, lava/erupción, fases termo/hidrología |
 
 Fases:
 
@@ -83,6 +84,19 @@ Fases:
 - [ ] **Fase 5 - Electromagnetismo / mecánica de cuerpos (parcial v6):** base v6 con campos E/B efectivos,
       Lorentz/Coulomb, gravedad/viento/drag e impactos/splashes; ampliar (p. ej. colisiones rígidas, más partículas,
       visualización de campo) solo con un seed/dominio concreto y sin convertir SeedLab en un motor físico universal.
+- [x] **Fase 4 / Slice 1 - Operaciones de mundo (v8):** `world.operations` declarativas (≤16): `terrain.valley`,
+      `hydrology.river` (surco + humedad; el agua lo llena), `terrain.volcano` (cono + cráter), `material.snow`,
+      `material.glacier`, `weather.clouds` (densidad/oscuridad), `weather.precipitation` (overlay pantalla
+      lluvia/granizo/nieve + fuente uniforme de masa en shallow). Dos pipelines de shader: legacy
+      `landscape.main.spv` intacto + `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`); binding 5 `WorldOp`;
+      uniforms 352 B (`worldA/worldB`). Invariantes y CPU/GPU a t=3 s PSNR 63.01 dB; benchmark 26.25 ms wall /
+      35.11 MPix/s; seed `world.seed.json`; hashes v1–v7 sin cambios.
+- [ ] **Slice 2 - Geometría SDF/CSG:** polígonos regulares n lados (3..14+), prismas/pirámides n-gonales,
+      sólidos platónicos, esferas/elipsoides/hiperboloides, unión/intersección/resta e instancias; ray-march de
+      intersección/SDF, tests de distancias y paridad CPU/GPU.
+- [ ] **Slice 3 - Cueva/volumen local, bosque/impostores, lava/erupción y acoplamientos de fases:** cuevas con
+      SDF 3D local, vegetación por densidad + instancias LOD, lava/fuego/erupción, temperatura/fases agua-nieve-hielo,
+      lluvia→shallow con impactos, hidrología de flujo; solo con operación concreta, invariantes y benchmark.
 
 Regla de diseño: los modelos con estado (PDE/partículas) deben reproducirse con `seed + dt fijo + pasos +
 condiciones iniciales/frontera`; el `preview` no debe usar `dt` variable del reloj de pared para simulación con

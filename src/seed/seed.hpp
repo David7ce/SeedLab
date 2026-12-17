@@ -14,8 +14,9 @@ namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
-inline constexpr int VERSION = 7;
-inline constexpr int LEGACY_VERSION = 6;
+inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
+inline constexpr int VERSION = 8;
+inline constexpr int LEGACY_VERSION = 7;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -154,6 +155,58 @@ struct ExecutionParams {
     std::uint32_t samples = 4; // deterministic spatial AA samples per pixel (v2+; v1 seeds load as 1)
 };
 
+// v8: declarative world operations applied in order on top of the baseline landscape/water/clouds.
+// Terrain/hydrology ops carve/add height; material ops tint surfaces; weather ops configure clouds and
+// precipitation (visual overlay + shallow-water rain source). Registered op names are strictly validated.
+enum class WorldOpKind : std::uint32_t {
+    TerrainValley = 0,
+    TerrainVolcano = 1,
+    HydrologyRiver = 2,
+    MaterialSnow = 3,
+    MaterialGlacier = 4,
+    WeatherClouds = 5,
+    WeatherPrecipitation = 6,
+};
+
+struct WorldOp {
+    WorldOpKind kind = WorldOpKind::TerrainValley;
+    // terrain.valley / hydrology.river
+    float centerX = 0.0f;
+    float width = 10.0f;
+    float depth = 5.0f;
+    float meander = 0.0f;
+    float wavelength = 100.0f;
+    float wetness = 0.5f;
+    // terrain.volcano
+    float centerZ = 0.0f;
+    float height = 20.0f;
+    float radius = 20.0f;
+    float craterRadius = 5.0f;
+    float craterDepth = 5.0f;
+    // material.snow / material.glacier
+    float minHeight = 20.0f;
+    float maxHeight = 1000.0f;
+    float slopeMax = 0.5f;
+    float blend = 0.8f;
+    // weather.clouds
+    float coverage = 0.5f;
+    float opacity = 0.9f;
+    float darkness = 0.3f;
+    float scale = 0.008f;
+    float speed = 0.1f;
+    float cloudHeight = 90.0f;
+    // weather.precipitation
+    std::uint32_t precipKind = 1; // 1 rain, 2 hail, 3 snow
+    float intensity = 0.5f;
+    float rate = 0.0f;
+    float slant = 0.0f;
+    float fallSpeed = 600.0f;
+};
+
+struct WorldParams {
+    std::vector<WorldOp> operations;
+};
+
 struct Seed {
     std::string format{FORMAT};
     int version = VERSION;
@@ -172,8 +225,12 @@ struct Seed {
     EcosystemParams ecosystem;
     FieldParams fields;
     std::vector<ChargedObjectParams> objects;
+    WorldParams world;
     ExecutionParams execution;
 };
+
+// Returns the last operation of a kind (weather/single-instance overrides), or null when absent.
+[[nodiscard]] const WorldOp* lastOperation(const Seed& seed, WorldOpKind kind);
 
 struct LoadResult {
     std::optional<Seed> seed;

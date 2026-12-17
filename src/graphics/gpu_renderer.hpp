@@ -61,6 +61,7 @@ private:
     Buffer waveBuffer_;
     Buffer dummyState_;
     Buffer dummyObjects_;
+    Buffer worldOpsBuffer_;
     Buffer shallowParams_;
     Buffer objectParams_;
     Buffer readbackBuffer_;
@@ -80,6 +81,7 @@ private:
     std::array<VkDescriptorSet, 2> objectSets_{VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkPipeline simPipeline_ = VK_NULL_HANDLE;
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
+    VkPipeline worldPipeline_ = VK_NULL_HANDLE;
     std::uint32_t simGrid_ = 0;
     std::string simKey_;
     long long simSteps_ = 0;

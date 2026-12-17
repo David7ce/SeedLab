@@ -1,7 +1,12 @@
-# Seed Format v7 (`seedlab.seed`)
+# Seed Format v8 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 7 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v6 it adds the required `water.optics` block for physically
+A seed describes a computational process, not the resulting image. Version 8 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v7 it adds the required `world` block with an ordered
+`operations` array of declarative, strictly typed world operations (terrain valley/river carve, volcano
+cone/crater, snow/glacier materials, cloud overrides/darkness, rain/hail/snow overlay with shallow-water rain
+source). Legacy v1–v7 seeds keep their canonical bytes/ids and pixels bit-identically.
+
+Version 7 added the required `water.optics` block for physically
 motivated water rendering: per-channel Beer-Lambert absorption by path length through water, Snell refraction of
 the view ray with a second terrain march to the seabed, Schlick Fresnel reflection and depth-tinted water colour.
 Legacy v1–v6 seeds keep the original water shading path bit-identically.
@@ -22,7 +27,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1–6 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–7 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -119,6 +124,25 @@ The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/sha
 }
 ```
 
+The checked-in v8 world seed is [`seeds/world.seed.json`](../seeds/world.seed.json); it extends the v7 optics
+scene with this top-level `world` block (up to 16 ordered operations):
+
+```json
+"world": {
+  "operations": [
+    { "op": "terrain.valley", "center_x": 35, "width": 24, "depth": 15, "meander": 14, "wavelength": 180 },
+    { "op": "hydrology.river", "center_x": 35, "width": 12, "depth": 11, "meander": 14, "wavelength": 180, "wetness": 0.7 },
+    { "op": "terrain.volcano", "center_x": 112, "center_z": -35, "height": 58, "radius": 38,
+      "crater_radius": 10, "crater_depth": 14 },
+    { "op": "material.snow", "min_height": 34, "max_height": 140, "slope_max": 0.55, "blend": 0.85 },
+    { "op": "material.glacier", "min_height": 22, "max_height": 48, "slope_max": 0.28, "blend": 0.7 },
+    { "op": "weather.clouds", "coverage": 0.86, "opacity": 0.96, "darkness": 0.65, "scale": 0.007,
+      "speed": 0.16, "height": 72 },
+    { "op": "weather.precipitation", "kind": "rain", "intensity": 0.65, "rate": 0.01, "slant": 0.35, "speed": 650 }
+  ]
+}
+```
+
 The checked-in v7 seed is [`seeds/optics.seed.json`](../seeds/optics.seed.json); it extends the v6 `currents`
 seed with this `water.optics` block inside `water`:
 
@@ -181,7 +205,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`, `2`, `3`, `4`, `5`, `6` or `7` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`8` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -327,6 +351,27 @@ Final surface colour is `mix(refracted, reflected, F)` plus the same sun specula
 `enabled=false`) use the untouched legacy `shadeWater` shader path. This is single-scatter geometric optics: no
 caustics, underwater multiple scattering or total internal reflection (the camera is always in air).
 
+### World operations (v8 only, required `world.operations` array of at most 16 ops)
+
+Ops are applied in listed order. Each entry has `"op"` plus exactly the fields listed for that op (all required;
+unknown fields/op names rejected). Terrain ops change the heightfield used by marching/normals/shadows/water
+optics; material ops tint surface albedo; weather ops configure clouds and precipitation (clouds ops override
+the base `clouds` block; precipitation kind `rate` also adds uniform `rate·dt` to every shallow-water cell per
+step).
+
+| `op` | Fields (ranges) | Effect |
+| --- | --- | --- |
+| `terrain.valley` | `center_x` [-5000,5000], `width` [0.5,1000], `depth` [0,100], `meander` [0,500], `wavelength` [1,5000] | subtracts `depth·exp(-((x-(center_x+meander·sin(2πz/wavelength)))/width)²)` |
+| `hydrology.river` | same as `terrain.valley` + `wetness` [0,1] | same carve plus darkens albedo by `1-0.35·wetness·exp(-d²)` near the path |
+| `terrain.volcano` | `center_x`,`center_z` [-5000,5000], `height` [0,500], `radius` [0.5,2000], `crater_radius` [0,1000], `crater_depth` [0,300] | adds `height·max(0,1-r/radius)²` minus `crater_depth·exp(-(r/crater_radius)²)` |
+| `material.snow` | `min_height`,`max_height` [-500,2000] (`max_height >= min_height`), `slope_max` [0,1], `blend` [0,1] | blends albedo toward `(0.88,0.91,0.95)` by altitude band × slope mask × blend |
+| `material.glacier` | same fields | blends albedo toward `(0.55,0.72,0.80)` |
+| `weather.clouds` | `coverage`,`opacity`,`darkness` [0,1], `scale` [0.00005,0.2], `speed` [0,5], `height` [1,1000] | overrides cloud settings, enables clouds, darkens lit/shadow cloud by `(1-0.65·darkness)`/`(1-0.5·darkness)` |
+| `weather.precipitation` | `kind` `"rain"`/`"hail"`/`"snow"`, `intensity` [0,1], `rate` [0,2], `slant` [-2,2], `speed` [1,2000] | screen-space hash-cell precipitation overlay (display space; rain streaks, hail/snow dots) and shallow-water uniform mass source `rate` |
+
+Multiple weather ops: the last `weather.clouds`/`weather.precipitation` wins for rendering/rain source; material
+ops apply sequentially; terrain/hydrology ops accumulate in order. Validation enforces all ranges and field sets.
+
 ### Execution
 
 | Field | Type | Valid range | Meaning |
@@ -356,6 +401,8 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
   the order position, velocity, radius, mass, charge.
 - v7 water: inside `water`, after `shallow` when present: `optics` with fields in the order enabled, absorption,
   ior, fresnel.
+- v8 only (after objects, before execution): `world` containing `operations`, an array of op objects in the field
+  order of the op table (e.g. `op`, `center_x`, `width`, `depth`, `meander`, `wavelength`, `wetness`).
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -374,14 +421,16 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–7);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–8);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
-  versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water, and
-  v7 `water.optics` in older versions or missing in v7);
+  versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water,
+  v7 `water.optics` in older versions or missing in v7, v8 `world` in older versions or missing in v8);
 - v6 `fields` values outside their ranges, more than 8 objects, or object radius/mass/charge/position/velocity out
   of range, unknown `fields`/`objects[i]` keys, or invalid `objects` type/array shape;
-- v7 `water.optics` absorption/ior/fresnel out of range, unknown keys or wrong types.
+- v7 `water.optics` absorption/ior/fresnel out of range, unknown keys or wrong types;
+- v8 unknown `world.operations[i].op`, unknown/extraneous per-op keys, missing fields, >16 operations, invalid
+  precipitation `kind`/value ranges, or `max_height < min_height` on material ops.
 
 ### Water model and spectral ocean (v4 only)
 
@@ -430,7 +479,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `7`; supported versions are `1`, `2`, `3`, `4`, `5`, `6`, `7`.
+- Current version is `8`; supported versions are `1`..`8`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -450,6 +499,9 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
   disabled and canonical v1–v6 omit the `optics` block so their bytes, ids and rendered pixels stay identical;
   old-version seeds containing `water.optics` are rejected as an unknown field. v7 seeds with
   `optics.enabled=false` render through the legacy water path.
+- **v7 → v8:** adds required top-level `world` with `operations`. v1–v7 seeds load with empty operations and
+  canonical v1–v7 omit `world` so their bytes, ids and pixels stay identical; v1–v7 seeds containing `world` are
+  rejected as an unknown field. v8 seeds use the `SEEDLAB_WORLD` shader variant; all previous ops remain valid.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

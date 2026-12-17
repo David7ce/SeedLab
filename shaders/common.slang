@@ -23,7 +23,18 @@ public struct Globals
     public uint4 info;        // seed, octaves, AA samples, ecosystem id
     public float4 opticsA;    // v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b
     public float4 opticsB;    // v7 ior, fresnel F0, reserved, reserved
+    public float4 worldA;     // v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity
+    public float4 worldB;     // v8 precipitation rate, slant, fall speed, reserved
 };
+
+#if SEEDLAB_WORLD
+public struct WorldOp
+{
+    public float4 a; // type (0 valley, 1 volcano, 2 river, 3 snow, 4 glacier, 5 clouds, 6 precip), params...
+    public float4 b; // params...
+    public float4 c; // reserved
+};
+#endif
 
 public struct SimObject
 {
@@ -57,6 +68,9 @@ public struct SimCell
 [[vk::binding(2)]] public StructuredBuffer<Wave> waves;
 [[vk::binding(3)]] public StructuredBuffer<SimCell> simState;
 [[vk::binding(4)]] public StructuredBuffer<SimObject> simObjects;
+#if SEEDLAB_WORLD
+[[vk::binding(5)]] public StructuredBuffer<WorldOp> worldOps;
+#endif
 
 public uint pcg(uint v)
 {

@@ -224,7 +224,12 @@ LoadResult loadSeedString(std::string_view text) {
                                 std::to_string(OLDEST_VERSION) + "-" + std::to_string(VERSION) + ")");
         return result;
     }
-    if (s.version >= 6)
+    if (s.version >= 8)
+        checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
+                         "terrain", "atmosphere", "water", "animation", "clouds", "ecosystem", "fields", "objects",
+                         "world", "execution"},
+                  "", result.errors);
+    else if (s.version >= 6)
         checkKeys(root, {"format", "version", "id", "description", "domain", "seed", "resolution", "camera", "sun",
                          "terrain", "atmosphere", "water", "animation", "clouds", "ecosystem", "fields", "objects",
                          "execution"},
@@ -421,6 +426,100 @@ LoadResult loadSeedString(std::string_view text) {
             }
         }
     }
+    if (s.version >= 8) {
+        if (const Json::Object* world = nullptr; (readObject(root, "world", "", result.errors, world), world)) {
+            checkKeys(*world, {"operations"}, "world", result.errors);
+            if (const Json* ops = requireField(*world, "operations", "world", result.errors)) {
+                if (!ops->isArray()) {
+                    result.errors.push_back("'world.operations' must be an array");
+                } else if (ops->asArray().size() > MAX_WORLD_OPS) {
+                    result.errors.push_back("'world.operations' must contain at most " +
+                                            std::to_string(MAX_WORLD_OPS) + " items");
+                } else {
+                    for (std::size_t i = 0; i < ops->asArray().size(); ++i) {
+                        const std::string path = "world.operations[" + std::to_string(i) + "]";
+                        if (!ops->asArray()[i].isObject()) {
+                            result.errors.push_back("'" + path + "' must be an object");
+                            continue;
+                        }
+                        const Json::Object& item = ops->asArray()[i].asObject();
+                        std::string opName;
+                        readString(item, "op", path, result.errors, opName);
+                        WorldOp op;
+                        if (opName == "terrain.valley" || opName == "hydrology.river") {
+                            const bool river = opName == "hydrology.river";
+                            op.kind = river ? WorldOpKind::HydrologyRiver : WorldOpKind::TerrainValley;
+                            if (river)
+                                checkKeys(item, {"op", "center_x", "width", "depth", "meander", "wavelength", "wetness"},
+                                          path, result.errors);
+                            else
+                                checkKeys(item, {"op", "center_x", "width", "depth", "meander", "wavelength"}, path,
+                                          result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "width", path, result.errors, op.width);
+                            readNumber(item, "depth", path, result.errors, op.depth);
+                            readNumber(item, "meander", path, result.errors, op.meander);
+                            readNumber(item, "wavelength", path, result.errors, op.wavelength);
+                            if (river)
+                                readNumber(item, "wetness", path, result.errors, op.wetness);
+                        } else if (opName == "terrain.volcano") {
+                            op.kind = WorldOpKind::TerrainVolcano;
+                            checkKeys(item, {"op", "center_x", "center_z", "height", "radius", "crater_radius",
+                                             "crater_depth"},
+                                      path, result.errors);
+                            readNumber(item, "center_x", path, result.errors, op.centerX);
+                            readNumber(item, "center_z", path, result.errors, op.centerZ);
+                            readNumber(item, "height", path, result.errors, op.height);
+                            readNumber(item, "radius", path, result.errors, op.radius);
+                            readNumber(item, "crater_radius", path, result.errors, op.craterRadius);
+                            readNumber(item, "crater_depth", path, result.errors, op.craterDepth);
+                        } else if (opName == "material.snow" || opName == "material.glacier") {
+                            op.kind = opName == "material.snow" ? WorldOpKind::MaterialSnow
+                                                                : WorldOpKind::MaterialGlacier;
+                            checkKeys(item, {"op", "min_height", "max_height", "slope_max", "blend"}, path,
+                                      result.errors);
+                            readNumber(item, "min_height", path, result.errors, op.minHeight);
+                            readNumber(item, "max_height", path, result.errors, op.maxHeight);
+                            readNumber(item, "slope_max", path, result.errors, op.slopeMax);
+                            readNumber(item, "blend", path, result.errors, op.blend);
+                        } else if (opName == "weather.clouds") {
+                            op.kind = WorldOpKind::WeatherClouds;
+                            checkKeys(item, {"op", "coverage", "opacity", "darkness", "scale", "speed", "height"},
+                                      path, result.errors);
+                            readNumber(item, "coverage", path, result.errors, op.coverage);
+                            readNumber(item, "opacity", path, result.errors, op.opacity);
+                            readNumber(item, "darkness", path, result.errors, op.darkness);
+                            readNumber(item, "scale", path, result.errors, op.scale);
+                            readNumber(item, "speed", path, result.errors, op.speed);
+                            readNumber(item, "height", path, result.errors, op.cloudHeight);
+                        } else if (opName == "weather.precipitation") {
+                            op.kind = WorldOpKind::WeatherPrecipitation;
+                            checkKeys(item, {"op", "kind", "intensity", "rate", "slant", "speed"}, path,
+                                      result.errors);
+                            std::string kind;
+                            readString(item, "kind", path, result.errors, kind);
+                            if (kind == "rain")
+                                op.precipKind = 1;
+                            else if (kind == "hail")
+                                op.precipKind = 2;
+                            else if (kind == "snow")
+                                op.precipKind = 3;
+                            else
+                                result.errors.push_back("'" + path + ".kind' must be 'rain', 'hail' or 'snow'");
+                            readNumber(item, "intensity", path, result.errors, op.intensity);
+                            readNumber(item, "rate", path, result.errors, op.rate);
+                            readNumber(item, "slant", path, result.errors, op.slant);
+                            readNumber(item, "speed", path, result.errors, op.fallSpeed);
+                        } else {
+                            result.errors.push_back("'" + path + ".op' unknown world operation '" + opName + "'");
+                            continue;
+                        }
+                        s.world.operations.push_back(op);
+                    }
+                }
+            }
+        }
+    }
     if (const Json::Object* execution = nullptr; (readObject(root, "execution", "", result.errors, execution), execution)) {
         if (s.version == OLDEST_VERSION) {
             // v1 had no execution.samples: load at one sample per pixel to preserve its result.
@@ -582,6 +681,60 @@ ValidationResult validateSeed(const Seed& s) {
         }
     }
 
+    if (s.version >= 8) {
+        if (s.world.operations.size() > MAX_WORLD_OPS)
+            errors.push_back("world.operations must contain at most " + std::to_string(MAX_WORLD_OPS) + " items");
+        for (std::size_t i = 0; i < s.world.operations.size(); ++i) {
+            const std::string path = "world.operations[" + std::to_string(i) + "]";
+            const WorldOp& op = s.world.operations[i];
+            switch (op.kind) {
+                case WorldOpKind::TerrainValley:
+                case WorldOpKind::HydrologyRiver:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.width, path + ".width", 0.5f, 1000.0f, errors);
+                    checkRange(op.depth, path + ".depth", 0.0f, 100.0f, errors);
+                    checkRange(op.meander, path + ".meander", 0.0f, 500.0f, errors);
+                    checkRange(op.wavelength, path + ".wavelength", 1.0f, 5000.0f, errors);
+                    if (op.kind == WorldOpKind::HydrologyRiver)
+                        checkRange(op.wetness, path + ".wetness", 0.0f, 1.0f, errors);
+                    break;
+                case WorldOpKind::TerrainVolcano:
+                    checkRange(op.centerX, path + ".center_x", -5000.0f, 5000.0f, errors);
+                    checkRange(op.centerZ, path + ".center_z", -5000.0f, 5000.0f, errors);
+                    checkRange(op.height, path + ".height", 0.0f, 500.0f, errors);
+                    checkRange(op.radius, path + ".radius", 0.5f, 2000.0f, errors);
+                    checkRange(op.craterRadius, path + ".crater_radius", 0.0f, 1000.0f, errors);
+                    checkRange(op.craterDepth, path + ".crater_depth", 0.0f, 300.0f, errors);
+                    break;
+                case WorldOpKind::MaterialSnow:
+                case WorldOpKind::MaterialGlacier:
+                    checkRange(op.minHeight, path + ".min_height", -500.0f, 2000.0f, errors);
+                    checkRange(op.maxHeight, path + ".max_height", -500.0f, 2000.0f, errors);
+                    if (op.maxHeight < op.minHeight)
+                        errors.push_back("'" + path + ".max_height' must be >= min_height");
+                    checkRange(op.slopeMax, path + ".slope_max", 0.0f, 1.0f, errors);
+                    checkRange(op.blend, path + ".blend", 0.0f, 1.0f, errors);
+                    break;
+                case WorldOpKind::WeatherClouds:
+                    checkRange(op.coverage, path + ".coverage", 0.0f, 1.0f, errors);
+                    checkRange(op.opacity, path + ".opacity", 0.0f, 1.0f, errors);
+                    checkRange(op.darkness, path + ".darkness", 0.0f, 1.0f, errors);
+                    checkRange(op.scale, path + ".scale", 0.00005f, 0.2f, errors);
+                    checkRange(op.speed, path + ".speed", 0.0f, 5.0f, errors);
+                    checkRange(op.cloudHeight, path + ".height", 1.0f, 1000.0f, errors);
+                    break;
+                case WorldOpKind::WeatherPrecipitation:
+                    if (op.precipKind < 1 || op.precipKind > 3)
+                        errors.push_back("'" + path + ".kind' must be rain, hail or snow");
+                    checkRange(op.intensity, path + ".intensity", 0.0f, 1.0f, errors);
+                    checkRange(op.rate, path + ".rate", 0.0f, 2.0f, errors);
+                    checkRange(op.slant, path + ".slant", -2.0f, 2.0f, errors);
+                    checkRange(op.fallSpeed, path + ".speed", 1.0f, 2000.0f, errors);
+                    break;
+            }
+        }
+    }
+
     if (s.version >= 7) {
         const auto& optics = s.water.optics;
         checkVec3Range(optics.absorption, "water.optics.absorption", 0.0f, 10.0f, errors);
@@ -715,6 +868,66 @@ std::string canonicalJson(const Seed& s) {
         }
         out += "]";
     }
+    if (s.version >= 8) {
+        out += ",\"world\":{\"operations\":[";
+        for (std::size_t i = 0; i < s.world.operations.size(); ++i) {
+            if (i != 0)
+                out += ",";
+            const WorldOp& op = s.world.operations[i];
+            switch (op.kind) {
+                case WorldOpKind::TerrainValley:
+                    out += "{\"op\":\"terrain.valley\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"width\":" + core::formatFloat(op.width) +
+                           ",\"depth\":" + core::formatFloat(op.depth) +
+                           ",\"meander\":" + core::formatFloat(op.meander) +
+                           ",\"wavelength\":" + core::formatFloat(op.wavelength) + "}";
+                    break;
+                case WorldOpKind::TerrainVolcano:
+                    out += "{\"op\":\"terrain.volcano\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"center_z\":" + core::formatFloat(op.centerZ) +
+                           ",\"height\":" + core::formatFloat(op.height) +
+                           ",\"radius\":" + core::formatFloat(op.radius) +
+                           ",\"crater_radius\":" + core::formatFloat(op.craterRadius) +
+                           ",\"crater_depth\":" + core::formatFloat(op.craterDepth) + "}";
+                    break;
+                case WorldOpKind::HydrologyRiver:
+                    out += "{\"op\":\"hydrology.river\",\"center_x\":" + core::formatFloat(op.centerX) +
+                           ",\"width\":" + core::formatFloat(op.width) +
+                           ",\"depth\":" + core::formatFloat(op.depth) +
+                           ",\"meander\":" + core::formatFloat(op.meander) +
+                           ",\"wavelength\":" + core::formatFloat(op.wavelength) +
+                           ",\"wetness\":" + core::formatFloat(op.wetness) + "}";
+                    break;
+                case WorldOpKind::MaterialSnow:
+                case WorldOpKind::MaterialGlacier:
+                    out += "{\"op\":\"" +
+                           std::string(op.kind == WorldOpKind::MaterialSnow ? "material.snow" : "material.glacier") +
+                           "\",\"min_height\":" + core::formatFloat(op.minHeight) +
+                           ",\"max_height\":" + core::formatFloat(op.maxHeight) +
+                           ",\"slope_max\":" + core::formatFloat(op.slopeMax) +
+                           ",\"blend\":" + core::formatFloat(op.blend) + "}";
+                    break;
+                case WorldOpKind::WeatherClouds:
+                    out += "{\"op\":\"weather.clouds\",\"coverage\":" + core::formatFloat(op.coverage) +
+                           ",\"opacity\":" + core::formatFloat(op.opacity) +
+                           ",\"darkness\":" + core::formatFloat(op.darkness) +
+                           ",\"scale\":" + core::formatFloat(op.scale) +
+                           ",\"speed\":" + core::formatFloat(op.speed) +
+                           ",\"height\":" + core::formatFloat(op.cloudHeight) + "}";
+                    break;
+                case WorldOpKind::WeatherPrecipitation: {
+                    const char* kindName = op.precipKind == 1 ? "rain" : (op.precipKind == 2 ? "hail" : "snow");
+                    out += "{\"op\":\"weather.precipitation\",\"kind\":\"" + std::string(kindName) +
+                           "\",\"intensity\":" + core::formatFloat(op.intensity) +
+                           ",\"rate\":" + core::formatFloat(op.rate) +
+                           ",\"slant\":" + core::formatFloat(op.slant) +
+                           ",\"speed\":" + core::formatFloat(op.fallSpeed) + "}";
+                    break;
+                }
+            }
+        }
+        out += "]}";
+    }
     out += ",\"execution\":{\"backend\":" + quoteString(s.execution.backend) +
            ",\"max_steps\":" + std::to_string(s.execution.maxSteps) +
            ",\"shadow_steps\":" + std::to_string(s.execution.shadowSteps);
@@ -730,6 +943,13 @@ std::string prettyJson(const Seed& seed) {
     if (!parsed.value)
         return canonical;
     return core::dumpJson(*parsed.value, true) + "\n";
+}
+
+const WorldOp* lastOperation(const Seed& seed, WorldOpKind kind) {
+    for (auto it = seed.world.operations.rbegin(); it != seed.world.operations.rend(); ++it)
+        if (it->kind == kind)
+            return &*it;
+    return nullptr;
 }
 
 std::string seedId(const Seed& seed) { return core::sha256Hex(canonicalJson(seed)); }

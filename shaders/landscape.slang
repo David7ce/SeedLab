@@ -10,6 +10,107 @@ static const float CLOUD_LACUNARITY = 2.07;
 static const float CLOUD_GAIN = 0.5;
 static const int CLOUD_OCTAVES = 5;
 
+#if SEEDLAB_WORLD
+float worldTerrainOffset(float x, float z)
+{
+    float offset = 0.0;
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        uint type = uint(op.a.x + 0.5);
+        if (type == 0 || type == 2)
+        {
+            float pathX = op.a.y + op.b.x * sin(6.2831853 * z / op.b.y);
+            float d = (x - pathX) / op.a.z;
+            offset -= op.a.w * exp(-d * d);
+        }
+        else if (type == 1)
+        {
+            float dx = x - op.a.y;
+            float dz = z - op.a.z;
+            float r = sqrt(dx * dx + dz * dz);
+            float cone = max(0.0, 1.0 - r / op.b.x);
+            offset += op.a.w * cone * cone;
+            if (op.b.y > 0.0)
+            {
+                float q = r / op.b.y;
+                offset -= op.b.z * exp(-q * q);
+            }
+        }
+    }
+    return offset;
+}
+
+float3 applyWorldMaterials(float3 albedo, float3 p, float3 n)
+{
+    uint count = uint(G.worldA.x + 0.5);
+    for (uint i = 0; i < count; ++i)
+    {
+        WorldOp op = worldOps[i];
+        uint type = uint(op.a.x + 0.5);
+        if (type == 3 || type == 4)
+        {
+            float minH = op.a.y;
+            float maxH = op.a.z;
+            float span = maxH - minH;
+            float fade = max(0.5, min(4.0, span * 0.25));
+            float altitude = smoothstep(minH, minH + fade, p.y) * (1.0 - smoothstep(maxH - fade, maxH, p.y));
+            float steepness = 1.0 - n.y;
+            float slopeFactor = 1.0 - smoothstep(op.a.w, op.a.w + 0.15, steepness);
+            float mask = altitude * slopeFactor * op.b.x;
+            float3 tint = type == 3 ? float3(0.88, 0.91, 0.95) : float3(0.55, 0.72, 0.80);
+            albedo = lerp(albedo, tint, mask);
+        }
+        else if (type == 2)
+        {
+            float pathX = op.a.y + op.b.x * sin(6.2831853 * p.z / op.b.y);
+            float d = (p.x - pathX) / op.a.z;
+            float wet = exp(-d * d) * op.b.z;
+            albedo = albedo * (1.0 - 0.35 * wet);
+        }
+    }
+    return albedo;
+}
+
+float terrainHeight(float x, float z)
+{
+    float amp = G.terrainA.x;
+    float freq = G.terrainA.y;
+    float lac = G.terrainA.z;
+    float gain = G.terrainA.w;
+    float ridge = G.terrainB.x;
+    float warp = G.terrainB.y;
+    uint seed = G.info.x;
+    int octaves = int(G.info.y);
+
+    float u = x * freq;
+    float v = z * freq;
+    if (warp > 0.0)
+    {
+        float wu = valueNoise(u * 0.5 + 11.3, v * 0.5 - 7.1, seed + 17u) - 0.5;
+        float wv = valueNoise(u * 0.5 - 5.7, v * 0.5 + 3.9, seed + 29u) - 0.5;
+        u += warp * wu * 2.0;
+        v += warp * wv * 2.0;
+    }
+
+    float sum = 0.0;
+    float amplitudeSum = 0.0;
+    float a = 1.0;
+    for (int i = 0; i < octaves; ++i)
+    {
+        float n = valueNoise(u, v, seed + uint(i) * 101u);
+        float ridged = 1.0 - abs(2.0 * n - 1.0);
+        n = lerp(n, ridged, ridge);
+        sum += a * n;
+        amplitudeSum += a;
+        u = u * lac + 17.3;
+        v = v * lac - 9.1;
+        a *= gain;
+    }
+    return (sum / amplitudeSum - 0.35) * amp + worldTerrainOffset(x, z);
+}
+#else
 float terrainHeight(float x, float z)
 {
     float amp = G.terrainA.x;
@@ -47,6 +148,7 @@ float terrainHeight(float x, float z)
     }
     return (sum / amplitudeSum - 0.35) * amp;
 }
+#endif
 
 float3 terrainNormal(float x, float z, float eps)
 {
@@ -163,6 +265,10 @@ float3 skyColor(float3 dir)
         float thickness = smoothstep(threshold, threshold + 0.45, n);
         float3 cloudShadow = G.skyHorizon.rgb * 0.50 + float3(0.035, 0.045, 0.065);
         float3 cloudLit = G.sunColor.rgb * (0.55 * G.sunDir.w) + float3(0.35, 0.37, 0.42) * (G.sunColor.w + 0.35);
+#if SEEDLAB_WORLD
+        cloudShadow *= (1.0 - 0.5 * G.worldA.y);
+        cloudLit *= (1.0 - 0.65 * G.worldA.y);
+#endif
         cloud = lerp(cloudLit, cloudShadow, thickness * 0.8) + sun * (pow(sd, 8.0) * 0.22);
     }
     float glow = pow(sd, 16.0) * 0.14 + pow(sd, 180.0) * 0.38;
@@ -279,6 +385,9 @@ float3 shadeTerrain(float3 p, float maxHeight)
         float shoreMix = 1.0 - smoothstep(G.terrainB.z, G.terrainB.z + 2.5, p.y);
         albedo = lerp(albedo, shore, 0.6 * shoreMix);
     }
+#if SEEDLAB_WORLD
+    albedo = applyWorldMaterials(albedo, p, n);
+#endif
 
     float3 sunDir = G.sunDir.xyz;
     float ndl = max(dot(n, sunDir), 0.0);
@@ -682,6 +791,50 @@ void sampleOffset(uint2 px, uint width, uint sample, uint samples, out float ox,
     oy = frac(ry + jy);
 }
 
+#if SEEDLAB_WORLD
+float3 applyWeatherOverlay(float3 color, uint2 px)
+{
+    float intensity = G.worldA.w;
+    float kind = G.worldA.z;
+    if (intensity <= 0.0 || kind < 0.5)
+        return color;
+    float cw = kind < 1.5 ? 18.0 : (kind < 2.5 ? 24.0 : 26.0);
+    float ch = kind < 1.5 ? 64.0 : (kind < 2.5 ? 28.0 : 34.0);
+    float sx = float(px.x) - G.worldB.y * float(px.y);
+    float gx = sx / cw;
+    float gy = float(px.y) / ch;
+    float fx = floor(gx);
+    float fy = floor(gy);
+    int cx = int(fx);
+    int cy = int(fy);
+    float hx = hash2(cx, cy, G.info.x + 701u);
+    float hy = hash2(cx, cy, G.info.x + 809u);
+    float ha = hash2(cx, cy, G.info.x + 911u);
+    if (ha > intensity)
+        return color;
+    float lxPx = (gx - fx) * cw;
+    float lyPx = (gy - fy) * ch;
+    float fall = hy + G.camFwd.w * G.worldB.z / ch;
+    float particleY = frac(fall) * ch;
+    float particleX = (0.15 + 0.7 * hx) * cw;
+    float dx = lxPx - particleX;
+    float dy = lyPx - particleY;
+    bool hit = false;
+    if (kind < 1.5)
+        hit = abs(dx) <= 0.9 && dy <= 0.0 && dy >= -20.0;
+    else
+    {
+        float r = kind < 2.5 ? 1.6 : 1.25;
+        hit = dx * dx + dy * dy <= r * r;
+    }
+    if (!hit)
+        return color;
+    float alpha = kind < 1.5 ? 0.55 : (kind < 2.5 ? 0.8 : 0.7);
+    float3 tint = kind < 1.5 ? float3(0.72, 0.80, 0.90) : float3(0.93, 0.95, 0.98);
+    return lerp(color, tint, alpha);
+}
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -699,5 +852,8 @@ void main(uint3 id : SV_DispatchThreadID)
         sum += shadeLinear(float2(id.xy) + float2(ox, oy), size);
     }
     float3 color = displayColor(sum / float(samples), G.camUp.w);
+#if SEEDLAB_WORLD
+    color = applyWeatherOverlay(color, id.xy);
+#endif
     outputImage[id.xy] = float4(color, 1.0);
 }

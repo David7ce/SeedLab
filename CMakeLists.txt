@@ -85,19 +85,20 @@ seedlab_warnings(seedlab)
 set(SPV_OUT "${PROJECT_BINARY_DIR}/shaders")
 set(SPV_DIR "$<TARGET_FILE_DIR:seedlab>/shaders")
 set(SPIRV_FILES)
-function(add_shader module entry)
-    set(out "${SPV_OUT}/${module}.${entry}.spv")
+function(add_shader_source source output_name entry)
+    set(out "${SPV_OUT}/${output_name}.spv")
     add_custom_command(OUTPUT "${out}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${SPV_OUT}"
-        COMMAND "${SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/${module}.slang" -I "${PROJECT_SOURCE_DIR}/shaders"
-                -target spirv -profile spirv_1_5 -entry ${entry} -stage compute -fvk-use-entrypoint-name -O2 -o "${out}"
-        DEPENDS "shaders/${module}.slang" shaders/common.slang
+        COMMAND "${SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/${source}" -I "${PROJECT_SOURCE_DIR}/shaders"
+                -target spirv -profile spirv_1_5 -entry ${entry} -stage compute -fvk-use-entrypoint-name -O2 ${ARGN} -o "${out}"
+        DEPENDS "shaders/${source}" shaders/common.slang
         VERBATIM)
     set(SPIRV_FILES ${SPIRV_FILES} "${out}" PARENT_SCOPE)
 endfunction()
-add_shader(landscape main)
-add_shader(shallow simulate)
-add_shader(objects simulate)
+add_shader_source(landscape.slang landscape.main main)
+add_shader_source(landscape.slang landscape_world.main main -DSEEDLAB_WORLD=1)
+add_shader_source(shallow.slang shallow.simulate simulate)
+add_shader_source(objects.slang objects.simulate simulate)
 add_custom_target(shaders ALL DEPENDS ${SPIRV_FILES}
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SPV_OUT}" "${SPV_DIR}")
 add_dependencies(shaders seedlab)
@@ -133,6 +134,8 @@ add_test(NAME backend-cpu-gpu-currents COMMAND backend-check "${PROJECT_SOURCE_D
 set_tests_properties(backend-cpu-gpu-currents PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-optics COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/optics.seed.json" "3.0")
 set_tests_properties(backend-cpu-gpu-optics PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-world COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/world.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-world PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

@@ -119,7 +119,7 @@ void updateObjects(const seed::Seed& seed, const ShallowState& in, ShallowState&
 }
 
 void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, ShallowState& out, float gravity,
-              const seed::FieldParams* fields, float time) {
+              const seed::FieldParams* fields, float time, float rainRate = 0.0f) {
     const int n = static_cast<int>(in.grid);
     if (n <= 0)
         return;
@@ -194,6 +194,8 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
                     vDown = 0.0f;
             }
             float etaNew = eta - depth * dt * ((u - uLeft) / dx + (v - vDown) / dx);
+            if (rainRate != 0.0f)
+                etaNew += rainRate * dt;
             if (hasSplash) {
                 const float wx = xCenter;
                 const float wz = zCenter;
@@ -283,7 +285,7 @@ ShallowState shallowInitialState(const seed::Seed& seed) {
 
 void shallowStep(const seed::ShallowWaterParams& params, const ShallowState& in, ShallowState& out, float gravity) {
     out.objects = in.objects;
-    gridStep(params, in, out, gravity, nullptr, 0.0f);
+    gridStep(params, in, out, gravity, nullptr, 0.0f, 0.0f);
 }
 
 void simulationStep(const seed::Seed& seed, const ShallowState& in, ShallowState& out, long long stepIndex) {
@@ -295,7 +297,13 @@ void simulationStep(const seed::Seed& seed, const ShallowState& in, ShallowState
         updateObjects(seed, in, out, stepTime);
     else
         out.objects = in.objects;
-    gridStep(params, in, out, unified ? seed.fields.gravity : 9.81f, unified ? &seed.fields : nullptr, stepTime);
+    float rainRate = 0.0f;
+    if (seed.version >= 8) {
+        if (const seed::WorldOp* precip = seed::lastOperation(seed, seed::WorldOpKind::WeatherPrecipitation))
+            rainRate = precip->rate;
+    }
+    gridStep(params, in, out, unified ? seed.fields.gravity : 9.81f, unified ? &seed.fields : nullptr, stepTime,
+             rainRate);
 }
 
 long long shallowTargetSteps(const seed::ShallowWaterParams& params, float time) {

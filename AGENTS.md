@@ -21,15 +21,17 @@ rather than rewriting it into a larger framework.
 ## Hard invariants
 
 1. **Shader/C++ state stays in step.** `Globals` in `shaders/common.slang` mirrors
-   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (20 × 16 bytes = 320 bytes; `static_assert`
+   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (22 × 16 bytes = 352 bytes; `static_assert`
    enforces the size). Change both together and update `makeUniforms`. `camFwd.w` carries simulation time,
    `cloudsA/cloudsB` carry cloud + water-speed params (`cloudsB.w` is the v6 object count; reserved 0 for legacy
    seeds), `waterA/waterB` carry water model id/wave count/spectral params, `shallowA/shallowB` carry shallow
    grid/domain/center/depth/damping/boundary, `info.z` = AA samples, `info.w` = resolved ecosystem id,
-   `opticsA` = v7 optics enabled + absorption RGB, `opticsB` = v7 ior + fresnel F0. Binding 2 is a 512-byte
-   storage buffer of `Wave` records (16 × 32 B); binding 3 is the current 16-byte-per-cell `SimCell` shallow-water
-   state buffer (grid² cells); binding 4 is the current 48-byte `SimObject` buffer (up to 8 objects; zeroed dummy
-   for non-v6 seeds).
+   `opticsA` = v7 optics enabled + absorption RGB, `opticsB` = v7 ior + fresnel F0, `worldA` = v8 op count,
+   cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity; `worldB` = v8 precipitation
+   rate, slant, fall speed, reserved. Binding 2 is a 512-byte storage buffer of `Wave` records (16 × 32 B);
+   binding 3 is the current 16-byte-per-cell `SimCell` shallow-water state buffer (grid² cells); binding 4 is the
+   current 48-byte `SimObject` buffer (up to 8 objects; zeroed dummy for non-v6 seeds); binding 5 is the 16 × 48 B
+   `WorldOp` buffer used only by the `SEEDLAB_WORLD` shader variant.
 2. **CPU reference and GPU shader implement the same math.** `src/synthesis/landscape.cpp` is the reference for
    `shaders/landscape.slang`: hash/noise/fBm, cloud-noise fBm (`cloudNoise`), terrain height/normal, ray marching,
    shadow visibility, sky/clouds, water animation, spectral water (`waterSample`), shallow-water surface
@@ -44,14 +46,21 @@ rather than rewriting it into a larger framework.
    (`shallowStep`, `simulationStep`/`updateObjects`/`gridStep`) mirrors `shaders/shallow.slang` (`simulate`) and
    `shaders/objects.slang` (`simulate`) for v6 unified fields (spatially modulated wind relaxation, uniform E,
    gravity) and charged objects (drag, Lorentz `E + v×B`, softened Coulomb pairs, zero-mean splash kernels).
+   v8 world operations: CPU `worldTerrainOffset`/`sceneTerrainHeight`/`sceneTerrainNormal`/`applyWorldMaterials`/
+   `effectiveClouds`/`applyPrecipOverlay` mirror the shader `worldTerrainOffset`/`applyWorldMaterials`, cloud
+   darkness, and `applyWeatherOverlay` under `SEEDLAB_WORLD`; shallow rain source is `gridStep(..., rainRate)` ↔
+   `shallow.slang` `P.e.w`.
    If you change an operation, change both and keep `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`,
-   `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents` and `backend-cpu-gpu-optics`
-   passing (currently MAE ~0.029–0.032/255 for sampling/currents/optics, ~0.029/255 for shallow at t=1 s / 30
-   steps; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide
-   divergence. With clouds disabled or `time = 0`, and for flat-water seeds, legacy v1–v6 pixels must stay
-   bit-identical (verified hashes: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
-   `f08600f5…`, currents `902f9514…`). Spectral water invariants: `amplitude = 0` ⇒ flat at `water.level`, zero
-   gradient for all t; displacement bounded by `amplitude`; deterministic wave table. Shallow invariants:
+   `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics` and
+   `backend-cpu-gpu-world` passing (currently MAE ~0.029–0.033/255 for sampling/currents/optics/world, ~0.029/255
+   for shallow at t=1 s / 30 steps; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not
+   loosen thresholds to hide divergence. With clouds disabled or `time = 0`, and for flat-water seeds, legacy
+   v1–v7 pixels must stay bit-identical (verified hashes: landscape `3f38e410…`, coast `ef54fe15…`, swell
+   `ab686d20…`, shallow `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…`). `landscape.slang` is compiled
+   twice: `landscape.main.spv` with `SEEDLAB_WORLD` undefined (legacy path; keep it source-identical) and
+   `landscape_world.main.spv` with `-DSEEDLAB_WORLD=1` (v8 path, selected for seed version ≥ 8 by `GpuRenderer`).
+   Spectral water invariants: `amplitude = 0` ⇒ flat at `water.level`, zero gradient for all t; displacement
+   bounded by `amplitude`; deterministic wave table. Shallow invariants:
    `initial_amplitude = 0` ⇒ flat and still forever when no forcing is active; mass `Σeta` conserved for
    periodic/closed walls including wind/electric forcing and splash kernels (zero-divergence/zero-mean in the
    scheme); finite stable energy; CFL ≤ 0.7 validated in seed (using `fields.gravity` in v6+, fixed 9.81 in v5).
@@ -60,22 +69,28 @@ rather than rewriting it into a larger framework.
    fields are a stylized computational model (not a statement that gravity/wind are real electromagnetism). v7
    optics invariants: with optics disabled, v7 output is bit-identical to the same v6 seed; enabled changes the
    image; absorption/IOR/Fresnel params affect it; refraction uses Snell with `ior` (1 = straight ray); fresnel=1
-   is pure reflection; all CPU/GPU parity checks pass.
+   is pure reflection; all CPU/GPU parity checks pass. v8 world-op invariants: valley/river carve lowers terrain
+   along the meandering path, volcano raises a cone minus Gaussian crater, far terrain unaffected; snow/glacier
+   tint changes surfaces; weather.clouds overrides coverage/opacity/darkness; precipitation overlay draws
+   rain/hail/snow and its `rate` adds uniform mass to shallow water (`ΔΣη ≈ rate·t·cells`); all ops deterministic
+   and CPU/GPU parity-checked.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 7`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 8`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
    initial_amplitude, damping, boundary periodic/closed; CFL validated); v6 adds required `fields` (gravity, wind,
    wind_gust, wind_period, electric, magnetic, object_drag, water_wind_coupling, water_electric_coupling) and
    `objects` (up to 8 charged spheres; forbid objects on non-shallow water); v7 adds required `water.optics`
-   (enabled, absorption RGB 0..10 per world unit, ior 1..2.5, fresnel 0..1; rejected as unknown field in v1–v6).
-   Legacy v1 loads with `samples = 1`; legacy v1–v6 load with defaults/empty objects and canonical v1–v6 omit
-   newer sections so old ids survive. Old-version seeds containing newer fields are rejected. Any incompatible
-   change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not silently accept unknown
-   fields.
+   (enabled, absorption RGB 0..10 per world unit, ior 1..2.5, fresnel 0..1; rejected as unknown field in v1–v6);
+   v8 adds required `world` with `operations` array (≤16 registered ops: `terrain.valley`, `hydrology.river`,
+   `terrain.volcano`, `material.snow`, `material.glacier`, `weather.clouds`, `weather.precipitation` with
+   per-op strict fields; rejected as unknown field in v1–v7). Legacy v1 loads with `samples = 1`; legacy v1–v7
+   load with defaults/empty lists and canonical v1–v7 omit newer sections so old ids survive. Old-version seeds
+   containing newer fields are rejected. Any incompatible change bumps `VERSION` and updates
+   `docs/SEED_FORMAT.md`, tests and seeds. Do not silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
    optimization code talk to backends through `runtime::Session` / `RenderOptions` / `RenderReport`. The GPU
    renderer is headless-capable (`Device::init(nullptr, ...)`).
@@ -131,12 +146,13 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
-`backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `aa-quality-check`, `hud-tests`; the backend tests return
-77 → CTest skip when no Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations,
-physics invariants (flat equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash)
-and backend consistency. `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0,
-currents and optics use 3.0). Video export is not in CTest because it needs external `ffmpeg`; verify manually
-with a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
+`backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `aa-quality-check`, `hud-tests`;
+the backend tests return 77 → CTest skip when no Vulkan device exists). Add tests for new core logic, seed rules,
+synthesis operations, physics invariants (flat equilibrium, mass conservation, CFL/stability, object
+gravity/Lorentz/Coulomb/splash) and backend consistency. `backend-check` accepts an optional third argument:
+simulation time (shallow uses 1.0, currents/optics/world use 3.0). Video export is not in CTest because it needs
+external `ffmpeg`; verify manually with a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180
+--samples 1`).
 
 ## Architecture map
 
@@ -149,15 +165,18 @@ with a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
 | `src/cli/` | command parsing, reports, optional `preview` loop |
-| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
+| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
-Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 320 B), binding 1
+Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 352 B), binding 1
 storage image (`R8G8B8A8_UNORM`, `GENERAL` layout), binding 2 storage buffer (`StructuredBuffer<Wave>`, 16 × 32 B
 spectral wave table), binding 3 storage buffer (`StructuredBuffer<SimCell>`, shallow-water state), binding 4
-storage buffer (`StructuredBuffer<SimObject>`, 8 × 48 B v6 objects; dummy zeroed buffer for legacy seeds), per-pixel
+storage buffer (`StructuredBuffer<SimObject>`, 8 × 48 B v6 objects; dummy zeroed buffer for legacy seeds), binding 5
+storage buffer (`StructuredBuffer<WorldOp>`, 16 × 48 B v8 ops, used by the `SEEDLAB_WORLD` variant only), per-pixel
 loop of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged before tone mapping, optional
-copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
+copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). `GpuRenderer`
+loads both `landscape.main.spv` (legacy) and `landscape_world.main.spv` (v8+) and chooses per seed version.
+Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
 (libx264 → yuv420p MP4); `preview` (alias `play`) advances `previewTime` from the SDL performance counter and
@@ -213,9 +232,13 @@ state to `floor(time/dt)` on every call (reference; slower).
   and up to 8 charged objects (drag, Lorentz E + v×B, softened Coulomb pairs, gravity, impact splash kernels)
   rendered as lit spheres. v7 adds opt-in water optics (seed-gated, legacy path unchanged): Snell refraction into
   water, a second terrain march for the seabed, Beer-Lambert per-channel absorption `exp(-absorption·dist)`
-  blended with deep-water colour, Schlick Fresnel and physical specular. Still no nonlinear advection, wet/dry,
-  bottom topography, caustics, underwater multiple scattering or total internal reflection. Legacy flat water has
-  no conservation tracking; spectral water is pure f(t). No volumetric/thermodynamic simulation; video export
+  blended with deep-water colour, Schlick Fresnel and physical specular. v8 adds a first vertical slice of
+  declarative world operations: valley/river height carve with wet river bed, volcano cone + Gaussian crater,
+  snow/glacier albedo material caps, cloud coverage/opacity/darkness overrides, screen-space rain/hail/snow
+  overlay (hash cell particles in display space) and a uniform rain mass source in shallow water. Still no
+  nonlinear advection, wet/dry, bottom topography, caves, flow-solved rivers, forests, lava/eruption, geometry
+  SDFs, caustics, underwater multiple scattering or total internal reflection. Legacy flat water has no
+  conservation tracking; spectral water is pure f(t). No volumetric/thermodynamic simulation; video export
   needs external `ffmpeg` with libx264 and no audio.
 - CPU reference is much slower than GPU (landscape 4-sample 720p ~122×; coast 2-sample 720p is heavier per pixel
   with clouds; see `docs/BENCHMARKS.md`); not a performance target.

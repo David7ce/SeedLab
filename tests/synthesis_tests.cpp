@@ -596,6 +596,113 @@ void testWaterOptics() {
     CHECK(runtime::renderCpu(variant, options).image.rgba != opticsImage.image.rgba);
 }
 
+void testWorldOps() {
+    using namespace seedlab;
+    const seed::LoadResult loaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "world.seed.json");
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& world = *loaded.seed;
+    CHECK(world.version == 8);
+    CHECK(world.world.operations.size() == 7);
+
+    // Uniform world tail: op count, darkness, precipitation kind/intensity/rate/slant/speed.
+    const auto scene = synthesis::compileScene(world, 64, 36, 0.0f);
+    const auto uniforms = synthesis::makeUniforms(world, scene, 64, 36, 1);
+    CHECK(uniforms.worldA[0] == static_cast<float>(world.world.operations.size()));
+    CHECK(uniforms.worldA[1] == 0.65f);
+    CHECK(uniforms.worldA[2] == 1.0f); // rain
+    CHECK(uniforms.worldA[3] == 0.65f);
+    CHECK(uniforms.worldB[0] == 0.01f);
+    CHECK(uniforms.worldB[1] == 0.35f);
+    CHECK(uniforms.worldB[2] == 650.0f);
+
+    // Terrain operations: valley/river carve along the meandering path; volcano raises a cone with a crater.
+    const float riverZ = 20.0f;
+    const float riverX = 35.0f + 14.0f * std::sin(6.2831853f * riverZ / 180.0f);
+    const float baseRiver = synthesis::terrainHeight(world.terrain, world.seed, riverX, riverZ);
+    const float carvedRiver = synthesis::terrainHeight(world, riverX, riverZ);
+    CHECK(carvedRiver < baseRiver - 5.0f);
+    // Two operations carve the same path (valley 15 + river 11), so the drop at the path is large.
+    CHECK(baseRiver - carvedRiver > 10.0f);
+    const float baseVolcano = synthesis::terrainHeight(world.terrain, world.seed, 112.0f, -35.0f);
+    const float raisedVolcano = synthesis::terrainHeight(world, 112.0f, -35.0f);
+    CHECK(raisedVolcano > baseVolcano + 30.0f);
+    const float baseFar = synthesis::terrainHeight(world.terrain, world.seed, -220.0f, 220.0f);
+    const float opsFar = synthesis::terrainHeight(world, -220.0f, 220.0f);
+    CHECK(std::fabs(opsFar - baseFar) < 1e-3f);
+
+    // CPU render is deterministic and world operations change the image.
+    runtime::RenderOptions options;
+    options.width = 64;
+    options.height = 36;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 0.6f;
+    const auto withOps = runtime::renderCpu(world, options);
+    CHECK(withOps.image.rgba == runtime::renderCpu(world, options).image.rgba);
+    seed::Seed bare = world;
+    bare.world.operations.clear();
+    CHECK(runtime::renderCpu(bare, options).image.rgba != withOps.image.rgba);
+
+    // Weather overlay: rain vs no rain differs; snow/hail also render.
+    seed::Seed noRain = world;
+    noRain.world.operations.back().intensity = 0.0f;
+    CHECK(runtime::renderCpu(noRain, options).image.rgba != withOps.image.rgba);
+    seed::Seed hail = world;
+    hail.world.operations.back().precipKind = 2;
+    CHECK(runtime::renderCpu(hail, options).image.rgba != withOps.image.rgba);
+    seed::Seed snow = world;
+    snow.world.operations.back().precipKind = 3;
+    CHECK(runtime::renderCpu(snow, options).image.rgba != withOps.image.rgba);
+
+    // Materials/clouds operations affect the image independently.
+    {
+        seed::Seed v = bare;
+        seed::WorldOp snowOp = world.world.operations[3];
+        snowOp.minHeight = 0.0f;
+        snowOp.maxHeight = 500.0f;
+        snowOp.slopeMax = 1.0f;
+        snowOp.blend = 1.0f;
+        v.world.operations.push_back(snowOp);
+        CHECK(runtime::renderCpu(v, options).image.rgba != runtime::renderCpu(bare, options).image.rgba);
+    }
+    {
+        seed::Seed v = bare;
+        seed::WorldOp cloudsOp = world.world.operations[5];
+        // weather.clouds needs the clouds renderer enabled in the shader; bare still has clouds.enabled=true.
+        v.world.operations.push_back(cloudsOp);
+        CHECK(runtime::renderCpu(v, options).image.rgba != runtime::renderCpu(bare, options).image.rgba);
+    }
+
+    // Rain source couples into shallow water: periodic mass increases by rate * time * cells.
+    seed::Seed rainy = bare;
+    rainy.objects.clear();
+    rainy.water.shallow.initialAmplitude = 0.0f;
+    seed::WorldOp rain;
+    rain.kind = seed::WorldOpKind::WeatherPrecipitation;
+    rain.precipKind = 1;
+    rain.intensity = 0.0f;
+    rain.rate = 0.05f;
+    rain.slant = 0.0f;
+    rain.fallSpeed = 600.0f;
+    rainy.world.operations.push_back(rain);
+    const auto dryState = synthesis::shallowInitialState(rainy);
+    const auto rainyState = synthesis::shallowStateAt(rainy, 1.0f);
+    const double mass0 = synthesis::shallowMassSum(dryState);
+    const double mass1 = synthesis::shallowMassSum(*rainyState);
+    const auto steps = static_cast<double>(synthesis::shallowTargetSteps(rainy.water.shallow, 1.0f));
+    const double expected = rain.rate * rainy.water.shallow.dt * steps *
+                            static_cast<double>(dryState.grid) * static_cast<double>(dryState.grid);
+    CHECK(mass1 > mass0 + expected * 0.95);
+    CHECK(mass1 < mass0 + expected * 1.05);
+    bool finite = true;
+    for (float e : rainyState->eta)
+        finite = finite && std::isfinite(e);
+    CHECK(finite);
+}
+
 } // namespace
 
 int main() {
@@ -616,6 +723,7 @@ int main() {
     testShallowWater();
     testUnifiedFields();
     testWaterOptics();
+    testWorldOps();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

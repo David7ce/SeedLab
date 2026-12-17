@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -49,10 +49,12 @@ build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frames 30
+build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
+build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
 build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 
@@ -325,6 +327,38 @@ Command: `build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frame
   (239.3 KiB); total ≈3.36 MiB with no new dependency. The shader growth comes from compiling the separate optics
   function alongside the untouched legacy water function.
 
+### World v8 seed — declarative world operations, 1280×720, 2 AA samples
+
+Seed: `seeds/world.seed.json` (v8, seed id `fa89c49ed5e94e7047f54bc9bd60c6702c1cb66fe34777e32e410c09f0cabd68`;
+optics base + 7 world ops: valley carve, river carve/wetness, volcano, snow, glacier, dark clouds, rain).
+Rendered at t=3 s (90 steps) still hash:
+`4666b056da49292a93d8c5a1d346d9125d06dedf039fd15d2bfb31235b02275f`.
+
+Commands: `build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30`.
+
+| Metric (warmup 10, frames 30, t=0) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms (clean run) | 26.248 | 26.380 | 27.062 | 24.692 | 28.875 |
+| GPU ms (timestamp, clean run) | 26.018 | 26.162 | 26.861 | 24.490 | 28.651 |
+
+- Throughput: **35.11 MPix/s** (≈38.1 fps mean wall), process VRAM 10.3 MiB, GPU allocated estimate 7.03 MiB,
+  deterministic: yes. An earlier run of the same command showed heavy variance (wall mean 40.371 ms, p95 67.335,
+  median 29.165; GPU mean 39.504, p95 65.455, median 28.866 → 22.83 MPix/s, 10.4 MiB VRAM), likely clock/desktop
+  noise; both are reported. Cost is driven by terrain ops looping per march step plus optics' second march.
+- CPU/GPU parity (`backend-check world`, 128×72, t=3 s = 90 steps): MAE **0.0322/255**, RMSE 0.1803/255,
+  PSNR **63.01 dB**, GPU deterministic.
+- Invariants covered in `synthesis-tests`: valley/river carve lowers terrain along the meandering path
+  (15+11 depth ops), volcano raises cone minus crater (>30 at center), far terrain unaffected; snow/glacier
+  materials change the image; weather.clouds overrides clouds; rain/hail/snow overlays differ and are
+  deterministic; `weather.precipitation.rate = 0.05` raises shallow mass by `rate·dt·steps·cells` within 5%
+  (uniform source, finite). `seed-tests` covers v8 canonical round-trip/id, unknown op, width/kind/material-band
+  validation, v7 rejecting world, v9 rejected.
+- Legacy pixel hashes rechecked after v8: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
+  `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…` unchanged.
+- Footprint: `seedlab.exe` 3,297,792 bytes (3.15 MiB; +22,528 B vs v7); shaders `landscape.main.spv` 223,140 +
+  `landscape_world.main.spv` 260,700 + `shallow.simulate.spv` 12,940 + `objects.simulate.spv` 9,236 = 506,016 B
+  (494.2 KiB); total ≈3.63 MiB, no new dependencies.
+
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
 Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
@@ -405,5 +439,7 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   kernel) and sphere shading. It has no nonlinear advection, bottom topography,
   wet/dry shoreline or wave breaking. Shallow GPU timings include simulation steps when time advances. v7 water
   optics add Beer-Lambert absorption, Snell refraction of the seabed ray, Schlick Fresnel and depth color
-  (single-ray geometric optics; no caustics, multiple scattering or total internal reflection). See the
-  physics/math track in `docs/ROADMAP.md`.
+  (single-ray geometric optics; no caustics, multiple scattering or total internal reflection). v8 world ops are
+  phenomenological slice 1: valley/river height carve with wet river bed (no flow solver), volcano cone/crater,
+  snow/glacier albedo caps, cloud coverage/opacity/darkness override, screen-space rain/hail/snow overlay and a
+  uniform shallow-water rain source. See the physics/math track in `docs/ROADMAP.md`.

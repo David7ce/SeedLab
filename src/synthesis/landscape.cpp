@@ -77,6 +77,103 @@ int resolveEcosystem(const seed::EcosystemParams& ecosystem, std::uint32_t seedN
     return 0;
 }
 
+constexpr float WORLD_TWO_PI = 2.0f * 3.14159265358979323846f;
+
+// v8 world operation helpers (mirrored in shaders/landscape.slang under SEEDLAB_WORLD).
+float worldTerrainOffset(const seed::Seed& s, float x, float z) {
+    float offset = 0.0f;
+    for (const seed::WorldOp& op : s.world.operations) {
+        if (op.kind == seed::WorldOpKind::TerrainValley || op.kind == seed::WorldOpKind::HydrologyRiver) {
+            const float pathX = op.centerX + op.meander * std::sin(WORLD_TWO_PI * z / op.wavelength);
+            const float d = (x - pathX) / op.width;
+            offset -= op.depth * std::exp(-d * d);
+        } else if (op.kind == seed::WorldOpKind::TerrainVolcano) {
+            const float dx = x - op.centerX;
+            const float dz = z - op.centerZ;
+            const float r = std::sqrt(dx * dx + dz * dz);
+            const float cone = std::max(0.0f, 1.0f - r / op.radius);
+            offset += op.height * cone * cone;
+            if (op.craterRadius > 0.0f) {
+                const float q = r / op.craterRadius;
+                offset -= op.craterDepth * std::exp(-q * q);
+            }
+        }
+    }
+    return offset;
+}
+
+float sceneTerrainHeight(const seed::Seed& s, float x, float z) {
+    const float base = terrainHeight(s.terrain, s.seed, x, z);
+    if (s.world.operations.empty())
+        return base;
+    return base + worldTerrainOffset(s, x, z);
+}
+
+Vec3 sceneTerrainNormal(const seed::Seed& s, float x, float z, float eps) {
+    if (s.world.operations.empty())
+        return terrainNormal(s.terrain, s.seed, x, z, eps);
+    const float hL = sceneTerrainHeight(s, x - eps, z);
+    const float hR = sceneTerrainHeight(s, x + eps, z);
+    const float hD = sceneTerrainHeight(s, x, z - eps);
+    const float hU = sceneTerrainHeight(s, x, z + eps);
+    return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
+}
+
+Vec3 applyWorldMaterials(const seed::Seed& s, Vec3 albedo, Vec3 p, Vec3 n) {
+    for (const seed::WorldOp& op : s.world.operations) {
+        if (op.kind == seed::WorldOpKind::MaterialSnow || op.kind == seed::WorldOpKind::MaterialGlacier) {
+            const float span = op.maxHeight - op.minHeight;
+            const float fade = std::max(0.5f, std::min(4.0f, span * 0.25f));
+            const float altitude = core::smoothstep(op.minHeight, op.minHeight + fade, p.y) *
+                                   (1.0f - core::smoothstep(op.maxHeight - fade, op.maxHeight, p.y));
+            const float steepness = 1.0f - n.y;
+            const float slopeFactor = 1.0f - core::smoothstep(op.slopeMax, op.slopeMax + 0.15f, steepness);
+            const float mask = altitude * slopeFactor * op.blend;
+            const Vec3 tint = op.kind == seed::WorldOpKind::MaterialSnow ? Vec3{0.88f, 0.91f, 0.95f}
+                                                                         : Vec3{0.55f, 0.72f, 0.80f};
+            albedo = core::mix(albedo, tint, mask);
+        } else if (op.kind == seed::WorldOpKind::HydrologyRiver) {
+            const float pathX = op.centerX + op.meander * std::sin(WORLD_TWO_PI * p.z / op.wavelength);
+            const float d = (p.x - pathX) / op.width;
+            const float wet = std::exp(-d * d) * op.wetness;
+            albedo = albedo * (1.0f - 0.35f * wet);
+        }
+    }
+    return albedo;
+}
+
+struct EffectiveClouds {
+    bool enabled = false;
+    float coverage = 0.55f;
+    float opacity = 0.85f;
+    float darkness = 0.0f;
+    float scale = 0.002f;
+    float speed = 0.05f;
+    float height = 90.0f;
+};
+
+EffectiveClouds effectiveClouds(const seed::Seed& s) {
+    EffectiveClouds c;
+    c.enabled = s.clouds.enabled;
+    c.coverage = s.clouds.coverage;
+    c.opacity = s.clouds.opacity;
+    c.scale = s.clouds.scale;
+    c.speed = s.clouds.speed;
+    c.height = s.clouds.height;
+    if (s.version >= 8) {
+        if (const seed::WorldOp* op = seed::lastOperation(s, seed::WorldOpKind::WeatherClouds)) {
+            c.enabled = true;
+            c.coverage = op->coverage;
+            c.opacity = op->opacity;
+            c.darkness = op->darkness;
+            c.scale = op->scale;
+            c.speed = op->speed;
+            c.height = op->cloudHeight;
+        }
+    }
+    return c;
+}
+
 float shallowSurfaceHeight(const seed::Seed& s, const CompiledScene& cs, float x, float z) {
     if (!cs.shallow)
         return s.water.level;
@@ -112,7 +209,7 @@ float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec
         const Vec3 q = p + sunDir * dist;
         if (q.y > cs.maxHeight)
             break;
-        const float h = terrainHeight(s.terrain, s.seed, q.x, q.z);
+        const float h = sceneTerrainHeight(s, q.x, q.z);
         const float clearance = q.y - h;
         if (clearance < 0.0f) {
             visibility = 0.0f;
@@ -183,7 +280,7 @@ Vec3 shadeObject(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, 
 }
 
 Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
-    const Vec3 n = terrainNormal(s.terrain, s.seed, p.x, p.z, NORMAL_EPSILON);
+    const Vec3 n = sceneTerrainNormal(s, p.x, p.z, NORMAL_EPSILON);
     const float slope = 1.0f - n.y;
     const float variation = valueNoise(p.x * 0.12f, p.z * 0.12f, s.seed + 53u) - 0.5f;
     const float rockMix = core::smoothstep(0.18f, 0.55f, slope + 0.15f * variation);
@@ -197,6 +294,8 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
         const float shore = 1.0f - core::smoothstep(s.water.level, s.water.level + 2.5f, p.y);
         albedo = core::mix(albedo, palette.shore, 0.6f * shore);
     }
+    if (!s.world.operations.empty())
+        albedo = applyWorldMaterials(s, albedo, p, n);
 
     const Vec3 sunDir = cs.sunDirection;
     const float ndl = std::max(core::dot(n, sunDir), 0.0f);
@@ -342,7 +441,7 @@ bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec
     const float span = tEnd - tStart;
     const float maxLeap = std::max(span * 0.06f, 1e-4f);
     const Vec3 startPoint = ro + rd * tStart;
-    float lowerD = startPoint.y - terrainHeight(s.terrain, s.seed, startPoint.x, startPoint.z);
+    float lowerD = startPoint.y - sceneTerrainHeight(s, startPoint.x, startPoint.z);
     if (lowerD <= 0.0f) {
         tHit = tStart;
         return true;
@@ -359,14 +458,14 @@ bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec
         if (nextT > tEnd)
             nextT = tEnd;
         const Vec3 p = ro + rd * nextT;
-        const float d = p.y - terrainHeight(s.terrain, s.seed, p.x, p.z);
+        const float d = p.y - sceneTerrainHeight(s, p.x, p.z);
         if (d <= 0.0f) {
             float a = t;
             float b = nextT;
             for (int j = 0; j < MARCH_REFINE_STEPS; ++j) {
                 const float m = 0.5f * (a + b);
                 const Vec3 q = ro + rd * m;
-                const float dm = q.y - terrainHeight(s.terrain, s.seed, q.x, q.z);
+                const float dm = q.y - sceneTerrainHeight(s, q.x, q.z);
                 if (dm > 0.0f)
                     a = m;
                 else
@@ -479,12 +578,13 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.terrainB[1] = s.terrain.warp;
     u.terrainB[2] = s.water.level;
     u.terrainB[3] = s.water.enabled ? 1.0f : 0.0f;
-    u.cloudsA[0] = s.clouds.enabled ? 1.0f : 0.0f;
-    u.cloudsA[1] = s.clouds.coverage;
-    u.cloudsA[2] = s.clouds.scale;
-    u.cloudsA[3] = s.clouds.speed;
-    u.cloudsB[0] = s.clouds.height;
-    u.cloudsB[1] = s.clouds.opacity;
+    const EffectiveClouds clouds = effectiveClouds(s);
+    u.cloudsA[0] = clouds.enabled ? 1.0f : 0.0f;
+    u.cloudsA[1] = clouds.coverage;
+    u.cloudsA[2] = clouds.scale;
+    u.cloudsA[3] = clouds.speed;
+    u.cloudsB[0] = clouds.height;
+    u.cloudsB[1] = clouds.opacity;
     u.cloudsB[2] = s.animation.waterSpeed;
     u.cloudsB[3] = static_cast<float>(s.objects.size());
     const int modelId = s.water.model == "shallow" ? 2 : (s.water.model == "spectral" ? 1 : 0);
@@ -521,6 +621,16 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.opticsB[1] = s.water.optics.fresnel;
     u.opticsB[2] = 0.0f;
     u.opticsB[3] = 0.0f;
+    const seed::WorldOp* precip =
+        s.version >= 8 ? seed::lastOperation(s, seed::WorldOpKind::WeatherPrecipitation) : nullptr;
+    u.worldA[0] = static_cast<float>(s.world.operations.size());
+    u.worldA[1] = clouds.darkness;
+    u.worldA[2] = precip ? static_cast<float>(precip->precipKind) : 0.0f;
+    u.worldA[3] = precip ? precip->intensity : 0.0f;
+    u.worldB[0] = precip ? precip->rate : 0.0f;
+    u.worldB[1] = precip ? precip->slant : 0.0f;
+    u.worldB[2] = precip ? precip->fallSpeed : 0.0f;
+    u.worldB[3] = 0.0f;
     return u;
 }
 
@@ -615,13 +725,18 @@ Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, 
     return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
 }
 
+float terrainHeight(const seed::Seed& s, float x, float z) { return sceneTerrainHeight(s, x, z); }
+
+Vec3 terrainNormal(const seed::Seed& s, float x, float z, float eps) { return sceneTerrainNormal(s, x, z, eps); }
+
 Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
     const auto& a = s.atmosphere;
     const float up = core::clamp01(direction.y);
     Vec3 sky = core::mix(a.skyHorizon, a.skyZenith, std::pow(up, 0.35f));
     const float sd = std::max(core::dot(direction, scene.sunDirection), 0.0f);
     const Vec3 sun = s.sun.color * s.sun.intensity;
-    if (!s.clouds.enabled) {
+    const EffectiveClouds clouds = effectiveClouds(s);
+    if (!clouds.enabled) {
         sky = sky + sun * (std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f);
         const float disk = core::smoothstep(0.99955f, 0.99985f, sd);
         sky = sky + sun * (disk * 2.0f);
@@ -632,24 +747,25 @@ Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
         return sky;
     }
 
-    const auto& c = s.clouds;
     float cloudAlpha = 0.0f;
     Vec3 cloud{0.0f, 0.0f, 0.0f};
     if (direction.y > 0.03f) {
-        const float t = c.height / std::max(direction.y, 0.05f);
+        const float t = clouds.height / std::max(direction.y, 0.05f);
         const float wx = scene.camPosition.x + direction.x * t;
         const float wz = scene.camPosition.z + direction.z * t;
-        const float u = wx * c.scale + scene.time * c.speed;
-        const float v = wz * c.scale + scene.time * c.speed * 0.6f;
+        const float u = wx * clouds.scale + scene.time * clouds.speed;
+        const float v = wz * clouds.scale + scene.time * clouds.speed * 0.6f;
         const float n = cloudNoise(u, v, s.seed + 211u);
-        const float threshold = 1.0f - c.coverage;
+        const float threshold = 1.0f - clouds.coverage;
         const float density = core::smoothstep(threshold, threshold + 0.22f, n);
         const float fade = core::smoothstep(0.03f, 0.14f, direction.y);
-        cloudAlpha = core::clamp01(density * c.opacity * fade);
+        cloudAlpha = core::clamp01(density * clouds.opacity * fade);
         const float thickness = core::smoothstep(threshold, threshold + 0.45f, n);
-        const Vec3 cloudShadow = a.skyHorizon * 0.50f + Vec3{0.035f, 0.045f, 0.065f};
-        const Vec3 cloudLit =
+        Vec3 cloudShadow = a.skyHorizon * 0.50f + Vec3{0.035f, 0.045f, 0.065f};
+        Vec3 cloudLit =
             s.sun.color * (0.55f * s.sun.intensity) + Vec3{0.35f, 0.37f, 0.42f} * (a.ambient + 0.35f);
+        cloudShadow = cloudShadow * (1.0f - 0.5f * clouds.darkness);
+        cloudLit = cloudLit * (1.0f - 0.65f * clouds.darkness);
         cloud = core::mix(cloudLit, cloudShadow, thickness * 0.8f) + sun * (std::pow(sd, 8.0f) * 0.22f);
     }
     const float glow = std::pow(sd, 16.0f) * 0.14f + std::pow(sd, 180.0f) * 0.38f;
@@ -727,6 +843,46 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
 
 Vec3 displayColor(const seed::Seed& s, Vec3 linear) { return toneMapColor(linear, s.atmosphere.exposure); }
 
+Vec3 applyPrecipOverlay(const seed::Seed& s, const seed::WorldOp& op, float time, std::uint32_t px,
+                        std::uint32_t py, Vec3 color) {
+    if (op.intensity <= 0.0f || op.precipKind < 1 || op.precipKind > 3)
+        return color;
+    const float kind = static_cast<float>(op.precipKind);
+    const float cw = kind == 1.0f ? 18.0f : (kind == 2.0f ? 24.0f : 26.0f);
+    const float ch = kind == 1.0f ? 64.0f : (kind == 2.0f ? 28.0f : 34.0f);
+    const float sx = static_cast<float>(px) - op.slant * static_cast<float>(py);
+    const float gx = sx / cw;
+    const float gy = static_cast<float>(py) / ch;
+    const float fx = std::floor(gx);
+    const float fy = std::floor(gy);
+    const int cx = static_cast<int>(fx);
+    const int cy = static_cast<int>(fy);
+    const float hx = core::hash2(cx, cy, s.seed + 701u);
+    const float hy = core::hash2(cx, cy, s.seed + 809u);
+    const float ha = core::hash2(cx, cy, s.seed + 911u);
+    if (ha > op.intensity)
+        return color;
+    const float lxPx = (gx - fx) * cw;
+    const float lyPx = (gy - fy) * ch;
+    const float fall = hy + time * op.fallSpeed / ch;
+    const float particleY = (fall - std::floor(fall)) * ch;
+    const float particleX = (0.15f + 0.7f * hx) * cw;
+    const float dx = lxPx - particleX;
+    const float dy = lyPx - particleY;
+    bool hit = false;
+    if (op.precipKind == 1) {
+        hit = std::fabs(dx) <= 0.9f && dy <= 0.0f && dy >= -20.0f;
+    } else {
+        const float r = op.precipKind == 2 ? 1.6f : 1.25f;
+        hit = dx * dx + dy * dy <= r * r;
+    }
+    if (!hit)
+        return color;
+    const float alpha = op.precipKind == 1 ? 0.55f : (op.precipKind == 2 ? 0.8f : 0.7f);
+    const Vec3 tint = op.precipKind == 1 ? Vec3{0.72f, 0.80f, 0.90f} : Vec3{0.93f, 0.95f, 0.98f};
+    return core::mix(color, tint, alpha);
+}
+
 Vec3 shadeSamplePixel(const seed::Seed& s, const CompiledScene& scene, std::uint32_t px, std::uint32_t py,
                       std::uint32_t width, std::uint32_t height, std::uint32_t samples) {
     const std::uint32_t count = std::max(samples, 1u);
@@ -736,7 +892,13 @@ Vec3 shadeSamplePixel(const seed::Seed& s, const CompiledScene& scene, std::uint
         sampleOffset(px, py, width, sample, count, ox, oy);
         sum = sum + shadeLinear(s, scene, static_cast<float>(px) + ox, static_cast<float>(py) + oy, width, height);
     }
-    return displayColor(s, sum / static_cast<float>(count));
+    Vec3 display = displayColor(s, sum / static_cast<float>(count));
+    if (s.version >= 8) {
+        if (const seed::WorldOp* op = seed::lastOperation(s, seed::WorldOpKind::WeatherPrecipitation);
+            op != nullptr && op->intensity > 0.0f)
+            display = applyPrecipOverlay(s, *op, scene.time, px, py, display);
+    }
+    return display;
 }
 
 Vec3 shadePixel(const seed::Seed& s, const CompiledScene& scene, std::uint32_t px, std::uint32_t py,

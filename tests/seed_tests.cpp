@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 7);
-    CHECK(seed::LEGACY_VERSION == 6);
+    CHECK(seed::VERSION == 8);
+    CHECK(seed::LEGACY_VERSION == 7);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":8"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":9"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":8"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":9"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":8"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":9"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -384,7 +384,6 @@ int main() {
     if (currents.ok()) {
         const seed::Seed& w = *currents.seed;
         CHECK(w.version == 6);
-        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.water.model == "shallow");
         CHECK(w.objects.size() == 3);
         CHECK(w.fields.wind.x != 0.0f);
@@ -451,7 +450,6 @@ int main() {
     CHECK(optics.ok());
     if (optics.ok()) {
         const seed::Seed& w = *optics.seed;
-        CHECK(w.version == seed::VERSION);
         CHECK(w.version == 7);
         CHECK(w.water.optics.enabled);
         CHECK(w.water.optics.absorption.x > 0.0f);
@@ -507,8 +505,75 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":8"));
-            expectInvalid("v8-unsupported", text, "version");
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":9"));
+            expectInvalid("v9-unsupported", text, "version");
+        }
+    }
+
+    // Version 8: declarative world operations (terrain/hydrology/materials/weather).
+    const std::filesystem::path worldPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "world.seed.json";
+    const seed::LoadResult world = seed::loadSeedFile(worldPath);
+    CHECK(world.ok());
+    if (world.ok()) {
+        const seed::Seed& w = *world.seed;
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 8);
+        CHECK(w.world.operations.size() == 7);
+        CHECK(w.objects.size() == 3);
+        CHECK(w.water.optics.enabled);
+        const std::string worldId = seed::seedId(w);
+        CHECK(isHex64(worldId));
+        const std::string worldCanonical = seed::canonicalJson(w);
+        CHECK(worldCanonical.find("\"world\":{\"operations\":[") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(worldCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == worldId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == worldId);
+
+        {
+            // Legacy v7 optics seed omits world and keeps its id.
+            if (optics.ok()) {
+                const std::string opticsCanonical = seed::canonicalJson(*optics.seed);
+                CHECK(opticsCanonical.find("\"world\"") == std::string::npos);
+                CHECK(seed::seedId(*optics.seed) ==
+                      "04f152fa467d36dbfcee46db4f2452c816008677c1a0dd0ff4fed5895f44b654");
+            }
+        }
+        {
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"op\":\"terrain.valley\"", "\"op\":\"terrain.magic\""));
+            expectInvalid("world-unknown-op", text, "unknown world operation");
+        }
+        {
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"width\":24", "\"width\":0"));
+            expectInvalid("world-valley-width", text, "width");
+        }
+        {
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"kind\":\"rain\"", "\"kind\":\"lava\""));
+            expectInvalid("world-precip-kind", text, "kind");
+        }
+        {
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"min_height\":34,\"max_height\":140", "\"min_height\":140,\"max_height\":34"));
+            expectInvalid("world-snow-band", text, "max_height");
+        }
+        {
+            // v7 seeds must reject the v8 world block as an unknown field.
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":7"));
+            expectInvalid("v7-world", text, "unknown field");
+        }
+        {
+            std::string text = worldCanonical;
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":9"));
+            expectInvalid("world-v9", text, "version");
         }
     }
 

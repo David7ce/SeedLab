@@ -8,14 +8,16 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v7**; v1–v6 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v8**; v1–v7 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
   ocean water with finite-depth dispersion (v4)**, **deterministic 2D shallow-water simulation (v5)**, a
   **unified stylized effective-field model (v6: gravity, wind/gusts, electric/magnetic Lorentz forces, charged
   falling objects with zero-mean splash kernels)**, **water optics (v7: Beer-Lambert depth absorption, Snell
-  refraction of the seabed view, Schlick Fresnel)**, procedural clouds and ecosystem palettes.
+  refraction of the seabed view, Schlick Fresnel)**, **declarative world operations (v8: valley/river carve,
+  volcano cone/crater, snow/glacier materials, dense/dark clouds, rain/hail/snow overlay + rain water source)**,
+  procedural clouds and ecosystem palettes.
 - Temporal evolution: deterministic camera orbit sway, animated water ripples, drifting clouds and a fixed-step
   stateful shallow-water solver driven by simulation time `t` (`--time`; state replayed/advanced deterministically).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
@@ -93,6 +95,7 @@ build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\shallow.seed.json --time 2 --output shallow_t2.png
 build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
 build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
+build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
@@ -103,6 +106,7 @@ build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\currents.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\optics.seed.json --warmup 5 --frames 30
+build\seedlab.exe benchmark seeds\world.seed.json --warmup 10 --frames 30
 build\seedlab.exe benchmark seeds\coast.seed.json --samples 1 --warmup 5 --frames 30 --json build\bench.json
 build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 --height 360 --frames 3
 
@@ -128,6 +132,11 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
+- [`seeds/world.seed.json`](seeds/world.seed.json) — **v8 world operations (slice 1)**: the `optics` scene plus
+  `world.operations`: meandering river valley carve + wet river channel, volcano cone/crater, snow and glacier
+  material caps, dense dark clouds, slanted rain overlay with shallow-water rain source, charged objects and
+  water optics. Seed id `fa89c49ed5e94e7047f54bc9bd60c6702c1cb66fe34777e32e410c09f0cabd68`; rendered still
+  `world.png` at `t=3 s` hash `4666b056da49292a93d8c5a1d346d9125d06dedf039fd15d2bfb31235b02275f`.
 - [`seeds/optics.seed.json`](seeds/optics.seed.json) — **v7 water optics**: the `currents` shallow-water scene
   with `water.optics` enabled (`absorption [0.55, 0.16, 0.07]` per world unit RGB, `ior 1.333`, `fresnel 0.02`):
   seabed visible through depth-absorbed, refracted water with physical Fresnel reflection. Seed id
@@ -190,18 +199,20 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   PSNR 63.18 dB; swell v4 spectral ocean: MAE 0.0316/255, RMSE 0.1779/255, PSNR 63.13 dB; landscape v2 seed
   (4 samples): MAE 0.0288/255, PSNR 63.29 dB; currents v6 unified fields + shallow objects at `t = 3 s` (90 steps):
   MAE 0.0302/255, RMSE 0.1739/255, PSNR 63.33 dB; optics v7 at `t = 3 s` (90 steps, water optics on): MAE
-  0.0316/255, RMSE 0.1778/255, PSNR 63.13 dB. The cross-backend tests (`backend-cpu-gpu-match`,
+  0.0316/255, RMSE 0.1778/255, PSNR 63.13 dB; world v8 at `t = 3 s` (90 steps, world ops + rain + materials +
+  water optics): MAE 0.0322/255, RMSE 0.1803/255, PSNR 63.01 dB. The cross-backend tests (`backend-cpu-gpu-match`,
   `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-  `backend-cpu-gpu-optics`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB. Shallow v5 at 128×72, `t = 1 s` (30 steps of
-  stateful simulation): MAE 0.0290/255, RMSE 0.1704/255, PSNR 63.50 dB, GPU deterministic.
+  `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB. Shallow v5 at 128×72,
+  `t = 1 s` (30 steps of stateful simulation): MAE 0.0290/255, RMSE 0.1704/255, PSNR 63.50 dB, GPU deterministic.
 - Seed format v4 adds `water.model` plus `water.spectral` (waves, amplitude, wavelength range, wind, spread,
   depth) for the spectral ocean; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain, center, dt,
   depth, initial amplitude, damping, periodic/closed boundary; CFL validated ≤ 0.7); v6 adds `fields` (gravity,
   wind/gust, electric, magnetic, drag, water couplings) and `objects` (up to 8 charged spheres with Lorentz/Coulomb
   forces and splash kernels on shallow water); v7 adds `water.optics` (enabled, RGB absorption per world unit,
-  IOR, Fresnel F0; required block in v7, ignored/absent in older versions). The flat model is unchanged;
-  `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants. v1–v6 seeds load unchanged and keep
-  their canonical bytes/ids and pixels.
+  IOR, Fresnel F0); v8 adds `world.operations` (ordered declarative ops: `terrain.valley`, `hydrology.river`,
+  `terrain.volcano`, `material.snow`, `material.glacier`, `weather.clouds`, `weather.precipitation`, max 16).
+  The flat model is unchanged; `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants.
+  v1–v7 seeds load unchanged and keep their canonical bytes/ids and pixels.
 - AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
   PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
 
@@ -209,6 +220,7 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 
 | Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
+| World v8, 1280x720, 2 samples, t=0 (30 frames) | 26.25 ms | 26.02 ms | 26.86 ms | 35.11 MPix/s | 10.3 MiB |
 | Optics v7, 1280x720, 2 samples, t=0 (30 frames) | 19.29 ms | 18.88 ms | 21.64 ms | 47.77 MPix/s | 11.7 MiB |
 | Currents v6, 1280x720, 2 samples, t=0 (30 frames) | 9.71 ms | 9.49 ms | 11.93 ms | 94.88 MPix/s | 9.8 MiB |
 | Shallow v5, 1280x720, 2 samples, t=0 (30 frames) | 9.74 ms | 9.37 ms | 10.79 ms | 94.66 MPix/s | 7.9 MiB |
@@ -226,18 +238,19 @@ Full methodology, memory figures, backend agreement, experiment results and opti
 ## Project layout
 
 ```
+seeds/world.seed.json          v8 sample: currents + world operations (valley/river, volcano, snow/glacier, clouds, rain)
 seeds/optics.seed.json         v7 sample: currents + water optics (Beer-Lambert, Snell refraction, Fresnel)
 seeds/currents.seed.json        v6 sample: coast + shallow water + unified fields + charged objects/splashes
 seeds/shallow.seed.json         v5 sample: coast + 2D shallow-water solver (fixed dt, periodic/closed walls)
 seeds/swell.seed.json           v4 sample: coast + spectral ocean (sum of waves, finite-depth dispersion)
 seeds/coast.seed.json           v3 sample: coast mountains, flat ocean, clouds, animation, auto ecosystem
 seeds/landscape.seed.json       v2 sample legacy: alpine lake, 4 AA samples
-shaders/common.slang            shared Globals layout (320 B) + SimObject/SimCell/Wave + deterministic hashes/noise
-shaders/landscape.slang         GPU compute shader (mirrors CPU reference math)
-shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash injection)
+shaders/common.slang            shared Globals layout (352 B) + WorldOp/SimObject/SimCell/Wave + hashes/noise
+shaders/landscape.slang         GPU compute shader (mirrors CPU reference math; legacy + SEEDLAB_WORLD variant)
+shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash + rain source)
 shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator (v1..v7), canonical JSON, seed id
+src/seed/                       seed structs, strict loader/validator (v1..v8), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
@@ -258,7 +271,10 @@ experiments/run/                generated example experiment (ignored by git)
   objects with gravity/drag/Lorentz/Coulomb and splash kernels; still no nonlinear advection, wet/dry shoreline
   or bottom topography). Optional v7 water optics add Beer-Lambert absorption, Snell refraction of the seabed
   view, Schlick Fresnel and depth-tinted colour; no caustics, underwater multiple scattering or total internal
-  reflection yet. Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
+  reflection yet. v8 world operations are a first vertical slice: valley/river height carve with wet river bed,
+  volcano cone/crater, snow/glacier albedo caps, cloud overrides/darkness, screen-space rain/hail/snow overlay and
+  a uniform rain source in shallow water; caves, rivers as flow solvers, forests, lava/eruption, geometry SDFs and
+  nonlinear/wet-dry shallow water are later slices. Animation is deterministic motion (camera sway, cloud drift, water advection/waves); no motion blur or temporal
   AA accumulation (spatial AA only). The fixed landscape v2 seed remains static by design.
 - Spatial AA costs nearly linearly with sample count (~4× at 4 samples at 720p); grazing silhouettes can still
   show crest skipping within a single sample.
@@ -270,7 +286,7 @@ experiments/run/                generated example experiment (ignored by git)
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
 - The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
   fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
-- The seed format is readable JSON (v7); it is versioned and backward-compatible for v1–v6 but not compact.
+- The seed format is readable JSON (v8); it is versioned and backward-compatible for v1–v7 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 
