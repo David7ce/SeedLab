@@ -45,9 +45,10 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 - `seedlab video` renderiza frames deterministas `t = start + frame/fps` y los envía por pipe a `ffmpeg` externo
   (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5 en tiempo real
   (Space pausa/continúa, flechas sol, +/- exposición, [ ] velocidad 0.25×–4×, F pantalla completa, R reset,
-  S guarda `preview.png`, H/Tab cicla HUD normal/minimizado/oculto, Esc salir). HUD compacto integrado (fuente
-  bitmap 5×7 propia, sin dependencias): línea de estado/tiempo/FPS/velocidad + línea de teclas disponibles, sin eco
-  de última tecla. Alias: `seedlab play <seed.json>`; opciones `--no-hud`, `--fullscreen`, `--no-vsync`.
+  S guarda `preview.png`, H/Tab muestra/oculta HUD, Esc salir). HUD integrado en inglés de una sola línea y 20 px
+  (fuente bitmap 3×5 a 2×, sin dependencias): estado a la izquierda (seed/tiempo/FPS/velocidad/play-pausa) y teclas
+  alineadas a la derecha; sin eco de última tecla. Alias: `seedlab play <seed.json>`; opciones `--no-hud`,
+  `--fullscreen`, `--no-vsync`.
 - Muestras generadas (ignoradas por git): `landscape.png`, `coast.png`, `swell.png`, `shallow.png`,
   `coast.mp4`, `swell.mp4`, `shallow.mp4`, `experiments/run/`.
 - Seeds vigentes: `landscape.seed.json` (v2 legacy), `coast.seed.json` (v3 plana), `swell.seed.json` (v4
@@ -137,7 +138,7 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 | Vídeo coast, 720p, 2 AA, 30 fps, 240 frames | - | - | - | 31.4 ms/frame (7.53 s total) | - |
 | Vídeo shallow, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 34.0 ms/frame (4.08 s total) | - |
 
-- App ejecutable: `seedlab.exe` 3,10 MiB (3.250.176 bytes, HUD+controles incluidos: +7,5 KiB sobre pre-HUD) +
+- App ejecutable: `seedlab.exe` 3,10 MiB (3.247.616 bytes, HUD+controles incluidos: +5,0 KiB sobre pre-HUD) +
   shaders `landscape.main.spv` + `shallow.simulate.spv` 123,1 KiB (126.032 bytes) ≈ **3,22 MiB**, sin DLLs propias
   (SDL3 estática, Vulkan con volk).
 - Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se

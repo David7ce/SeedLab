@@ -151,14 +151,14 @@ Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (
 
 `preview` (alias `play`) opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and
 animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It shows a
-small built-in HUD (no external font or GUI library): one status line (seed name, time, FPS, PLAY/PAUSE) plus one
-compact line of available keys. No last-key echo. Keys: `Space` pause/play, `←`/`→` sun azimuth, `↑`/`↓` sun
-elevation, `+`/`-` exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `R` reset (time 0), `S` save
-`preview.png` at the current time, `H`/`Tab` cycle HUD (normal two-line → minimized one-line status → hidden),
-`Esc` quit. Preview options: `--no-hud` starts hidden, `--fullscreen` starts fullscreen, `--no-vsync` uncaps
-presentation, `--samples 1` is the fastest live preview. Static v2 seeds simply show the still frame and update on
-key edits. Shaders/seed edits are not persisted. The HUD is a 5×7 bitmap font drawn into a small host buffer and
-copied into the swapchain image (≈7.5 KiB of executable growth, no dependency).
+slim English single-line HUD bar (no external font or GUI library): left-aligned status (seed name, time, FPS,
+speed, PLAY/PAUSE) and right-aligned key hints. No last-key echo. Keys: `Space` pause/play, `←`/`→` sun azimuth,
+`↑`/`↓` sun elevation, `+`/`-` exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `R` reset (time 0),
+`S` save `preview.png` at the current time, `H`/`Tab` show/hide HUD, `Esc` quit. Preview options: `--no-hud`
+starts hidden, `--fullscreen` starts fullscreen, `--no-vsync` uncaps presentation, `--samples 1` is the fastest
+live preview. Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not
+persisted. The HUD is a 3×5 bitmap font (2× scale, 20 px bar) drawn into a small host buffer and copied into the
+swapchain image (≈5 KiB of executable growth, no dependency).
 
 ## Reproducibility
 

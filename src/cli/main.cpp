@@ -87,7 +87,7 @@ Preview options:
 Preview keys (shown in the built-in HUD):
   Space pause/play, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
   [ / ] playback speed, F fullscreen, R reset, S save preview.png,
-  H/Tab cycle HUD (normal/minimized/hidden), Esc quit
+  H/Tab toggle HUD, Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -842,15 +842,15 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                   << "  gpu: " << ctx.device.properties.deviceName << "\n"
                   << "  window: " << ctx.swapchain.extent.width << "x" << ctx.swapchain.extent.height
                   << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
-                  << " | HUD: " << (hudEnabled ? "normal (H cycles normal/mini/off)" : "off (H cycles on)")
+                  << " | HUD: " << (hudEnabled ? "on (H toggles)" : "off (H toggles)")
                   << " | vsync: " << (previewVsync ? "on" : "off") << "\n"
-                  << "  keys: Space pause/play | arrows sun | +/- exposure | [ ] speed | F fullscreen | R reset | S PNG | H HUD | Esc quit\n"
+                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed | F fullscreen | R reset | S PNG | H HUD | ESC quit\n"
                   << std::flush;
 
         bool running = true;
         bool dirty = true;
         bool paused = false;
-        int hudMode = hudEnabled ? 0 : 2; // 0 = normal (2 lines), 1 = minimized (1 line), 2 = hidden
+        bool showHud = hudEnabled;
         constexpr std::array<float, 5> SPEEDS{0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
         int speedIndex = 2;
         bool fullscreen = previewFullscreen;
@@ -899,7 +899,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             dirty = true;
                             break;
                         case SDLK_H: case SDLK_TAB:
-                            hudMode = (hudMode + 1) % 3;
+                            showHud = !showHud;
                             dirty = true;
                             break;
                         case SDLK_S: {
@@ -965,10 +965,9 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                               paused ? " [paused]" : (animated ? "" : " [static]"));
                 SDL_SetWindowTitle(ctx.window, title);
 
-                if (hudMode != 2) {
-                    const int hudWidth = std::min<int>(static_cast<int>(ctx.swapchain.extent.width),
-                                                        hudMode == 0 ? 1120 : 900);
-                    const int hudHeight = cli::hudHeightForLines(hudMode == 0 ? 2 : 1);
+                if (showHud) {
+                    const int hudWidth = static_cast<int>(ctx.swapchain.extent.width);
+                    const int hudHeight = cli::HUD_HEIGHT;
                     if (hudWidth >= 32 && ctx.swapchain.extent.height >= 16) {
                         if (hudWidth != ctx.hudWidth || hudHeight != ctx.hudHeight || !ctx.hudBuffer.handle) {
                             vkDeviceWaitIdle(ctx.device.handle);
@@ -981,23 +980,15 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             ctx.hudWidth = hudWidth;
                             ctx.hudHeight = hudHeight;
                         }
-                        std::vector<std::string> lines;
-                        char line[256]{};
+                        char left[256]{};
                         const float speed = SPEEDS[static_cast<std::size_t>(speedIndex)];
-                        if (hudMode == 0)
-                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s",
-                                          initialSeed.id.c_str(), previewTime, smoothedFps, speed,
-                                          paused ? "PAUSA" : "PLAY");
-                        else
-                            std::snprintf(line, sizeof line, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s | H: AYUDA",
-                                          initialSeed.id.c_str(), previewTime, smoothedFps, speed,
-                                          paused ? "PAUSA" : "PLAY");
-                        lines.emplace_back(line);
-                        if (hudMode == 0)
-                            lines.emplace_back(
-                                "ESPACIO PAUSA | FLECHAS SOL | +/- EXP | R RESET | S PNG | [ ] VEL | F FULL | H HUD | ESC");
-                        cli::renderHud(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
-                                       lines, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
+                        std::snprintf(left, sizeof left, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s",
+                                      initialSeed.id.c_str(), previewTime, smoothedFps, speed,
+                                      paused ? "PAUSE" : "PLAY");
+                        const std::string_view right =
+                            "SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | F FULL | R RESET | S PNG | H HUD | ESC QUIT";
+                        cli::renderHudBar(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
+                                          left, right, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
                     }
                 }
                 dirty = false;
@@ -1031,7 +1022,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             vkCmdBlitImage(ctx.commandBuffer, renderer.output().handle, VK_IMAGE_LAYOUT_GENERAL,
                            ctx.swapchain.images[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
                            VK_FILTER_LINEAR);
-            if (hudMode != 2 && ctx.hudBuffer.handle && ctx.hudWidth > 0 && ctx.hudHeight > 0) {
+            if (showHud && ctx.hudBuffer.handle && ctx.hudWidth > 0 && ctx.hudHeight > 0) {
                 graphics::barrier(ctx.commandBuffer);
                 VkBufferImageCopy hudCopy{};
                 hudCopy.bufferOffset = 0;

@@ -133,11 +133,11 @@ copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (includ
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
 (libx264 → yuv420p MP4); `preview` (alias `play`) advances `previewTime` from the SDL performance counter and
-re-renders each frame for animated seeds (Space toggles pause). It draws a small built-in HUD (`src/cli/hud.hpp`, 5×7
-bitmap font, no external libs) into a host buffer copied to the swapchain top-left: compact status line (seed,
-time, FPS, play/pause) + available keys; no last-key echo. `H`/`Tab` cycles normal (2 lines) → minimized
-(1 status line with H hint) → hidden; `--no-hud` starts hidden. Preview also supports `[`/`]` playback speed
-(0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`. Keep the HUD dependency-free and tiny (~7.5 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
+re-renders each frame for animated seeds (Space toggles pause). It draws a slim English single-line HUD bar (`src/cli/hud.hpp`, 3×5
+bitmap font at 2×, 20 px high, no external libs) into a host buffer: left-aligned status (seed, time, FPS, speed,
+play/pause) and right-aligned key hints; no last-key echo. `H`/`Tab` shows/hides the HUD; `--no-hud` starts
+hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`.
+Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds, `GpuRenderer` keeps ping-pong state
 buffers (`shallow.simulate.spv` pass) and advances to `floor(time/dt)` steps deterministically, reusing state when
 time increases and resetting to the initial state when the seed changes or time goes backwards. `renderCpu`
 replays from the initial state to `floor(time/dt)` on every call (reference; slower).

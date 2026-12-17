@@ -363,29 +363,29 @@ physics steps: nonlinear terms/topography/wet-dry or water optics.
 
 ## D19 — Built-in preview HUD and terminal-friendly launch (tiny, dependency-free)
 
-**Decision.** `seedlab preview` (alias `seedlab play`) draws a small HUD in the top-left of the window using a
-header-only 5×7 bitmap font (`src/cli/hud.hpp`, ASCII uppercase/digits/symbols, 2× scale) rasterized on the CPU
-into a host-visible buffer (width = min(window, 1020); height 52 px for 2 lines, 30 px for 1 line) and copied into
-the swapchain image after the main blit via `vkCmdCopyBufferToImage`. Normal mode shows a compact status line
-(seed name, time, FPS, PLAY/PAUSE) plus one line of available keys; no last-key echo (it adds state/complexity
-without value). `H`/`Tab` cycles normal (2 lines) → minimized (1 status line + `H: AYUDA`) → hidden; `--no-hud`
-starts hidden. Preview startup prints a compact terminal summary (seed id, GPU, window/samples, keys) instead of
-the full usage text. Preview also has `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen` and
-`--no-vsync`; status line shows the current speed; HUD widths are capped at 1120 px (normal) / 900 px (minimized).
-Shallow/spectral water now count as animated in preview even without clouds/orbit.
+**Decision.** `seedlab preview` (alias `seedlab play`) draws a slim English single-line HUD bar across the top
+of the window using a header-only 3×5 bitmap font (`src/cli/hud.hpp`, 2× scale, 20 px high, ASCII
+uppercase/digits/symbols) rasterized on the CPU into a host-visible buffer and copied into the swapchain image
+after the main blit via `vkCmdCopyBufferToImage`. Left-aligned status shows seed name, time, FPS, playback speed
+and PLAY/PAUSE; right-aligned hints list the available keys (Space pause, arrows sun, +/- exposure, `[`/`]` speed,
+F fullscreen, R reset, S PNG, H HUD, Esc quit). No last-key echo (it added state/complexity without value). If the
+two sides would overlap on a narrow window, the right hints clip from the left. `H`/`Tab` toggles show/hide and
+`--no-hud` starts hidden. Preview startup prints a compact terminal summary (seed id, GPU, window/samples, keys)
+instead of the full usage text. Preview also has `[`/`]` playback speed (0.25×–4×), `F` fullscreen,
+`--fullscreen` and `--no-vsync`. Shallow/spectral water count as animated in preview even without clouds/orbit.
 
 **Why.** The user launches from Windows Terminal and wants immediate feedback about which keys exist and what was
 pressed without adding a UI framework, font files or a separate text renderer. An opaque dark panel avoids alpha
 blending/pipeline work; copying a small host buffer to the swapchain needs no new pipeline/layout and no external
 dependency.
 
-**Measured footprint.** `seedlab.exe` grew by ~7.5 KiB (3,242,496 → 3,250,176 bytes = 3.10 MiB); shader payload
-unchanged at 123.1 KiB; total app ≈3.22 MiB. HUD rendering fills ~1020×52×4 ≈ 212 KiB (or 122 KiB minimized)
-only when the render/status updates; the copy is small relative to the full-frame blit. `hud-tests` covers layout,
-non-empty glyph rendering, RGBA/BGRA order and clipping.
+**Measured footprint.** `seedlab.exe` grew by ~5 KiB (3,242,496 → 3,247,616 bytes = 3.10 MiB); shader payload
+unchanged at 123.1 KiB; total app ≈3.22 MiB. HUD rendering fills window_width×20×4 bytes (~100 KiB at 1280 px)
+only when the render/status updates; the copy is small relative to the full-frame blit. `hud-tests` covers
+left/right alignment, non-empty glyph rendering, RGBA/BGRA order and clipping.
 
 **Consequences.** Bitmap font covers uppercase ASCII/digits/common punctuation; lowercase is uppercased and
-accented characters are not supported (HUD labels use ASCII Spanish). HUD is preview-only and never affects render
+accented characters are not supported (HUD text is English ASCII). HUD is preview-only and never affects render
 hashes/benchmarks. Resizing recreates the small HUD buffer; very small windows (<32 px) skip it. Keep font/code
 tiny; do not pull in SDL_ttf/ImGui for this.
 

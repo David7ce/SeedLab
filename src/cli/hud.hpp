@@ -1,11 +1,10 @@
-// Tiny built-in HUD: a 5x7 bitmap font rendered into an RGBA/BGRA overlay buffer.
-// Header-only on purpose: no font files, no external GUI/text library, negligible executable growth.
+// Tiny single-line HUD: a 3x5 bitmap font rendered into an RGBA/BGRA bar.
+// Header-only, dependency-free; left status text and right-aligned key hints.
 #pragma once
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,66 +14,66 @@ namespace hud_detail {
 
 struct Glyph {
     char ch;
-    std::array<std::uint8_t, 7> rows;
+    std::array<std::uint8_t, 5> rows; // 3 bits per row (bit 2 = left pixel)
 };
 
 inline constexpr Glyph GLYPHS[] = {
-    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
-    {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
-    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
-    {'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
-    {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
-    {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
-    {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
-    {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
-    {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
-    {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
-    {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}},
-    {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
-    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
-    {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
-    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
-    {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
-    {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}},
-    {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
-    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
-    {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
-    {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
-    {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}},
-    {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
-    {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
-    {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
-    {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}},
-    {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
-    {'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
-    {'3', {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E}},
-    {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
-    {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
-    {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
-    {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
-    {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
-    {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
-    {' ', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
-    {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06}},
-    {',', {0x00, 0x00, 0x00, 0x00, 0x06, 0x04, 0x08}},
-    {':', {0x00, 0x06, 0x06, 0x00, 0x06, 0x06, 0x00}},
-    {'/', {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10}},
-    {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
-    {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
-    {'=', {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00}},
-    {'|', {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
-    {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
-    {'_', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}},
-    {'[', {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E}},
-    {']', {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E}},
-    {'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},
-    {')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}},
-    {'%', {0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13}},
-    {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}},
-    {'!', {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04}},
-    {'#', {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00}},
+    {'A', {2, 5, 7, 5, 5}},
+    {'B', {6, 5, 6, 5, 6}},
+    {'C', {3, 4, 4, 4, 3}},
+    {'D', {6, 5, 5, 5, 6}},
+    {'E', {7, 4, 6, 4, 7}},
+    {'F', {7, 4, 6, 4, 4}},
+    {'G', {3, 4, 5, 5, 3}},
+    {'H', {5, 5, 7, 5, 5}},
+    {'I', {7, 2, 2, 2, 7}},
+    {'J', {1, 1, 1, 5, 2}},
+    {'K', {5, 5, 6, 5, 5}},
+    {'L', {4, 4, 4, 4, 7}},
+    {'M', {5, 7, 7, 5, 5}},
+    {'N', {6, 5, 5, 5, 5}},
+    {'O', {2, 5, 5, 5, 2}},
+    {'P', {6, 5, 6, 4, 4}},
+    {'Q', {2, 5, 5, 7, 3}},
+    {'R', {6, 5, 6, 5, 5}},
+    {'S', {3, 4, 2, 1, 6}},
+    {'T', {7, 2, 2, 2, 2}},
+    {'U', {5, 5, 5, 5, 7}},
+    {'V', {5, 5, 5, 5, 2}},
+    {'W', {5, 5, 7, 7, 5}},
+    {'X', {5, 5, 2, 5, 5}},
+    {'Y', {5, 5, 2, 2, 2}},
+    {'Z', {7, 1, 2, 4, 7}},
+    {'0', {7, 5, 5, 5, 7}},
+    {'1', {2, 6, 2, 2, 7}},
+    {'2', {6, 1, 2, 4, 7}},
+    {'3', {6, 1, 2, 1, 6}},
+    {'4', {5, 5, 7, 1, 1}},
+    {'5', {7, 4, 6, 1, 6}},
+    {'6', {3, 4, 6, 5, 2}},
+    {'7', {7, 1, 2, 2, 2}},
+    {'8', {2, 5, 2, 5, 2}},
+    {'9', {2, 5, 3, 1, 6}},
+    {' ', {0, 0, 0, 0, 0}},
+    {'.', {0, 0, 0, 0, 2}},
+    {',', {0, 0, 0, 2, 4}},
+    {':', {0, 2, 0, 2, 0}},
+    {'/', {1, 1, 2, 4, 4}},
+    {'-', {0, 0, 7, 0, 0}},
+    {'+', {0, 2, 7, 2, 0}},
+    {'=', {0, 7, 0, 7, 0}},
+    {'|', {2, 2, 2, 2, 2}},
+    {'>', {4, 2, 1, 2, 4}},
+    {'<', {1, 2, 4, 2, 1}},
+    {'_', {0, 0, 0, 0, 7}},
+    {'[', {3, 2, 2, 2, 3}},
+    {']', {6, 2, 2, 2, 6}},
+    {'(', {1, 2, 2, 2, 1}},
+    {')', {4, 2, 2, 2, 4}},
+    {'%', {5, 1, 2, 4, 5}},
+    {'?', {6, 1, 2, 0, 2}},
+    {'!', {2, 2, 2, 0, 2}},
+    {'#', {5, 7, 5, 7, 5}},
 };
 
 inline const Glyph* findGlyph(char c) {
@@ -97,66 +96,56 @@ inline void putPixel(std::uint8_t* pixels, int width, int height, int x, int y, 
     p[3] = 255;
 }
 
-} // namespace hud_detail
-
-// Fixed 5x7 font at 2x scale: glyph cell 10x14, advance 12 px, line height 22 px.
-inline constexpr int HUD_SCALE = 2;
-inline constexpr int HUD_CHAR_ADVANCE = 12;
-inline constexpr int HUD_LINE_HEIGHT = 22;
-inline constexpr int HUD_PADDING = 8;
-
-[[nodiscard]] inline int hudWidthForLines(const std::vector<std::string>& lines, int maxWidth) {
-    std::size_t longest = 0;
-    for (const auto& line : lines)
-        longest = std::max(longest, line.size());
-    const int wanted = static_cast<int>(longest) * HUD_CHAR_ADVANCE + HUD_PADDING * 2;
-    return std::max(16, std::min(wanted, maxWidth));
-}
-
-[[nodiscard]] inline int hudHeightForLines(std::size_t lineCount) {
-    return static_cast<int>(lineCount) * HUD_LINE_HEIGHT + HUD_PADDING * 2 - (HUD_LINE_HEIGHT - (7 * HUD_SCALE));
-}
-
-// Renders a dark panel with the given text lines into pixels (width*height*4 bytes, RGBA or BGRA).
-inline void renderHud(std::uint8_t* pixels, int width, int height, const std::vector<std::string>& lines, bool bgra) {
-    using namespace hud_detail;
-    // Panel background + thin accent border.
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            const bool border = (y < 2 || y >= height - 2);
-            putPixel(pixels, width, height, x, y, border ? 54 : 14, border ? 92 : 20, border ? 120 : 30, bgra);
-        }
-    }
-    const std::uint8_t colors[][3] = {
-        {255, 205, 120}, // line 0: title/status accent
-        {226, 233, 240}, // line 1: help
-        {150, 232, 175}, // line 2: last key / action
-        {200, 210, 220},
-    };
-    for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
-        const std::string& line = lines[lineIndex];
-        const auto& color = colors[std::min<std::size_t>(lineIndex, std::size(lines) - 1)];
-        const int y0 = HUD_PADDING + static_cast<int>(lineIndex) * HUD_LINE_HEIGHT;
-        for (std::size_t ci = 0; ci < line.size(); ++ci) {
-            const Glyph* glyph = findGlyph(line[ci]);
-            if (!glyph)
-                continue;
-            const int x0 = HUD_PADDING + static_cast<int>(ci) * HUD_CHAR_ADVANCE;
-            if (x0 >= width)
-                break;
-            for (int row = 0; row < 7; ++row) {
-                const std::uint8_t bits = glyph->rows[static_cast<std::size_t>(row)];
-                for (int col = 0; col < 5; ++col) {
-                    if (!(bits & (1u << (4 - col))))
-                        continue;
-                    for (int sy = 0; sy < HUD_SCALE; ++sy)
-                        for (int sx = 0; sx < HUD_SCALE; ++sx)
-                            putPixel(pixels, width, height, x0 + col * HUD_SCALE + sx, y0 + row * HUD_SCALE + sy,
-                                     color[0], color[1], color[2], bgra);
-                }
+inline void drawText(std::uint8_t* pixels, int width, int height, int x0, int y0, std::string_view text,
+                     std::uint8_t r, std::uint8_t g, std::uint8_t b, bool bgra, int minX = 0) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const Glyph* glyph = findGlyph(text[i]);
+        if (!glyph)
+            continue;
+        const int x = x0 + static_cast<int>(i) * 7;
+        for (int row = 0; row < 5; ++row) {
+            const std::uint8_t bits = glyph->rows[static_cast<std::size_t>(row)];
+            for (int col = 0; col < 3; ++col) {
+                if (!(bits & (1u << (2 - col))))
+                    continue;
+                for (int sy = 0; sy < 2; ++sy)
+                    for (int sx = 0; sx < 2; ++sx) {
+                        const int px = x + col * 2 + sx;
+                        if (px < minX)
+                            continue;
+                        putPixel(pixels, width, height, px, y0 + row * 2 + sy, r, g, b, bgra);
+                    }
             }
         }
     }
+}
+
+} // namespace hud_detail
+
+// 3x5 font at 2x scale: glyph 6x10 px, advance 7 px, single-line bar height 20 px.
+inline constexpr int HUD_CHAR_ADVANCE = 7;
+inline constexpr int HUD_HEIGHT = 20;
+inline constexpr int HUD_PADDING_X = 6;
+
+// Renders a single-line dark bar: left text left-aligned, right text right-aligned.
+// If the two texts would overlap, the right text is clipped from its left edge.
+inline void renderHudBar(std::uint8_t* pixels, int width, int height, std::string_view left, std::string_view right,
+                         bool bgra) {
+    using namespace hud_detail;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const bool border = (y == height - 1);
+            putPixel(pixels, width, height, x, y, border ? 54 : 12, border ? 92 : 18, border ? 120 : 28, bgra);
+        }
+    }
+    const int y0 = (height - 10) / 2;
+    drawText(pixels, width, height, HUD_PADDING_X, y0, left, 255, 205, 120, bgra, 0);
+    const int leftEnd = HUD_PADDING_X + static_cast<int>(left.size()) * HUD_CHAR_ADVANCE + 10;
+    const int rightX = width - HUD_PADDING_X - static_cast<int>(right.size()) * HUD_CHAR_ADVANCE;
+    if (rightX >= leftEnd)
+        drawText(pixels, width, height, rightX, y0, right, 205, 218, 230, bgra, 0);
+    else
+        drawText(pixels, width, height, rightX, y0, right, 205, 218, 230, bgra, leftEnd);
 }
 
 } // namespace seedlab::cli
