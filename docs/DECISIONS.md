@@ -581,23 +581,24 @@ code is guarded by `#if SEEDLAB_NEXT` so legacy/world/geometry variants keep ide
 **Implementation.** Cave: after heightfield marching, if the hit point lies inside any cavity ellipsoid,
 `resolveCaveHit` computes the ellipsoid exit root (max exit across containing cavities). If the exit point is
 underground (`q.y <= terrainHeight`) it becomes a cave-wall hit with normal `−normalize((p−c)/radii²)` shaded dark
-with blue rim; otherwise terrain marching resumes from `q+0.02·rd` (up to 4 loops). Forest: `applyNextMaterials`
-blends two-octave `valueNoise` crowns toward dark/light canopy greens with radial mask, altitude band, density
-threshold and blend. Lava: radial disk mask (`inner_radius`..`radius`), dark crust albedo, animated `valueNoise`
-veins (`time*0.07/0.05`) and emissive `hot·(mask·intensity·smoothstep(0.32,0.72,n)·2.2)` added to terrain radiance.
-Eruption: analytic ellipsoid plume centered at `(cx, baseY+0.45·height, cz)`, radii `(radius,0.55·height,radius)`;
-ray-ellipsoid entry depth-tested against nearest terrain/water/object/geometry distance, animated density noise,
-dark smoke with hot orange base glow, fogged and alpha-blended after surface shading. CPU mirrors all formulas in
-`landscape.cpp`; backend parity is checked by `backend-cpu-gpu-volcano`.
+with rock valueNoise + blue rim; otherwise terrain marching resumes from `q+0.02·rd` (up to 4 loops). Forest:
+`applyNextMaterials` blends two-octave `valueNoise` crowns toward dark/light canopy greens with noise-warped
+radial mask (`effectiveRadius = radius·(0.86+0.26·edgeNoise)`), altitude band, density threshold, blend and slope
+shade. Lava: noise-warped radial disk edge (`outer = radius·(0.82+0.30·edgeNoise)`), dark basalt heat halo that
+melts surrounding snow/glacier tint, dark crust albedo, animated `valueNoise` veins (`time*0.07/0.05`) and
+emissive `hot·(mask·intensity·smoothstep(0.32,0.72,n)·2.4)` added to terrain radiance. Eruption: volumetric
+vertical cylinder (`maxRadius = 1.25·radius`, `baseY..baseY+height`) intersected analytically and sampled at ray
+mid-depth inside the depth-tested interval; plume widens with height `radius·(0.30+0.85·hFrac)`, two-octave
+`valueNoise` density + radial falloff, hot orange base glow and high-frequency ember sparks, fogged and
+alpha-blended after surface shading. CPU mirrors all formulas in `landscape.cpp`; backend parity is checked by
+`backend-cpu-gpu-volcano`.
 
 **Measured results.** `seeds/volcano.seed.json` (v10 = 10 ops incl. cave/forest/lava/eruption, empty geometry;
-seed id `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7`, rendered t=3 s hash
-`18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b`). Backend check 128×72 t=3 s (90 steps):
-MAE **0.0317/255**, RMSE 0.1780/255, PSNR **63.12 dB**, GPU deterministic. Benchmark 1280×720, 2 AA, t=0,
-30 frames: wall mean **29.397 ms** (median 29.320, p95 30.332), GPU mean **29.170 ms** (p95 30.123), **31.35
-MPix/s**, VRAM 11.4 MiB. Footprint: `seedlab.exe` 3,352,064 B (3.20 MiB; +28,672 B vs v9); shaders 1,272,252 B
-(1242.4 KiB: `landscape_next` 418,044 + `landscape_geo` 348,016 + `landscape_world` 260,788 + `landscape.main`
-223,228 + shallow 12,940 + objects 9,236); total ≈4.42 MiB; no new dependencies. 15/15 CTest pass with new
+seed id `984cab1ebf1bb0efcd1c1a0c897ad87177b22d111cb10bf06c0d0ee8a575236d`, rendered t=3 s hash
+`0bf66a145fc2ea31afab542bb27cb29493d4e54f13b6bb2b65904f271a054908`). Backend check 128×72 t=3 s (90 steps):
+MAE **0.0317/255**, RMSE 0.1781/255, PSNR **63.12 dB**, GPU deterministic. Benchmark 1280×720, 2 AA, t=0,
+30 frames: wall mean **29.385 ms** (median 29.541, p95 31.460), GPU mean **29.120 ms** (p95 31.174), **31.36
+MPix/s**, VRAM 13.4 MiB. Footprint: `seedlab.exe` 3,353,600 B (3.20 MiB; +30,208 B vs v9); shaders 1,289,260 B (1259.0 KiB: `landscape_next` 435,052 + `landscape_geo` 348,016 + `landscape_world` 260,788 + `landscape.main` 223,228 + shallow 12,940 + objects 9,236); total ≈4.43 MiB; no new dependencies. 15/15 CTest pass with new
 `backend-cpu-gpu-volcano` and unit tests (cave candidate removal, forest/lava/eruption each alter image, full
 determinism). Legacy hashes rechecked: landscape/coast/swell/shallow/currents/optics/world/geometry all unchanged.
 

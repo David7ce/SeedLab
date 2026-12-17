@@ -694,7 +694,7 @@ int main() {
         }
         {
             std::string text = volcanoCanonical;
-            CHECK(replaceOnce(text, "\"height\":42,\"intensity\":0.8", "\"height\":42,\"intensity\":1.8"));
+            CHECK(replaceOnce(text, "\"height\":52,\"intensity\":0.85", "\"height\":52,\"intensity\":1.85"));
             expectInvalid("eruption-intensity", text, "intensity");
         }
         {

@@ -100,8 +100,8 @@ Fases:
       t=3 s PSNR 63.03 dB; benchmark 32.96 ms wall / 27.96 MPix/s; seed `geometry.seed.json`; hashes v1–v8 intactos.
 - [x] **Slice 3 (núcleo v10): cueva local 3D, bosque/copa, lava y erupción:** `terrain.cave` (cavidad elipsoidal
       que elimina el terreno y muestra pared oscura con reflexión/rim), `flora.forest` (copa procedural por
-      valueNoise), `material.lava` (disco emisivo animado), `weather.eruption` (penacho elipsoidal analítico con
-      glow); cuarta variante `landscape_next.main.spv` (`-DSEEDLAB_NEXT=1`); invariantes y CPU/GPU a t=3 s PSNR
+      valueNoise), `material.lava` (disco emisivo animado con halo térmico), `weather.eruption` (penacho cilíndrico
+      volumétrico con glow y chispas); cuarta variante `landscape_next.main.spv` (`-DSEEDLAB_NEXT=1`); invariantes y CPU/GPU a t=3 s PSNR
       63.12 dB; benchmark 29.40 ms wall / 31.35 MPix/s; seed `volcano.seed.json`; hashes v1–v9 intactos.
 - [ ] **Slice 3b - Ampliaciones:** cuevas multi-cavidad/túneles y volúmenes 3D, instancias de árboles con
       impostores/sombra, flujo de lava y partículas de erupción/ceniza, propagación de fuego, fases agua-nieve-hielo

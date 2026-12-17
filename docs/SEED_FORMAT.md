@@ -144,8 +144,8 @@ operations inside `world.operations` are:
   "min_height": 17, "max_height": 34, "scale": 0.45, "blend": 0.85 },
 { "op": "material.lava", "center_x": 112, "center_z": -35, "radius": 14, "inner_radius": 5,
   "intensity": 1.3 },
-{ "op": "weather.eruption", "center_x": 112, "center_z": -35, "base_y": 48, "radius": 7,
-  "height": 42, "intensity": 0.8 }
+{ "op": "weather.eruption", "center_x": 112, "center_z": -35, "base_y": 36, "radius": 6.5,
+  "height": 52, "intensity": 0.85 }
 ```
 
 The checked-in v9 seed is [`seeds/geometry.seed.json`](../seeds/geometry.seed.json); it extends the world scene
@@ -414,9 +414,9 @@ step).
 | `weather.clouds` | `coverage`,`opacity`,`darkness` [0,1], `scale` [0.00005,0.2], `speed` [0,5], `height` [1,1000] | overrides cloud settings, enables clouds, darkens lit/shadow cloud by `(1-0.65·darkness)`/`(1-0.5·darkness)` |
 | `weather.precipitation` | `kind` `"rain"`/`"hail"`/`"snow"`, `intensity` [0,1], `rate` [0,2], `slant` [-2,2], `speed` [1,2000] | screen-space hash-cell precipitation overlay (display space; rain streaks, hail/snow dots) and shallow-water uniform mass source `rate` |
 | `terrain.cave` (v10) | `center_x/z` [-5000,5000], `center_y` [-500,5000], `radius_x/y/z` [0.5,500] | ellipsoid air cavity carved through the terrain heightfield; terrain hits inside it resume to the cave wall/dark interior |
-| `flora.forest` (v10) | `center_x/z` [-5000,5000], `radius` [1,2000], `density` [0,1], `min_height`/`max_height` [-500,2000] (`max_height >= min_height`), `scale` [0.02,5], `blend` [0,1] | procedural forest canopy albedo blended over terrain by radial/altitude mask × crown valueNoise |
-| `material.lava` (v10) | `center_x/z` [-5000,5000], `radius` [1,1000], `inner_radius` [0,1000] (`<= radius`), `intensity` [0,5] | dark crust albedo + animated noise-vein emissive lava `heat·2.2` within the disk |
-| `weather.eruption` (v10) | `center_x/z` [-5000,5000], `base_y` [-500,2000], `radius` [0.5,500], `height` [1,1000], `intensity` [0,1] | analytic ellipsoid smoke plume blended before nearest surface depth, animated noise density and hot orange base glow |
+| `flora.forest` (v10) | `center_x/z` [-5000,5000], `radius` [1,2000], `density` [0,1], `min_height`/`max_height` [-500,2000] (`max_height >= min_height`), `scale` [0.02,5], `blend` [0,1] | procedural forest canopy albedo blended over terrain by noise-warped radial/altitude mask × two-octave crown valueNoise × slope shade |
+| `material.lava` (v10) | `center_x/z` [-5000,5000], `radius` [1,1000], `inner_radius` [0,1000] (`<= radius`), `intensity` [0,5] | noise-warped disk edge, dark basalt heat halo that melts surrounding snow/glacier tint, dark crust + animated noise-vein emissive lava `heat·2.4` |
+| `weather.eruption` (v10) | `center_x/z` [-5000,5000], `base_y` [-500,2000], `radius` [0.5,500], `height` [1,1000], `intensity` [0,1] | volumetric cylinder plume sampled at ray mid-depth, widening with height, animated two-octave smoke density, hot orange base glow and high-frequency ember sparks; depth-tested against nearest scene surface |
 
 Multiple weather ops: the last `weather.clouds`/`weather.precipitation` wins for rendering/rain source; material
 ops apply sequentially; terrain/hydrology ops accumulate in order. Validation enforces all ranges and field sets.

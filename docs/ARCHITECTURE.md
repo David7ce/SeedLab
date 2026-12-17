@@ -217,13 +217,16 @@ values.
     (up to 4 iterations). Cave wall shading uses dark albedo `(0.20,0.18,0.16)`, ambient × 0.55, sun × 0.25 and
     blue rim.
   - `flora.forest`: `applyNextMaterials` blends a two-octave valueNoise crown pattern (`scale`, `density`,
-    `blend`, radial mask fade 0.82..1, altitude band fade) toward dark/light canopy greens.
-  - `material.lava`: radial disk mask (`inner_radius`..`radius`), dark crust albedo, animated valueNoise veins
-    (`time*0.07/0.05`), emissive `hot·(mask·intensity·smoothstep(0.32,0.72,n)·2.2)` added to terrain radiance.
-  - `weather.eruption`: analytic ellipsoid plume centered at `(cx, baseY+0.45·height, cz)` with radii
-    `(radius, 0.55·height, radius)`; ray-ellipsoid entry depth-tested against nearest scene surface, animated
-    valueNoise density (`p.x*0.16+t*0.10`, `p.y*0.20−t*0.28`), dark smoke with hot orange base glow,
-    fogged and alpha-blended after surface shading.
+    `blend`, edge-noise-warped radial radius `0.86+0.26·edgeNoise`, altitude band fade) toward dark/light
+    canopy greens multiplied by slope shade `clamp(0.55+0.45·n.y,0.45,1)`.
+  - `material.lava`: noise-warped disk edge (`outer=radius·(0.82+0.30·edgeNoise)`), dark basalt heat halo
+    (`outer·0.95..outer·1.85`, blend 0.55) that melts surrounding snow/glacier tint, dark crust albedo, animated
+    valueNoise veins (`time*0.07/0.05`), emissive
+    `hot·(mask·intensity·smoothstep(0.32,0.72,n)·2.4)` added to terrain radiance.
+  - `weather.eruption`: analytic vertical cylinder (`maxRadius=1.25·radius`, `baseY..baseY+height`) intersected
+    with the ray; sample point at the mid-depth of the depth-tested interval (clamped by nearest scene distance);
+    plume widens as `radius·(0.30+0.85·hFrac)`, density is two-octave valueNoise + radial falloff, with hot
+    orange base glow and high-frequency ember sparks; smoke is fogged and alpha-blended after surface shading.
   Non-NEXT shader variants have these blocks preprocessed out and keep identical source/codegen/hashes.
 - **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
   grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent

@@ -38,7 +38,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
   - `backend-cpu-gpu-geometry` (geometry v9 a t=3 s, 90 pasos con 10 formas SDF/CSG): MAE 0.0323/255,
     RMSE 0.1798/255, PSNR 63.03 dB.
   - `backend-cpu-gpu-volcano` (volcano v10 a t=3 s, 90 pasos con cueva/bosque/lava/erupción): MAE 0.0317/255,
-    RMSE 0.1780/255, PSNR 63.12 dB.
+    RMSE 0.1781/255, PSNR 63.12 dB.
   - `aa-quality-check`: 96×54 CPU contra referencia de 16 muestras — samples 1/2/4/8 → MAE 3.103/2.306/1.336/0.725
     por 255 y PSNR 30.85/33.80/38.11/42.96 dB (determinista y monótono decreciente).
   - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `hud-tests`.
@@ -53,7 +53,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 | `seeds/optics.seed.json` | v7 | Igual que currents + **óptica del agua** (`water.optics`: enabled, absorción `[0.55,0.16,0.07]`, ior 1.333, fresnel 0.02): fondo marino refractado Snell y atenuado Beer-Lambert, Fresnel Schlick; 2 AA | `04f152fa467d36dbfcee46db4f2452c816008677c1a0dd0ff4fed5895f44b654` | `ce7a3a311f3e3ba507b02006b238301c1fd8e7bbfefe76604a86d9b3b4a31c6e` (t=3 s) |
 | `seeds/world.seed.json` | v8 | optics + **world.operations**: valle/río tallado con humedad, volcán con cráter, nieve/glaciar, nubes densas/oscuras, lluvia (overlay + fuente shallow); 2 AA | `fa89c49ed5e94e7047f54bc9bd60c6702c1cb66fe34777e32e410c09f0cabd68` | `4666b056da49292a93d8c5a1d346d9125d06dedf039fd15d2bfb31235b02275f` (t=3 s) |
 | `seeds/geometry.seed.json` | v9 | World + **world.geometry**: 10 formas SDF/CSG (esfera, caja menos esfera, prisma hexagonal, pirámide pentagonal, placa pentagonal, elipsoide, hiperboloide, toro, icosaedro); 2 AA | `aaef2919d38362dd026176cf9a558647e914539e2bbe60cdeeff95baf927e735` | `c60fd09660e01d76ed3f0a43db923ddef900014b154f61a9f85698bc4fd42f3e` (t=3 s) |
-| `seeds/volcano.seed.json` | v10 | Volcán costa + **slice 3**: cueva elipsoidal (`terrain.cave`), bosque copa (`flora.forest`), lava emisiva (`material.lava`), penacho erupción (`weather.eruption`) + world ops; 2 AA | `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7` | `18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b` (t=3 s) |
+| `seeds/volcano.seed.json` | v10 | Volcán costa + **slice 3**: cueva elipsoidal (`terrain.cave`), bosque copa (`flora.forest`), lava emisiva (`material.lava`), penacho erupción (`weather.eruption`) + world ops; 2 AA | `984cab1ebf1bb0efcd1c1a0c897ad87177b22d111cb10bf06c0d0ee8a575236d` | `0bf66a145fc2ea31afab542bb27cb29493d4e54f13b6bb2b65904f271a054908` (t=3 s) |
 | `seeds/swell.seed.json` | v4 | Costa + **océano espectral** (12 olas direccionales, dispersión profundidad finita, `water.model: spectral`), nubes, animación, `ecosystem: auto`, 2 AA | `fab22c99a9862eae8c7031653a18d93f268e3ee31d941974edcbb2aa4abc5b64` | `ab686d20e84853d9d4ba31556b115f3ec822705e266959d11036bfd4083893cb` |
 | `seeds/coast.seed.json` | v3 | Costa: cordillera + océano plano + sol + nubes animadas + cámara con vaivén + `ecosystem: auto` (seed 20 → tropical), 2 AA | `ca42b3af219173d312401e88b90a2115884258586f96d2c9be5f4ab1d35df448` | `ef54fe15fa1ec848222063bb58c5cb89525bdb2b06cdc5742c498f4159797501` |
 
@@ -113,7 +113,7 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
    (13 formas SDF, CSG secuencial, 80 pasos sphere tracing, normales por diferencias centrales, albedo
    0.82/0.79/0.73 + rim 0.28). v10: `applyNextMaterials`/`caveContains`/`caveExitAt`/`resolveCaveHit`/
    `shadeCaveWall`/`applyEruptions` CPU ↔ shader bajo `SEEDLAB_NEXT` (bosque copa, lava emisiva, cueva
-   elipsoidal que elimina terreno y muestra pared, penacho elipsoidal con glow). `landscape.slang` se compila
+   elipsoidal que elimina terreno y muestra pared, penacho cilíndrico volumétrico con glow y brasas). `landscape.slang` se compila
    cuatro veces: `landscape.main.spv` legacy, `landscape_world.main.spv` (`-DSEEDLAB_WORLD=1`),
    `landscape_geo.main.spv` (`-DSEEDLAB_GEOMETRY=1`) y `landscape_next.main.spv` (`-DSEEDLAB_NEXT=1`);
    `GpuRenderer` elige por versión (>=10 next, >=9 geo, >=8 world, resto legacy). Si cambias una operación,
@@ -213,7 +213,7 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 
 | Escena / configuración | Wall mean | GPU mean | GPU p95 | Throughput | VRAM proceso |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Volcano v10, 1280×720, 2 AA, t=0, 30 frames | 29.40 ms | 29.17 ms | 30.12 ms | 31.35 MPix/s | 11.4 MiB |
+| Volcano v10, 1280×720, 2 AA, t=0, 30 frames | 29.40 ms | 29.17 ms | 30.12 ms | 31.36 MPix/s | 13.4 MiB |
 | Geometry v9, 1280×720, 2 AA, t=0, 30 frames | 32.96 ms | 32.69 ms | 34.34 ms | 27.96 MPix/s | 10.8 MiB |
 | World v8, 1280×720, 2 AA, t=0, 30 frames | 26.25 ms | 26.02 ms | 26.86 ms | 35.11 MPix/s | 10.3 MiB |
 | Optics v7, 1280×720, 2 AA, t=0, 30 frames | 19.29 ms | 18.88 ms | 21.64 ms | 47.77 MPix/s | 11.7 MiB |
@@ -228,9 +228,9 @@ fuerza re-descarga y un `tools/` legacy se migra automáticamente. CMake guarda 
 | Vídeo shallow, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 34.0 ms/frame (4.08 s total) | - |
 | Vídeo currents, 720p, 2 AA, 30 fps, 120 frames | - | - | - | 29.9 ms/frame (3.58 s total) | - |
 
-- App ejecutable: `seedlab.exe` 3,20 MiB (3.352.064 bytes; +28.672 B por v10 sobre build v9) + shaders
+- App ejecutable: `seedlab.exe` 3,20 MiB (3.353.600 bytes; +30.208 B por v10 sobre build v9) + shaders
   `landscape.main.spv` + `landscape_world.main.spv` + `landscape_geo.main.spv` + `landscape_next.main.spv` +
-  `shallow.simulate.spv` + `objects.simulate.spv` 1242,4 KiB (1.272.252 bytes) ≈ **4,42 MiB**, sin DLLs propias
+  `shallow.simulate.spv` + `objects.simulate.spv` 1259,0 KiB (1.289.260 bytes) ≈ **4,43 MiB**, sin DLLs propias
   (SDL3 estática, Vulkan con volk). Cuatro variantes del shader principal para conservar hashes GPU.
 - Caché de herramientas: `%LOCALAPPDATA%\SeedLab\cache` — `slang` ~170 MiB, `VulkanSDK` ~1,2 GiB (solo si se
   usa `-Validation`) y `fetchcontent` ~136 MiB. Son herramientas de compilación/validación, no parte de la app y

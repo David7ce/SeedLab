@@ -59,8 +59,8 @@ rather than rewriting it into a larger framework.
    step 0.75·d and 0.002 hit eps; central-difference normal eps 0.01; albedo 0.82/0.79/0.73 + rim 0.28).
    v10 slice 3 under `SEEDLAB_NEXT`: CPU `applyNextMaterials`/`caveContains`/`caveExitAt`/`resolveCaveHit`/
    `shadeCaveWall`/`applyEruptions` mirror the shader functions (forest canopy valueNoise albedo, lava emissive
-   veins with `heat*2.2`, ellipsoid cave cavity removing terrain with ellipsoid exit + cave wall shading, analytic
-   eruption ellipsoid plume blended before nearest surface depth with orange base glow). `landscape_next.main.spv`
+   veins with `heat*2.4`, ellipsoid cave cavity removing terrain with ellipsoid exit + cave wall shading, analytic
+   volumetric cylinder plume sampled at ray mid-depth, depth-tested, with orange base glow and ember sparks; lava heat halo melts snow/glacier tint; forest edge/altitude noise and slope shade; cave rock noise). `landscape_next.main.spv`
    is compiled with `-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1` and selected for version ≥ 10;
    existing variants keep their preprocessed source unchanged.
    If you change an operation, change both and keep `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`,

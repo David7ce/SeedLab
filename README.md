@@ -142,8 +142,8 @@ elapsed time, average frame time and output path.
 - [`seeds/volcano.seed.json`](seeds/volcano.seed.json) — **v10 slice 3**: volcanic coast with local 3D cave
   cavity (`terrain.cave`), forest canopy (`flora.forest`), emissive animated lava (`material.lava`), eruption
   plume (`weather.eruption`), valley/river, volcano, snow/glacier, dark clouds, charged objects and water optics.
-  Seed id `3d43c95ece7f4f3e2a26e41a8c05ec2529827782a8ccc151345d8dd1b396b6c7`; rendered still `volcano.png` at
-  `t=3 s` hash `18b13b3f32510d8cc2b6c0d0df312adc96b16da2e42534467fc90057b4d1b99b`.
+  Seed id `984cab1ebf1bb0efcd1c1a0c897ad87177b22d111cb10bf06c0d0ee8a575236d`; rendered still `volcano.png` at
+  `t=3 s` hash `0bf66a145fc2ea31afab542bb27cb29493d4e54f13b6bb2b65904f271a054908`.
 - [`seeds/geometry.seed.json`](seeds/geometry.seed.json) — **v9 SDF/CSG geometry**: the world scene plus 10 shapes
   (sphere, box minus sphere, hexagonal prism, pentagonal pyramid, pentagon plate, ellipsoid, hyperboloid, torus,
   icosahedron) sphere-traced/CSG-combined and shaded with the scene. Seed id
@@ -219,7 +219,7 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   0.0316/255, RMSE 0.1778/255, PSNR 63.13 dB; world v8 at `t = 3 s` (90 steps, world ops + rain + materials +
   water optics): MAE 0.0322/255, RMSE 0.1803/255, PSNR 63.01 dB; geometry v9 at `t = 3 s` (90 steps, 10 SDF/CSG
   shapes): MAE 0.0323/255, RMSE 0.1798/255, PSNR 63.03 dB; volcano v10 at `t = 3 s` (90 steps, cave/forest/lava/
-  eruption + world/optics): MAE 0.0317/255, RMSE 0.1780/255, PSNR 63.12 dB. The cross-backend tests
+  eruption + world/optics): MAE 0.0317/255, RMSE 0.1781/255, PSNR 63.12 dB. The cross-backend tests
   (`backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
   `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
   `backend-cpu-gpu-volcano`) enforce MAE ≤ 3/255, PSNR ≥ 28 dB. Shallow v5 at 128×72,
@@ -243,7 +243,7 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 
 | Scene / configuration | Wall mean | GPU mean | GPU p95 | Throughput | Process VRAM |
 | --- | --- | --- | --- | --- | --- |
-| Volcano v10, 1280x720, 2 samples, t=0 (30 frames) | 29.40 ms | 29.17 ms | 30.12 ms | 31.35 MPix/s | 11.4 MiB |
+| Volcano v10, 1280x720, 2 samples, t=0 (30 frames) | 29.40 ms | 29.17 ms | 30.12 ms | 31.36 MPix/s | 13.4 MiB |
 | Geometry v9, 1280x720, 2 samples, t=0 (30 frames) | 32.96 ms | 32.69 ms | 34.34 ms | 27.96 MPix/s | 10.8 MiB |
 | World v8, 1280x720, 2 samples, t=0 (30 frames) | 26.25 ms | 26.02 ms | 26.86 ms | 35.11 MPix/s | 10.3 MiB |
 | Optics v7, 1280x720, 2 samples, t=0 (30 frames) | 19.29 ms | 18.88 ms | 21.64 ms | 47.77 MPix/s | 11.7 MiB |

@@ -86,10 +86,12 @@ void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emis
         {
             float dx = p.x - op.a.y;
             float dz = p.z - op.a.z;
+            float edgeNoise = valueNoise(p.x * 0.045 + 1.3, p.z * 0.045 - 4.2, G.info.x + 347u);
+            float effectiveRadius = op.a.w * (0.86 + 0.26 * edgeNoise);
             float dist = sqrt(dx * dx + dz * dz);
-            if (dist >= op.a.w)
+            if (dist >= effectiveRadius)
                 continue;
-            float region = 1.0 - smoothstep(0.82, 1.0, dist / op.a.w);
+            float region = 1.0 - smoothstep(0.80, 1.0, dist / effectiveRadius);
             float span = op.b.z - op.b.y;
             float fade = max(0.5, min(4.0, span * 0.25));
             float altitude = smoothstep(op.b.y, op.b.y + fade, p.y) * (1.0 - smoothstep(op.b.z - fade, op.b.z, p.y));
@@ -97,7 +99,8 @@ void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emis
             float n2 = valueNoise(p.x * op.b.w * 2.1 + 7.3, p.z * op.b.w * 2.1 - 3.1, G.info.x + 337u);
             float crown = n1 * 0.65 + n2 * 0.35;
             float mask = region * altitude * smoothstep(0.34, 0.62, crown + (op.b.x - 0.5) * 0.5) * op.c.x;
-            float3 canopy = lerp(float3(0.05, 0.14, 0.045), float3(0.14, 0.30, 0.09), smoothstep(0.35, 0.75, crown));
+            float slopeShade = clamp(0.55 + 0.45 * n.y, 0.45, 1.0);
+            float3 canopy = lerp(float3(0.05, 0.14, 0.045), float3(0.14, 0.30, 0.09), smoothstep(0.35, 0.75, crown)) * slopeShade;
             albedo = lerp(albedo, canopy, mask);
         }
         else if (type == 9u)
@@ -105,16 +108,22 @@ void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emis
             float dx = p.x - op.a.y;
             float dz = p.z - op.a.z;
             float dist = sqrt(dx * dx + dz * dz);
-            if (dist >= op.a.w)
+            if (dist >= op.a.w * 1.9)
                 continue;
-            float mask = (op.b.x >= op.a.w) ? 1.0 : (1.0 - smoothstep(op.b.x, op.a.w, dist));
+            float edgeNoise = valueNoise(p.x * 0.11 + 3.1, p.z * 0.11 - 1.7, G.info.x + 409u);
+            float outer = op.a.w * (0.82 + 0.30 * edgeNoise);
+            float innerR = op.b.x * (0.75 + 0.25 * edgeNoise);
+            float halo = 1.0 - smoothstep(outer * 0.95, outer * 1.85, dist);
+            if (halo > 0.0)
+                albedo = lerp(albedo, float3(0.14, 0.11, 0.10), halo * 0.55);
+            float mask = dist < outer ? (innerR >= outer ? 1.0 : (1.0 - smoothstep(innerR, outer, dist))) : 0.0;
             if (mask <= 0.0)
                 continue;
             float n = valueNoise(p.x * 0.18 + G.camFwd.w * 0.07, p.z * 0.18 - G.camFwd.w * 0.05, G.info.x + 401u);
             float heat = mask * op.b.y * smoothstep(0.32, 0.72, n);
-            albedo = lerp(albedo, float3(0.10, 0.075, 0.065), mask * 0.85);
+            albedo = lerp(albedo, float3(0.10, 0.075, 0.065), mask * 0.88);
             float3 hot = lerp(float3(1.0, 0.22, 0.02), float3(1.0, 0.68, 0.16), smoothstep(0.55, 0.85, n));
-            emission += hot * (heat * 2.2);
+            emission += hot * (heat * 2.4);
         }
     }
 }
@@ -1106,7 +1115,8 @@ void resolveCaveHit(float3 ro, float3 rd, int maxSteps, float minH, float maxH, 
 
 float3 shadeCaveWall(float3 p, float3 rd, float3 n)
 {
-    float3 albedo = float3(0.20, 0.18, 0.16);
+    float rock = valueNoise(p.x * 0.22 + p.y * 0.13, p.z * 0.22 - p.y * 0.11, G.info.x + 601u);
+    float3 albedo = lerp(float3(0.15, 0.13, 0.12), float3(0.32, 0.27, 0.23), rock);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float ndl = max(dot(n, G.sunDir.xyz), 0.0);
     float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * 0.25);
@@ -1132,37 +1142,66 @@ float3 applyEruptions(float3 color, float3 ro, float3 rd, float sceneDist)
         float intensity = op.b.z;
         if (intensity <= 0.0)
             continue;
-        float3 center = float3(cx, baseY + height * 0.45, cz);
-        float3 radii = float3(radius, height * 0.55, radius);
-        float3 o = (ro - center) / radii;
-        float3 d = rd / radii;
-        float A = dot(d, d);
-        float B = 2.0 * dot(o, d);
-        float C = dot(o, o) - 1.0;
-        float disc = B * B - 4.0 * A * C;
+        float maxRadius = radius * 1.25;
+        float a = rd.x * rd.x + rd.z * rd.z;
+        if (a <= 1e-8)
+            continue;
+        float ox = ro.x - cx;
+        float oz = ro.z - cz;
+        float b = 2.0 * (ox * rd.x + oz * rd.z);
+        float c = ox * ox + oz * oz - maxRadius * maxRadius;
+        float disc = b * b - 4.0 * a * c;
         if (disc < 0.0)
             continue;
         float sq = sqrt(disc);
-        float tEnter = (-B - sq) / (2.0 * A);
-        float tExit = (-B + sq) / (2.0 * A);
-        if (tExit <= 0.0 || tEnter <= 0.01 || tEnter > sceneDist)
+        float t0 = (-b - sq) / (2.0 * a);
+        float t1 = (-b + sq) / (2.0 * a);
+        float yMin = baseY;
+        float yMax = baseY + height;
+        if (abs(rd.y) < 1e-5)
+        {
+            if (ro.y < yMin || ro.y > yMax)
+                continue;
+        }
+        else
+        {
+            float ty0 = (yMin - ro.y) / rd.y;
+            float ty1 = (yMax - ro.y) / rd.y;
+            t0 = max(t0, min(ty0, ty1));
+            t1 = min(t1, max(ty0, ty1));
+        }
+        if (t1 <= t0 || t1 <= 0.01)
             continue;
-        float3 p = ro + rd * tEnter;
-        float3 qr = (p - center) / radii;
-        float falloff = saturate(1.0 - dot(qr, qr));
-        float n = valueNoise(p.x * 0.16 + G.camFwd.w * 0.10, p.y * 0.20 - G.camFwd.w * 0.28, G.info.x + 1301u);
-        float density = smoothstep(0.22, 0.72, n * 0.72 + falloff * 0.55);
-        float alpha = saturate(density * intensity * 0.9);
+        float tEnter = max(t0, 0.01);
+        if (tEnter > sceneDist)
+            continue;
+        float tEnd = min(t1, sceneDist);
+        if (tEnd <= tEnter)
+            continue;
+        float tMid = 0.5 * (tEnter + tEnd);
+        float3 p = ro + rd * tMid;
+        float hFrac = clamp((p.y - baseY) / max(height, 0.01), 0.0, 1.0);
+        float spread = radius * (0.30 + 0.85 * hFrac);
+        float radial = sqrt((p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz)) / max(spread, 0.001);
+        float radialFall = saturate(1.0 - radial * radial);
+        float n1 = valueNoise(p.x * 0.18 + G.camFwd.w * 0.10, p.y * 0.22 - G.camFwd.w * 0.26, G.info.x + 1301u);
+        float n2 = valueNoise(p.x * 0.37 - G.camFwd.w * 0.07 + p.y * 0.11, p.z * 0.39 + p.y * 0.17, G.info.x + 1309u);
+        float density = smoothstep(0.25, 0.75, n1 * 0.55 + n2 * 0.25 + radialFall * 0.55) * smoothstep(0.0, 0.06, hFrac);
+        float thickness = saturate((tEnd - tEnter) / (2.0 * radius + 0.001));
+        float alpha = saturate(density * intensity * 0.95 * (0.55 + 0.45 * thickness));
         if (alpha <= 0.0)
             continue;
-        float hFrac = clamp((p.y - baseY) / max(height, 0.01), 0.0, 1.0);
-        float hotMask = (1.0 - smoothstep(0.0, 0.28, hFrac)) * smoothstep(0.25, 0.75, n);
-        float3 dark = float3(0.10, 0.09, 0.09);
-        float3 hot = float3(1.0, 0.36, 0.06);
-        float3 smoke = lerp(dark, hot, hotMask * 0.85);
-        smoke = applyFog(smoke, rd, tEnter, p.y);
+        float hotMask = (1.0 - smoothstep(0.0, 0.26, hFrac)) * (0.45 + 0.55 * smoothstep(0.25, 0.75, n1));
+        float sparkN = valueNoise(p.x * 1.6 + G.camFwd.w * 0.9 + p.y * 0.7,
+                                  p.z * 1.4 - G.camFwd.w * 1.5 - p.y * 0.5, G.info.x + 1319u);
+        float spark = smoothstep(0.78, 0.93, sparkN) * (1.0 - smoothstep(0.08, 0.62, hFrac)) *
+                      smoothstep(0.15, 0.65, radialFall);
+        float3 dark = float3(0.09, 0.085, 0.09);
+        float3 hot = float3(1.0, 0.33, 0.05);
+        float3 smoke = lerp(dark, hot, saturate(hotMask * 0.75 + spark));
+        smoke = applyFog(smoke, rd, tMid, p.y);
         color = lerp(color, smoke, alpha);
-        color = color + hot * (hotMask * alpha * 0.35);
+        color = color + hot * (hotMask * alpha * 0.30 + spark * alpha * 1.4);
     }
     return color;
 }

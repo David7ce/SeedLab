@@ -263,10 +263,10 @@
         "op": "weather.eruption",
         "center_x": 112,
         "center_z": -35,
-        "base_y": 48,
-        "radius": 7,
-        "height": 42,
-        "intensity": 0.8
+        "base_y": 36,
+        "radius": 6.5,
+        "height": 52,
+        "intensity": 0.85
       }
     ],
     "geometry": []

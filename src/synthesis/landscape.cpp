@@ -341,15 +341,16 @@ Vec3 shadeObject(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, 
 void applyNextMaterials(const seed::Seed& s, const CompiledScene& cs, Vec3& albedo, Vec3 p, Vec3 n, Vec3& emission) {
     if (s.version < 10)
         return;
-    (void)n;
     for (const seed::WorldOp& op : s.world.operations) {
         if (op.kind == seed::WorldOpKind::FloraForest) {
             const float dx = p.x - op.centerX;
             const float dz = p.z - op.centerZ;
+            const float edgeNoise = valueNoise(p.x * 0.045f + 1.3f, p.z * 0.045f - 4.2f, s.seed + 347u);
+            const float effectiveRadius = op.radius * (0.86f + 0.26f * edgeNoise);
             const float dist = std::sqrt(dx * dx + dz * dz);
-            if (dist >= op.radius)
+            if (dist >= effectiveRadius)
                 continue;
-            const float region = 1.0f - core::smoothstep(0.82f, 1.0f, dist / op.radius);
+            const float region = 1.0f - core::smoothstep(0.80f, 1.0f, dist / effectiveRadius);
             const float span = op.maxHeight - op.minHeight;
             const float fade = std::max(0.5f, std::min(4.0f, span * 0.25f));
             const float altitude = core::smoothstep(op.minHeight, op.minHeight + fade, p.y) *
@@ -360,27 +361,35 @@ void applyNextMaterials(const seed::Seed& s, const CompiledScene& cs, Vec3& albe
             const float crown = n1 * 0.65f + n2 * 0.35f;
             const float mask = region * altitude *
                                core::smoothstep(0.34f, 0.62f, crown + (op.density - 0.5f) * 0.5f) * op.blend;
+            const float slopeShade = std::clamp(0.55f + 0.45f * n.y, 0.45f, 1.0f);
             const Vec3 canopy = core::mix(Vec3{0.05f, 0.14f, 0.045f}, Vec3{0.14f, 0.30f, 0.09f},
-                                          core::smoothstep(0.35f, 0.75f, crown));
+                                          core::smoothstep(0.35f, 0.75f, crown)) * slopeShade;
             albedo = core::mix(albedo, canopy, mask);
         } else if (op.kind == seed::WorldOpKind::MaterialLava) {
             const float dx = p.x - op.centerX;
             const float dz = p.z - op.centerZ;
             const float dist = std::sqrt(dx * dx + dz * dz);
-            if (dist >= op.radius)
+            if (dist >= op.radius * 1.9f)
                 continue;
-            const float mask = op.innerRadius >= op.radius
-                                   ? 1.0f
-                                   : (1.0f - core::smoothstep(op.innerRadius, op.radius, dist));
+            const float edgeNoise = valueNoise(p.x * 0.11f + 3.1f, p.z * 0.11f - 1.7f, s.seed + 409u);
+            const float outer = op.radius * (0.82f + 0.30f * edgeNoise);
+            const float inner = op.innerRadius * (0.75f + 0.25f * edgeNoise);
+            const float halo = 1.0f - core::smoothstep(outer * 0.95f, outer * 1.85f, dist);
+            if (halo > 0.0f) {
+                const Vec3 basalt{0.14f, 0.11f, 0.10f};
+                albedo = core::mix(albedo, basalt, halo * 0.55f);
+            }
+            const float mask = dist < outer ? (inner >= outer ? 1.0f : (1.0f - core::smoothstep(inner, outer, dist)))
+                                            : 0.0f;
             if (mask <= 0.0f)
                 continue;
             const float noise = valueNoise(p.x * 0.18f + cs.time * 0.07f, p.z * 0.18f - cs.time * 0.05f, s.seed + 401u);
             const float heat = mask * op.intensity * core::smoothstep(0.32f, 0.72f, noise);
             const Vec3 crust{0.10f, 0.075f, 0.065f};
-            albedo = core::mix(albedo, crust, mask * 0.85f);
+            albedo = core::mix(albedo, crust, mask * 0.88f);
             const Vec3 hot = core::mix(Vec3{1.0f, 0.22f, 0.02f}, Vec3{1.0f, 0.68f, 0.16f},
                                        core::smoothstep(0.55f, 0.85f, noise));
-            emission = emission + hot * (heat * 2.2f);
+            emission = emission + hot * (heat * 2.4f);
         }
     }
 }
@@ -1200,8 +1209,8 @@ void resolveCaveHit(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 
 }
 
 Vec3 shadeCaveWall(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, Vec3 n) {
-    (void)p;
-    const Vec3 albedo{0.20f, 0.18f, 0.16f};
+    const float rock = valueNoise(p.x * 0.22f + p.y * 0.13f, p.z * 0.22f - p.y * 0.11f, s.seed + 601u);
+    const Vec3 albedo = core::mix(Vec3{0.15f, 0.13f, 0.12f}, Vec3{0.32f, 0.27f, 0.23f}, rock);
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
     const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * 0.25f);
@@ -1217,37 +1226,70 @@ Vec3 applyEruptions(const seed::Seed& s, const CompiledScene& cs, Vec3 color, Ve
     for (const seed::WorldOp& op : s.world.operations) {
         if (op.kind != seed::WorldOpKind::WeatherEruption || op.intensity <= 0.0f)
             continue;
-        const Vec3 center{op.centerX, op.centerY + op.height * 0.45f, op.centerZ};
-        const Vec3 radii{op.radius, op.height * 0.55f, op.radius};
-        const Vec3 o{(ro.x - center.x) / radii.x, (ro.y - center.y) / radii.y, (ro.z - center.z) / radii.z};
-        const Vec3 d{rd.x / radii.x, rd.y / radii.y, rd.z / radii.z};
-        const float A = core::dot(d, d);
-        const float B = 2.0f * core::dot(o, d);
-        const float C = core::dot(o, o) - 1.0f;
-        const float disc = B * B - 4.0f * A * C;
+        const float maxRadius = op.radius * 1.25f;
+        const float a = rd.x * rd.x + rd.z * rd.z;
+        if (a <= 1e-8f)
+            continue;
+        const float ox = ro.x - op.centerX;
+        const float oz = ro.z - op.centerZ;
+        const float b = 2.0f * (ox * rd.x + oz * rd.z);
+        const float c = ox * ox + oz * oz - maxRadius * maxRadius;
+        const float disc = b * b - 4.0f * a * c;
         if (disc < 0.0f)
             continue;
         const float sq = std::sqrt(disc);
-        const float tEnter = (-B - sq) / (2.0f * A);
-        const float tExit = (-B + sq) / (2.0f * A);
-        if (tExit <= 0.0f || tEnter <= 0.01f || tEnter > sceneDist)
+        float t0 = (-b - sq) / (2.0f * a);
+        float t1 = (-b + sq) / (2.0f * a);
+        const float yMin = op.centerY;
+        const float yMax = op.centerY + op.height;
+        if (std::fabs(rd.y) < 1e-5f) {
+            if (ro.y < yMin || ro.y > yMax)
+                continue;
+        } else {
+            const float ty0 = (yMin - ro.y) / rd.y;
+            const float ty1 = (yMax - ro.y) / rd.y;
+            t0 = std::max(t0, std::min(ty0, ty1));
+            t1 = std::min(t1, std::max(ty0, ty1));
+        }
+        if (t1 <= t0 || t1 <= 0.01f)
             continue;
-        const Vec3 p = ro + rd * tEnter;
-        const Vec3 qr{(p.x - center.x) / radii.x, (p.y - center.y) / radii.y, (p.z - center.z) / radii.z};
-        const float falloff = core::clamp01(1.0f - core::dot(qr, qr));
-        const float n = valueNoise(p.x * 0.16f + cs.time * 0.10f, p.y * 0.20f - cs.time * 0.28f, s.seed + 1301u);
-        const float density = core::smoothstep(0.22f, 0.72f, n * 0.72f + falloff * 0.55f);
-        const float alpha = core::clamp01(density * op.intensity * 0.9f);
+        const float tEnter = std::max(t0, 0.01f);
+        if (tEnter > sceneDist)
+            continue;
+        const float tEnd = std::min(t1, sceneDist);
+        if (tEnd <= tEnter)
+            continue;
+        const float tMid = 0.5f * (tEnter + tEnd);
+        const Vec3 p = ro + rd * tMid;
+        const float hFrac = std::clamp((p.y - op.centerY) / std::max(op.height, 0.01f), 0.0f, 1.0f);
+        const float spread = op.radius * (0.30f + 0.85f * hFrac);
+        const float radial = std::sqrt((p.x - op.centerX) * (p.x - op.centerX) +
+                                       (p.z - op.centerZ) * (p.z - op.centerZ)) /
+                             std::max(spread, 0.001f);
+        const float radialFall = core::clamp01(1.0f - radial * radial);
+        const float time = cs.time;
+        const float n1 = valueNoise(p.x * 0.18f + time * 0.10f, p.y * 0.22f - time * 0.26f, s.seed + 1301u);
+        const float n2 = valueNoise(p.x * 0.37f - time * 0.07f + p.y * 0.11f, p.z * 0.39f + p.y * 0.17f,
+                                    s.seed + 1309u);
+        const float density = core::smoothstep(0.25f, 0.75f, n1 * 0.55f + n2 * 0.25f + radialFall * 0.55f) *
+                              core::smoothstep(0.0f, 0.06f, hFrac);
+        const float thickness = core::clamp01((tEnd - tEnter) / (2.0f * op.radius + 0.001f));
+        const float alpha = core::clamp01(density * op.intensity * 0.95f * (0.55f + 0.45f * thickness));
         if (alpha <= 0.0f)
             continue;
-        const float hFrac = std::clamp((p.y - op.centerY) / std::max(op.height, 0.01f), 0.0f, 1.0f);
-        const float hotMask = (1.0f - core::smoothstep(0.0f, 0.28f, hFrac)) * core::smoothstep(0.25f, 0.75f, n);
-        const Vec3 dark{0.10f, 0.09f, 0.09f};
-        const Vec3 hot{1.0f, 0.36f, 0.06f};
-        Vec3 smoke = core::mix(dark, hot, hotMask * 0.85f);
-        smoke = applyFog(s, cs, smoke, rd, tEnter, p.y);
+        const float hotMask = (1.0f - core::smoothstep(0.0f, 0.26f, hFrac)) *
+                              (0.45f + 0.55f * core::smoothstep(0.25f, 0.75f, n1));
+        const float sparkN = valueNoise(p.x * 1.6f + time * 0.9f + p.y * 0.7f,
+                                        p.z * 1.4f - time * 1.5f - p.y * 0.5f, s.seed + 1319u);
+        const float spark = core::smoothstep(0.78f, 0.93f, sparkN) *
+                            (1.0f - core::smoothstep(0.08f, 0.62f, hFrac)) *
+                            core::smoothstep(0.15f, 0.65f, radialFall);
+        const Vec3 dark{0.09f, 0.085f, 0.09f};
+        const Vec3 hot{1.0f, 0.33f, 0.05f};
+        Vec3 smoke = core::mix(dark, hot, core::clamp01(hotMask * 0.75f + spark));
+        smoke = applyFog(s, cs, smoke, rd, tMid, p.y);
         color = core::mix(color, smoke, alpha);
-        color = color + hot * (hotMask * alpha * 0.35f);
+        color = color + hot * (hotMask * alpha * 0.30f + spark * alpha * 1.4f);
     }
     return color;
 }
