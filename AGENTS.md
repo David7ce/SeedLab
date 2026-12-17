@@ -1,7 +1,7 @@
 # AGENTS.md — SeedLab persistent instructions
 
-Read `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`, `docs/BENCHMARKS.md` and
-`docs/EXPERIMENTS.md` before changing code.
+Read `README.md`, `docs/HANDOFF.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
+`docs/BENCHMARKS.md` and `docs/EXPERIMENTS.md` before changing code.
 
 ## What SeedLab is
 

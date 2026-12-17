@@ -26,7 +26,8 @@ measurable foundation, not an editor, game engine or content generator:
 - Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, and a
   deterministic experiment runner with Pareto frontier + best-candidate preservation.
 
-See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+See [`docs/HANDOFF.md`](docs/HANDOFF.md) (handoff for Claude Code / future agents),
+[`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/SEED_FORMAT.md`](docs/SEED_FORMAT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
