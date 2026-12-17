@@ -14,8 +14,8 @@ namespace seedlab::seed {
 
 inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
-inline constexpr int VERSION = 6;
-inline constexpr int LEGACY_VERSION = 5;
+inline constexpr int VERSION = 7;
+inline constexpr int LEGACY_VERSION = 6;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -104,12 +104,22 @@ struct ChargedObjectParams {
     float charge = 1.0f;
 };
 
+// v7: optional physically motivated water optics (Beer-Lambert depth absorption, Snell refraction of
+// the seabed view, Schlick Fresnel and depth-tinted water colour). Legacy v1-v6 seeds keep the old path.
+struct WaterOpticsParams {
+    bool enabled = false;
+    core::Vec3 absorption{0.12f, 0.05f, 0.03f}; // per-channel extinction per world unit (1/m)
+    float ior = 1.333f;                         // index of refraction (1 = no bending)
+    float fresnel = 0.02f;                      // F0 reflectance at normal incidence
+};
+
 struct WaterParams {
     bool enabled = true;
     float level = 0.0f;
     std::string model = "flat"; // "flat" | "spectral" (v4+) | "shallow" (v5+)
     SpectralWaterParams spectral;
     ShallowWaterParams shallow;
+    WaterOpticsParams optics;
 };
 
 // v3: temporal evolution and camera drift (used by video/preview; static renders use time 0).

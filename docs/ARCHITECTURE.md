@@ -44,7 +44,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
                      |                                        |
              CPU reference path                      GPU path
    synthesis::compileScene + shadeSamplePixel  synthesis::compileScene + makeUniforms(..., samples)
-   samples x shadeLinear + one tone map        SceneUniforms (288 B UBO) + wave table + sim state + landscape.main.spv
+   samples x shadeLinear + one tone map        SceneUniforms (320 B UBO) + wave table + sim state + landscape.main.spv
    multi-threaded row striping                 samples x shadeLinear + one tone map per pixel
    RGBA8 Image                                 compute writes RGBA8 storage image (GENERAL layout)
                                                copy-image-to-buffer readback when requested
@@ -64,7 +64,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 - camera basis (`forward`, `right`, `up`), `tan(fov/2)` and aspect;
 - terrain height bounds `[minHeight, maxHeight]` used by both the CPU and GPU march.
 
-`makeUniforms` packs these into `SceneUniforms` (18 vectors of 4 x 32-bit words, 288 bytes), which is exactly
+`makeUniforms` packs these into `SceneUniforms` (20 vectors of 4 x 32-bit words, 320 bytes), which is exactly
 `Globals` in `shaders/common.slang`:
 
 | Uniform vector | xyz / rgb | w |
@@ -87,8 +87,10 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 | `shallowB` | shallow depth, damping, boundary (0 periodic, 1 closed), reserved | |
 | `misc` | width, height, max steps, shadow steps | |
 | `info` | seed, octaves, AA samples, resolved ecosystem id (uints) | |
+| `opticsA` | v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b | |
+| `opticsB` | v7 ior, Fresnel F0, reserved, reserved | |
 
-The `static_assert(sizeof(SceneUniforms) == 288)` in `src/synthesis/landscape.hpp` guards the layout size; field
+The `static_assert(sizeof(SceneUniforms) == 320)` in `src/synthesis/landscape.hpp` guards the layout size; field
 semantics must be kept in step manually with `shaders/common.slang`. Binding 2 is a storage buffer of up to 16
 `Wave` records (32 bytes each: `kx, kz, amplitude, omega, phase` + padding), filled by `GpuRenderer` from
 `CompiledScene::waveTable`. Binding 3 is a storage buffer of `SimCell` records (16 bytes: `eta, u, v, pad`) for
@@ -157,6 +159,16 @@ values.
   `intersectObjects`/`shadeObject` in `landscape.cpp`/`landscape.slang`. Legacy v1–v5 seeds skip the unified path
   and keep identical pixels. This is a **stylized computational model** (gravity/wind treated as effective fields
   alongside E/B), not a physical claim that gravity/wind are electromagnetism.
+- **Water optics (v7):** when `version >= 7` and `water.optics.enabled`, water shading switches from the legacy
+  `shadeWater` path to a separate `shadeWaterOptics` function in both `landscape.cpp` and `landscape.slang`
+  (keeping the legacy body separate preserves legacy GPU codegen and bit-identical hashes). It computes the
+  refracted ray via Snell's law with `ior`, marches terrain a second time from `p + 0.05·rt` along `rt` (max
+  steps = `execution.max_steps`) for the seabed, shades it with `shadeTerrain`, and attenuates per channel by
+  Beer-Lambert `T = exp(−absorption·(0.05 + tSeabed))`, blending `seabed·T + deep·(1−T)`; misses fall back to
+  `deep`. Final surface color uses Schlick Fresnel `F = F0 + (1−F0)·(1−cosθ)^5` with `F0 = fresnel`:
+  `mix(refracted, reflected, F)` plus the legacy sun specular. Works for flat/spectral/shallow water models.
+  Legacy v1–v6 or `enabled=false` use `shadeWater` unchanged. Cost roughly doubles water-pixel cost because of
+  the second terrain march and seabed shading (opt-in seed, benchmark recorded in BENCHMARKS.md).
 - **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
   grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent
   in `Globals.info.w`; `synthesis::ecosystemPalette` and Slang `ecosystemPalette` mirror the table case by case.
@@ -250,18 +262,19 @@ as unmeasured.
 
 - `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
   rejection, `\u` escapes, nesting limit).
-- `src/seed/seed.*` holds the versioned structs. Current format version is 6; legacy v2–v5 seeds load with
+- `src/seed/seed.*` holds the versioned structs. Current format version is 7; legacy v2–v6 seeds load with
   static defaults for newer sections (v3 clouds/animation/ecosystem, v4 flat/spectral water, v5 shallow block,
-  v6 zero/default fields and empty objects) and canonicalize without newer sections; v1 loads as
-  `execution.samples = 1` without samples/v3/v4/v5/v6 sections. Older-version seeds containing newer
-  sections/fields are rejected. The loader requires every v3 field except `description`, plus v6 `fields`/`objects`;
-  unknown fields, wrong types, non-integers for integer fields, and out-of-range values produce explicit error
-  strings with field paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
+  v6 zero/default fields and empty objects, v7 optics disabled) and canonicalize without newer sections; v1
+  loads as `execution.samples = 1` without samples/v3/v4/v5/v6/v7 sections. Older-version seeds containing newer
+  sections/fields are rejected. The loader requires every v3 field except `description`, v6 `fields`/`objects`,
+  and v7 `water.optics`; unknown fields, wrong types, non-integers for integer fields, and out-of-range values
+  produce explicit error strings with field paths. Ranges and the full schema are in
+  [`SEED_FORMAT.md`](SEED_FORMAT.md).
 - `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
   `prettyJson` is for humans and preserving best candidates. `seed::Seed` carries an `execution` section (backend,
   max steps, shadow steps, samples for v2+, render scale), v3 `animation`/`clouds`/`ecosystem`, v4 water
-  `model`/`spectral`, v5 `shallow` (when model is shallow), and v6 `fields`/`objects`, all part of the seed id when
-  present for that version.
+  `model`/`spectral`, v5 `shallow` (when model is shallow), v6 `fields`/`objects`, and v7 `water.optics`, all part
+  of the seed id when present for that version.
 
 ## Optimization layer
 
@@ -281,14 +294,15 @@ as unmeasured.
 | CTest name | Source | What it covers |
 | --- | --- | --- |
 | `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
-| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), v4 swell seed round-trip/ranges (spectral water), v5 shallow seed legacy id stability, v6 currents seed round-trip/ranges (fields/objects validation), invalid seeds rejected with field errors |
-| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing, CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, v5 equivalence to water-only solver), v6 unified-field invariants (gravity fall/impact/splash one-step stop, zero-gravity rest, Lorentz charged vs neutral, wind waves with mass conservation, flat still equilibrium), CPU render time evolution, resolution/sample rules, backend parsing |
+| `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), v4 swell seed round-trip/ranges (spectral water), v5 shallow seed legacy id stability, v6 currents seed round-trip/ranges (fields/objects validation), v7 optics seed round-trip/ranges (optics validation, v6 rejects optics), invalid seeds rejected with field errors |
+| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing (incl. optics fields), CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, v5 equivalence to water-only solver), v6 unified-field invariants (gravity fall/impact/splash one-step stop, zero-gravity rest, Lorentz charged vs neutral, wind waves with mass conservation, flat still equilibrium), v7 optics invariants (disabled equals v6 bit-identically; enabled changes image; absorption/IOR/Fresnel affect result; deterministic), CPU render time evolution, resolution/sample rules, backend parsing |
 | `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
 | `backend-cpu-gpu-match` | `tests/backend_check.cpp` | lake v2 seed at 128×72: renders with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU |
 | `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, flat water, auto ecosystem) |
 | `backend-cpu-gpu-swell` | `tests/backend_check.cpp` | same check on the swell v4 seed (spectral ocean waves + clouds + auto ecosystem) |
 | `backend-cpu-gpu-shallow` | `tests/backend_check.cpp` | same check on shallow v5 at t = 1 s (30 fixed steps CPU vs GPU state/step parity; MAE ~0.029/255, PSNR ~63.5 dB) |
 | `backend-cpu-gpu-currents` | `tests/backend_check.cpp` | same check on currents v6 at t = 3 s (90 steps: shallow + fields + charged objects/splash/shading; MAE ~0.030/255, PSNR ~63.3 dB) |
+| `backend-cpu-gpu-optics` | `tests/backend_check.cpp` | same check on optics v7 at t = 3 s (90 steps with water optics: refraction, seabed Beer-Lambert, Fresnel; MAE ~0.032/255, PSNR ~63.1 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping |
 

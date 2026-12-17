@@ -26,7 +26,7 @@ Delivered:
 Exit criteria verified: build passes, tests pass, seed loads/validates, GPU and CPU renders produce PNGs, results
 are reproducible, measurements recorded, docs sufficient to continue.
 
-## Track transversal - Física y matemáticas (fases 1–2c: v4–v6)
+## Track transversal - Física y matemáticas (fases 1–3: v4–v7)
 
 Mapa de referencia (no es un checklist de "asignaturas": cada bloque entra solo cuando una operación/seed concreta
 lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benchmark):
@@ -42,7 +42,7 @@ lo necesita, con CPU de referencia, GPU equivalente, tests de invariantes y benc
 | Dinámica de fluidos | agua plana procedural + océano espectral (puro `t`) + **shallow water 2D lineal v5/v6 (estado/paso fijo, forzamiento de viento/E)** | **hecho** fase 2 lineal; siguiente: no lineal/topografía/wet-dry |
 | Ondas (propagación, interferencia) | olas direccionales con dispersión de profundidad finita (v4) + ecuación de aguas someras con forzamiento espacial (v5/v6) | **hecho** fases 1–2 |
 | Termodinámica (difusión, convección, cambios de estado) | nubes volumétricas/evaporación/niebla térmica | diferido hasta caso de uso visual claro |
-| Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; refracción/absorción Beer-Lambert pendiente | media-alta |
+| Óptica (reflexión, refracción, Fresnel) | Fresnel, reflexión de cielo; **v7: refracción Snell del fondo, Beer-Lambert por profundidad, Fresnel Schlick, color por profundidad** | **hecho** base fase 3; falta caústicas/scattering y óptica atmosférica |
 | Electromagnetismo | **campos efectivos E/B v6**: fuerza de Lorentz en objetos, Coulomb entre cargas, acoplamiento E al agua; gravedad/viento como campos efectivos estilizados | **hecho** fase 2c; ampliar solo con operación/seed concreta |
 
 Fases:
@@ -71,8 +71,13 @@ Fases:
 - [ ] **Fase 2b - Shallow water no lineal / topografía / convergencia:** términos advectivos, fondo variable,
       límites húmedo/seco, test de convergencia al refinar rejilla/dt, posible checkpoint/replay de estado en una
       versión futura del seed.
-- [ ] **Fase 3 - Óptica del agua y la atmósfera:** refracción, absorción Beer-Lambert por profundidad, Fresnel
-      correcto, scattering atmosférico; tests contra referencias analíticas.
+- [x] **Fase 3 - Óptica del agua (base v7):** `water.optics` (enabled, absorption RGB por unidad de mundo, ior,
+      fresnel F0) en seed v7 opt-in; refracción Snell del rayo de vista, segundo ray-march del terreno para el
+      fondo, transmitancia Beer-Lambert `exp(−σ·dist)` mezclada con color profundo, Fresnel Schlick y especular;
+      función `shadeWaterOptics` separada de `shadeWater` legacy para conservar hashes GPU bit-idénticos; CPU/GPU
+      a t=3 s PSNR 63.13 dB; invariantes (disabled == v6, enabled difiere, parámetros afectan, determinismo);
+      benchmark 19.29 ms wall (≈2× currents), seed `optics.seed.json`. Queda: caústicas, scattering/medio
+      participante, reflexión total interna y scattering atmosférico.
 - [ ] **Fase 4 - Termodinámica / volumétricos:** difusión de calor, convección, evaporación/nubes volumétricas
       cuando el coste esté medido y haya caso de uso.
 - [ ] **Fase 5 - Electromagnetismo / mecánica de cuerpos (parcial v6):** base v6 con campos E/B efectivos,
@@ -118,6 +123,9 @@ Status (2026-12-17):
       speedup vs scalar reference (keep bit-level agreement or document tolerance).
 - [ ] Improve remaining visible artifacts found in review (e.g. crest skipping at grazing angles, shadow banding)
       only if measured.
+- [x] v7 opt-in water optics: Beer-Lambert absorption, Snell refraction/seabed march, Schlick Fresnel, depth-tinted
+      water (`shadeWaterOptics` separate from legacy `shadeWater`; legacy v1–v6 hashes bit-identical); seed
+      `optics.seed.json`, CPU/GPU PSNR 63.13 dB, benchmark recorded (~2× cost when enabled).
 - [ ] Perceptual/structural quality metrics beyond pixel error; validate with a small reference set.
 - [ ] Temporal AA/motion blur, optional audio track for video, richer cloud layers (only if measured/needed).
 

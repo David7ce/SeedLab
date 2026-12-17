@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 6);
-    CHECK(seed::LEGACY_VERSION == 5);
+    CHECK(seed::VERSION == 7);
+    CHECK(seed::LEGACY_VERSION == 6);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":7"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":8"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":7"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":8"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":7"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":8"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -330,7 +330,6 @@ int main() {
     CHECK(shallow.ok());
     if (shallow.ok()) {
         const seed::Seed& w = *shallow.seed;
-        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.version == 5);
         CHECK(w.water.model == "shallow");
         CHECK(w.water.shallow.grid == 128);
@@ -384,8 +383,8 @@ int main() {
     CHECK(currents.ok());
     if (currents.ok()) {
         const seed::Seed& w = *currents.seed;
-        CHECK(w.version == seed::VERSION);
         CHECK(w.version == 6);
+        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.water.model == "shallow");
         CHECK(w.objects.size() == 3);
         CHECK(w.fields.wind.x != 0.0f);
@@ -442,6 +441,74 @@ int main() {
             noShallow.water.model = "flat";
             const auto validation = seed::validateSeed(noShallow);
             CHECK(!validation.ok());
+        }
+    }
+
+    // Version 7: opt-in water optics (Beer-Lambert absorption, Snell refraction, Schlick Fresnel).
+    const std::filesystem::path opticsPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "optics.seed.json";
+    const seed::LoadResult optics = seed::loadSeedFile(opticsPath);
+    CHECK(optics.ok());
+    if (optics.ok()) {
+        const seed::Seed& w = *optics.seed;
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 7);
+        CHECK(w.water.optics.enabled);
+        CHECK(w.water.optics.absorption.x > 0.0f);
+        CHECK(w.water.optics.ior > 1.0f);
+        CHECK(w.objects.size() == 3);
+        const std::string opticsId = seed::seedId(w);
+        CHECK(isHex64(opticsId));
+        const std::string opticsCanonical = seed::canonicalJson(w);
+        CHECK(opticsCanonical.find("\"optics\":{") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(opticsCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == opticsId);
+        const seed::LoadResult tripPretty = seed::loadSeedString(seed::prettyJson(w));
+        CHECK(tripPretty.ok());
+        if (tripPretty.ok())
+            CHECK(seed::seedId(*tripPretty.seed) == opticsId);
+
+        {
+            // Legacy v6 seeds omit the v7 optics block and keep their id.
+            if (currents.ok()) {
+                const std::string currentsCanonical = seed::canonicalJson(*currents.seed);
+                CHECK(currentsCanonical.find("\"optics\"") == std::string::npos);
+                CHECK(seed::seedId(*currents.seed) ==
+                      "b3010ef453e2c4ad8d9ea6204ead0160068b7d3c2c675060daa41974fb32e075");
+            }
+        }
+        {
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, "\"absorption\":[0.55,0.16,0.07]", "\"absorption\":[-1,0.05,0.03]"));
+            expectInvalid("optics-absorption", text, "water.optics.absorption");
+        }
+        {
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, "\"ior\":1.333", "\"ior\":0.5"));
+            expectInvalid("optics-ior", text, "water.optics.ior");
+        }
+        {
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, "\"fresnel\":0.02", "\"fresnel\":1.5"));
+            expectInvalid("optics-fresnel", text, "water.optics.fresnel");
+        }
+        {
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, ",\"optics\":{\"enabled\":true,\"absorption\":[0.55,0.16,0.07],\"ior\":1.333,\"fresnel\":0.02}", ""));
+            expectInvalid("optics-missing", text, "optics");
+        }
+        {
+            // v6 seeds must reject the v7 optics block as an unknown field.
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":6"));
+            expectInvalid("v6-optics", text, "unknown field");
+        }
+        {
+            std::string text = opticsCanonical;
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":8"));
+            expectInvalid("v8-unsupported", text, "version");
         }
     }
 

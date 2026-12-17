@@ -542,6 +542,60 @@ void testUnifiedFields() {
     CHECK(r0.image.rgba != runtime::renderCpu(currents, options).image.rgba);
 }
 
+void testWaterOptics() {
+    using namespace seedlab;
+    const seed::LoadResult opticsLoaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "optics.seed.json");
+    const seed::LoadResult currentsLoaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "currents.seed.json");
+    CHECK(opticsLoaded.ok());
+    CHECK(currentsLoaded.ok());
+    if (!opticsLoaded.ok() || !currentsLoaded.ok())
+        return;
+    const seed::Seed& optics = *opticsLoaded.seed;
+    const seed::Seed& legacy = *currentsLoaded.seed;
+    CHECK(optics.version == 7);
+    CHECK(optics.water.optics.enabled);
+
+    // Uniform packing: 320-byte layout with optics tail.
+    const auto scene = synthesis::compileScene(optics, 32, 18, 0.0f);
+    const auto u = synthesis::makeUniforms(optics, scene, 32, 18, 1);
+    CHECK(u.opticsA[0] == 1.0f);
+    CHECK(u.opticsA[1] == optics.water.optics.absorption.x);
+    CHECK(u.opticsB[0] == optics.water.optics.ior);
+    CHECK(u.opticsB[1] == optics.water.optics.fresnel);
+
+    runtime::RenderOptions options;
+    options.width = 32;
+    options.height = 18;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 3.0f;
+
+    // Disabling optics in v7 reproduces the legacy v6 path bit-identically.
+    seed::Seed disabled = optics;
+    disabled.water.optics.enabled = false;
+    const auto disabledImage = runtime::renderCpu(disabled, options);
+    const auto legacyImage = runtime::renderCpu(legacy, options);
+    CHECK(disabledImage.image.rgba == legacyImage.image.rgba);
+
+    // Enabling optics changes the rendered water (seabed transmission and Fresnel).
+    const auto opticsImage = runtime::renderCpu(optics, options);
+    CHECK(opticsImage.image.rgba != disabledImage.image.rgba);
+    CHECK(opticsImage.image.rgba == runtime::renderCpu(optics, options).image.rgba);
+
+    // Parameters actually affect the image.
+    seed::Seed variant = optics;
+    variant.water.optics.absorption = {0.6f, 0.25f, 0.15f};
+    CHECK(runtime::renderCpu(variant, options).image.rgba != opticsImage.image.rgba);
+    variant = optics;
+    variant.water.optics.ior = 1.0f;
+    CHECK(runtime::renderCpu(variant, options).image.rgba != opticsImage.image.rgba);
+    variant = optics;
+    variant.water.optics.fresnel = 0.25f;
+    CHECK(runtime::renderCpu(variant, options).image.rgba != opticsImage.image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -561,6 +615,7 @@ int main() {
     testSpectralWater();
     testShallowWater();
     testUnifiedFields();
+    testWaterOptics();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

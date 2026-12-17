@@ -368,6 +368,18 @@ float3 shallowWaterSample(float x, float z)
     return float3(h, (eR - eL) / (2.0 * eps), (eU - eD) / (2.0 * eps));
 }
 
+bool intersectTerrain(float3 ro, float3 rd, int maxSteps, float minH, float maxH, out float tHit);
+
+// Snell refraction from air (n=1) into water; ior=1 leaves the direction unchanged.
+float3 refractRay(float3 incident, float3 normal, float ior)
+{
+    float eta = 1.0 / ior;
+    float cosI = max(-dot(incident, normal), 0.0);
+    float k = max(0.0, 1.0 - eta * eta * (1.0 - cosI * cosI));
+    float3 r = incident * eta + normal * (eta * cosI - sqrt(k));
+    return normalize(r);
+}
+
 float3 shadeWater(float3 p, float3 rd)
 {
     uint seed = G.info.x;
@@ -409,6 +421,66 @@ float3 shadeWater(float3 p, float3 rd)
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float3 deep = deepWater * (ambient + G.sunColor.rgb * (G.sunDir.w * 0.35));
     float3 color = lerp(deep, reflected, fresnel);
+    float spec = pow(max(dot(reflDir, G.sunDir.xyz), 0.0), 350.0) * 2.5 * G.sunDir.w;
+    color = color + G.sunColor.rgb * spec;
+    return color;
+}
+
+float3 shadeWaterOptics(float3 p, float3 rd, float maxH)
+{
+    uint seed = G.info.x;
+    float3 grass, rock, snow, shore, deepWater, reflectionTint;
+    float snowLineFactor;
+    ecosystemPalette(G.info.w, grass, rock, snow, shore, deepWater, reflectionTint, snowLineFactor);
+    float3 wn;
+    if (G.waterA.x > 1.5)
+    {
+        float3 ws = shallowWaterSample(p.x, p.z);
+        wn = normalize(float3(-ws.y, 1.0, -ws.z));
+    }
+    else if (G.waterA.x > 0.5)
+    {
+        float3 ws = waterSample(p.x, p.z);
+        wn = normalize(float3(-ws.y, 1.0, -ws.z));
+    }
+    else
+    {
+        float rippleScale = 0.35;
+        float animate = G.camFwd.w * G.cloudsB.z;
+        float px = p.x + animate * 2.0;
+        float pz = p.z - animate * 1.1;
+        float n0 = valueNoise(px * rippleScale, pz * rippleScale, seed + 91u);
+        float nx = valueNoise((px + 0.5) * rippleScale, pz * rippleScale, seed + 91u) - n0;
+        float nz = valueNoise(px * rippleScale, (pz + 0.5) * rippleScale, seed + 91u) - n0;
+        wn = normalize(float3(-nx * 2.0, 1.0, -nz * 2.0));
+    }
+
+    float dn = dot(rd, wn);
+    float3 reflDir = rd - wn * (2.0 * dn);
+    if (reflDir.y < 0.03)
+        reflDir.y = 0.03;
+    reflDir = normalize(reflDir);
+
+    float3 reflected = skyColor(reflDir) * reflectionTint;
+    float cosI = max(-dn, 0.0);
+    float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
+    float3 deep = deepWater * (ambient + G.sunColor.rgb * (G.sunDir.w * 0.35));
+    float3 refracted = deep;
+    float3 rt = refractRay(rd, wn, G.opticsB.x);
+    float offset = 0.05;
+    float3 underwaterOrigin = p + rt * offset;
+    float tSeabed = 0.0;
+    if (intersectTerrain(underwaterOrigin, rt, int(G.misc.z), -0.35 * G.terrainA.x - 0.01, maxH, tSeabed))
+    {
+        float3 q = underwaterOrigin + rt * tSeabed;
+        float3 seabed = shadeTerrain(q, maxH);
+        float dist = offset + tSeabed;
+        float3 transmittance = float3(exp(-G.opticsA.y * dist), exp(-G.opticsA.z * dist), exp(-G.opticsA.w * dist));
+        refracted = seabed * transmittance + deep * (float3(1.0, 1.0, 1.0) - transmittance);
+    }
+    float f0 = saturate(G.opticsB.y);
+    float fresnel = f0 + (1.0 - f0) * pow(1.0 - cosI, 5.0);
+    float3 color = lerp(refracted, reflected, fresnel);
     float spec = pow(max(dot(reflDir, G.sunDir.xyz), 0.0), 350.0) * 2.5 * G.sunDir.w;
     color = color + G.sunColor.rgb * spec;
     return color;
@@ -573,7 +645,10 @@ float3 shadeLinear(float2 pixelPos, uint2 size)
     else if (waterHit && (!hit || tWater < tHit))
     {
         float3 p = ro + rd * tWater;
-        color = shadeWater(p, rd);
+        if (G.opticsA.x > 0.5)
+            color = shadeWaterOptics(p, rd, maxH);
+        else
+            color = shadeWater(p, rd);
         color = applyFog(color, rd, tWater, p.y);
     }
     else if (hit)

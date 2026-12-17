@@ -192,7 +192,7 @@ erosion. Any future water/terrain material upgrades must fit the same shared-mat
 renders the sample seed. Tests are standalone executables with no test framework. CTest registers ten tests
 (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `backend-cpu-gpu-match`,
 `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`,
-`aa-quality-check`, `hud-tests`);
+`backend-cpu-gpu-optics`, `aa-quality-check`, `hud-tests`);
 backend tests exit 77 to request skip when no Vulkan device is available. Direct `cmake --build` outside a VS developer shell is unsupported because MSVC environment variables
 are not loaded; docs and scripts use `pwsh build.ps1` or `Enter-VsDevShell`.
 
@@ -439,6 +439,49 @@ objects are spheres with soft pairwise Coulomb forces and no object-object conta
 is a one-step elevation impulse, not a multiphase fluid. The unified field model is deterministic and versioned;
 future EM/optics work (e.g. field visualization or water optics) should extend concrete seed operations + CPU/GPU
 parity + invariants rather than adding abstract physics systems.
+
+## D21 — Water optics (seed v7, physics phase 3 base)
+
+**Decision.** Add required `water.optics` in seed **v7** (`enabled`, `absorption` RGB per world unit 0..10, `ior`
+1..2.5, `fresnel` F0 0..1), rejected as unknown in older versions and defined as disabled defaults for legacy
+v1–v6 so canonical bytes/ids and pixels stay identical. When enabled, water shading switches to a separate
+`shadeWaterOptics` function (Slang + C++, kept apart from the untouched legacy `shadeWater` function to preserve
+legacy GPU codegen and hashes): Snell-refracted view ray into water (`eta = 1/ior`), second terrain march from
+`p + 0.05·rt` along `rt` (`execution.max_steps`) for the seabed, `shadeTerrain` at the seabed hit, per-channel
+Beer-Lambert transmittance `T = exp(−absorption·(0.05 + tSeabed))`, transmission blend
+`seabed·T + deep·(1−T)` (or `deep` when no seabed is hit), Schlick Fresnel `F0 + (1−F0)(1−cosθ)^5` and
+`mix(refracted, reflected, F)` plus the legacy sun specular. Works for flat, spectral and shallow water models.
+`SceneUniforms`/`Globals` grows from 18 to 20 vec4 = **320 B** (`opticsA`, `opticsB` appended at the end).
+
+**Why.** Water previously was an opaque reflective plane with fake deep colour regardless of real terrain depth.
+Beer-Lambert absorption + refraction of the actual terrain seabed + physical Fresnel is the standard phase-3
+water optics step, gives true depth-dependent colour (turquoise shallows, darker deep water) and refraction
+distortion, while staying deterministic, cheap to reason about and parity-tested. Making it seed-gated v7 keeps
+the project's legacy-hash guarantee intact.
+
+**Implementation note.** The first attempt placed the optics branch inside `shadeWater`/modified the legacy body;
+the GPU shader recompiled with a 1-LSB difference on one water pixel, breaking legacy hashes. Restoring the
+original `shadeWater` body as a separate function and calling `shadeWaterOptics` only when `G.opticsA.x > 0.5`
+restored all legacy hashes bit-exactly. Keep both functions separate.
+
+**Measured results.** `seeds/optics.seed.json` (v7 = currents + `optics` enabled, absorption
+`[0.55, 0.16, 0.07]`, ior 1.333, fresnel 0.02, seed id `04f152fa467d36dbfcee46db4f2452c816008677c1a0dd0ff4fed5895f44b654`,
+rendered at t=3 s hash `ce7a3a311f3e3ba507b02006b238301c1fd8e7bbfefe76604a86d9b3b4a31c6e`). 1280×720, 2 AA, t=0,
+30 frames: wall **19.291 ms** mean (median 17.589, p95 23.723), GPU **18.884 ms** mean (p95 21.644), **47.77
+MPix/s**, process VRAM 11.7 MiB, estimated allocated 7.03 MiB — roughly 2× the currents cost due to the second
+terrain march and seabed shading for water pixels (opt-in). Backend check 128×72 at t=3 s: MAE **0.0316/255**,
+RMSE 0.1778/255, PSNR **63.13 dB**, GPU deterministic. Legacy hashes rechecked: landscape `3f38e410…`, coast
+`ef54fe15…`, swell `ab686d20…`, shallow `f08600f5…`, currents `902f9514…` all unchanged. Footprint:
+`seedlab.exe` 3,275,264 bytes (3.12 MiB, +5,120 B); shader payload `landscape.main.spv` 223,052 B + shallow
+12,716 B + objects 9,236 B = 245,004 B (239.3 KiB), total ≈3.36 MiB; no new dependencies. 12/12 CTest pass
+including new `backend-cpu-gpu-optics` and optics unit tests (disabled == v6 bit-exact; enabled differs;
+absorption/IOR/Fresnel change output).
+
+**Consequences.** Single-ray geometric optics only: no caustics, no underwater multiple scattering/participating
+media, no total internal reflection from inside water, refraction/seabed march only terrain (objects are above the
+water surface spheres). Cost is about 2× when enabled; keep it opt-in for benchmarks/experiments until further
+optimization (e.g. sharing march or lower refracted march budget) is measured. Next phase 3 items if desired:
+caustics/underwater scattering and atmospheric scattering; or phase 2b nonlinear/wet-dry shallow water.
 
 ## Open questions / revisit triggers
 

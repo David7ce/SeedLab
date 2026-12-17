@@ -206,6 +206,8 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
     return albedo * (ambient + direct);
 }
 
+bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, int maxSteps, float& tHit);
+
 Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
     const EcosystemPalette palette = ecosystemPalette(cs.ecosystem);
     Vec3 wn;
@@ -238,6 +240,63 @@ Vec3 shadeWater(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const Vec3 deep = palette.deepWater * (ambient + s.sun.color * (s.sun.intensity * 0.35f));
     Vec3 color = core::mix(deep, reflected, fresnel);
+    const float spec = std::pow(std::max(core::dot(reflDir, cs.sunDirection), 0.0f), 350.0f) * 2.5f * s.sun.intensity;
+    color = color + s.sun.color * spec;
+    return color;
+}
+
+Vec3 shadeWaterOptics(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd) {
+    const EcosystemPalette palette = ecosystemPalette(cs.ecosystem);
+    Vec3 wn;
+    if (s.water.model == "spectral") {
+        const WaterSample ws = waterSurface(s, cs, p.x, p.z);
+        wn = core::normalize(Vec3{-ws.gradX, 1.0f, -ws.gradZ});
+    } else if (s.water.model == "shallow") {
+        const WaterSample ws = shallowWaterSample(s, cs, p.x, p.z);
+        wn = core::normalize(Vec3{-ws.gradX, 1.0f, -ws.gradZ});
+    } else {
+        const float rippleScale = 0.35f;
+        const float animate = cs.time * s.animation.waterSpeed;
+        const float px = p.x + animate * 2.0f;
+        const float pz = p.z - animate * 1.1f;
+        const float n0 = valueNoise(px * rippleScale, pz * rippleScale, s.seed + 91u);
+        const float nx = valueNoise((px + 0.5f) * rippleScale, pz * rippleScale, s.seed + 91u) - n0;
+        const float nz = valueNoise(px * rippleScale, (pz + 0.5f) * rippleScale, s.seed + 91u) - n0;
+        wn = core::normalize(Vec3{-nx * 2.0f, 1.0f, -nz * 2.0f});
+    }
+
+    const float dn = core::dot(rd, wn);
+    Vec3 reflDir = rd - wn * (2.0f * dn);
+    if (reflDir.y < 0.03f)
+        reflDir.y = 0.03f;
+    reflDir = core::normalize(reflDir);
+
+    const Vec3 reflected = skyColor(s, cs, reflDir) * palette.reflectionTint;
+    const float cosI = std::max(-dn, 0.0f);
+    const auto& optics = s.water.optics;
+    const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
+    const Vec3 deep = palette.deepWater * (ambient + s.sun.color * (s.sun.intensity * 0.35f));
+    Vec3 refracted = deep;
+    const float eta = 1.0f / optics.ior;
+    const float k = std::max(0.0f, 1.0f - eta * eta * (1.0f - cosI * cosI));
+    const Vec3 rt = core::normalize(rd * eta + wn * (eta * cosI - std::sqrt(k)));
+    constexpr float UNDERWATER_OFFSET = 0.05f;
+    const Vec3 underwaterOrigin = p + rt * UNDERWATER_OFFSET;
+    float tSeabed = 0.0f;
+    if (intersectTerrain(s, cs, underwaterOrigin, rt, static_cast<int>(s.execution.maxSteps), tSeabed)) {
+        const Vec3 q = underwaterOrigin + rt * tSeabed;
+        const Vec3 seabed = shadeTerrain(s, cs, q);
+        const float dist = UNDERWATER_OFFSET + tSeabed;
+        const Vec3 transmittance{std::exp(-optics.absorption.x * dist),
+                                 std::exp(-optics.absorption.y * dist),
+                                 std::exp(-optics.absorption.z * dist)};
+        refracted = Vec3{seabed.x * transmittance.x + deep.x * (1.0f - transmittance.x),
+                         seabed.y * transmittance.y + deep.y * (1.0f - transmittance.y),
+                         seabed.z * transmittance.z + deep.z * (1.0f - transmittance.z)};
+    }
+    const float f0 = core::clamp01(optics.fresnel);
+    const float fresnel = f0 + (1.0f - f0) * std::pow(1.0f - cosI, 5.0f);
+    Vec3 color = core::mix(refracted, reflected, fresnel);
     const float spec = std::pow(std::max(core::dot(reflDir, cs.sunDirection), 0.0f), 350.0f) * 2.5f * s.sun.intensity;
     color = color + s.sun.color * spec;
     return color;
@@ -453,6 +512,15 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.info[1] = s.terrain.octaves;
     u.info[2] = samples;
     u.info[3] = static_cast<std::uint32_t>(scene.ecosystem);
+    const bool optics = s.version >= 7 && s.water.optics.enabled;
+    u.opticsA[0] = optics ? 1.0f : 0.0f;
+    u.opticsA[1] = s.water.optics.absorption.x;
+    u.opticsA[2] = s.water.optics.absorption.y;
+    u.opticsA[3] = s.water.optics.absorption.z;
+    u.opticsB[0] = s.water.optics.ior;
+    u.opticsB[1] = s.water.optics.fresnel;
+    u.opticsB[2] = 0.0f;
+    u.opticsB[3] = 0.0f;
     return u;
 }
 
@@ -642,7 +710,10 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
         color = applyFog(s, scene, color, rd, objectHit.t, p.y);
     } else if (waterHit && (!hit || tWater < tHit)) {
         const Vec3 p = ro + rd * tWater;
-        color = shadeWater(s, scene, p, rd);
+        if (s.version >= 7 && s.water.optics.enabled)
+            color = shadeWaterOptics(s, scene, p, rd);
+        else
+            color = shadeWater(s, scene, p, rd);
         color = applyFog(s, scene, color, rd, tWater, p.y);
     } else if (hit) {
         const Vec3 p = ro + rd * tHit;

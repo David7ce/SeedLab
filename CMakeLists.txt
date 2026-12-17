@@ -131,6 +131,8 @@ add_test(NAME backend-cpu-gpu-shallow COMMAND backend-check "${PROJECT_SOURCE_DI
 set_tests_properties(backend-cpu-gpu-shallow PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-currents COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/currents.seed.json" "3.0")
 set_tests_properties(backend-cpu-gpu-currents PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-optics COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/optics.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-optics PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

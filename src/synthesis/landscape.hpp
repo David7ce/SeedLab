@@ -50,7 +50,7 @@ struct CompiledScene {
     std::shared_ptr<const ShallowState> shallow; // CPU reference state (null when not simulated / shallow)
 };
 
-// Mirror of Globals in shaders/common.slang (16 x vec4, 256 bytes).
+// Mirror of Globals in shaders/common.slang (20 x vec4, 320 bytes).
 struct SceneUniforms {
     float camPos[4];
     float camRight[4];
@@ -70,8 +70,10 @@ struct SceneUniforms {
     float shallowB[4]; // depth, damping, boundary (0 periodic, 1 closed), reserved
     float misc[4];
     std::uint32_t info[4];
+    float opticsA[4]; // v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b
+    float opticsB[4]; // v7 ior, fresnel F0, reserved, reserved
 };
-static_assert(sizeof(SceneUniforms) == 288, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 320, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
                                          float time = 0.0f, bool simulateShallow = true);

@@ -1,9 +1,14 @@
-# Seed Format v6 (`seedlab.seed`)
+# Seed Format v7 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 6 is a strict, human-inspectable JSON
-document for the `landscape` domain. Relative to v5 it adds the `fields` block (unified stylized effective-field
-model: gravity, wind with gusts, electric and magnetic fields, object drag and water couplings) and the `objects`
-array (up to 8 charged falling spheres with Lorentz/Coulomb forces and zero-mean splash kernels on shallow water).
+A seed describes a computational process, not the resulting image. Version 7 is a strict, human-inspectable JSON
+document for the `landscape` domain. Relative to v6 it adds the required `water.optics` block for physically
+motivated water rendering: per-channel Beer-Lambert absorption by path length through water, Snell refraction of
+the view ray with a second terrain march to the seabed, Schlick Fresnel reflection and depth-tinted water colour.
+Legacy v1–v6 seeds keep the original water shading path bit-identically.
+
+Version 6 added the `fields` block (unified stylized effective-field model: gravity, wind with gusts, electric
+and magnetic fields, object drag and water couplings) and the `objects` array (up to 8 charged falling spheres
+with Lorentz/Coulomb forces and zero-mean splash kernels on shallow water).
 
 Version 5 added `water.model = "shallow"` and the `water.shallow` block for the deterministic 2D linear
 shallow-water solver (staggered C-grid, fixed dt, periodic/closed walls).
@@ -17,7 +22,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1–5 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–6 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -114,6 +119,18 @@ The checked-in v5 shallow-water seed is [`seeds/shallow.seed.json`](../seeds/sha
 }
 ```
 
+The checked-in v7 seed is [`seeds/optics.seed.json`](../seeds/optics.seed.json); it extends the v6 `currents`
+seed with this `water.optics` block inside `water`:
+
+```json
+"optics": {
+  "enabled": true,
+  "absorption": [0.55, 0.16, 0.07],
+  "ior": 1.333,
+  "fresnel": 0.02
+}
+```
+
 The checked-in v6 seed is [`seeds/currents.seed.json`](../seeds/currents.seed.json); its v6 blocks are:
 
 ```json
@@ -164,7 +181,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`, `2`, `3`, `4`, `5` or `6` | format version; unsupported versions rejected |
+| `version` | integer | `1`, `2`, `3`, `4`, `5`, `6` or `7` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -291,6 +308,25 @@ difference kernel `exp(−q) − 0.5·exp(−0.5q)` (`σ = max(1.5·radius, 1.5�
 (`src/synthesis/shallow.cpp`) and GPU (`shaders/objects.slang` + `shaders/shallow.slang`) mirror these formulas.
 Legacy v5 seeds load with zero fields/empty objects and skip the unified path (bit-identical results).
 
+### Water optics (v7 only, required block for v7; rejected in v1–v6)
+
+| Field | Type | Valid range | Meaning |
+| --- | --- | --- | --- |
+| `water.optics.enabled` | boolean | true/false | enables the v7 optical path; false renders exactly like the legacy water path |
+| `water.optics.absorption` | 3 floats | each 0..10 | per-channel (RGB) extinction coefficient `sigma` per world unit |
+| `water.optics.ior` | float | 1..2.5 | index of refraction used by Snell's law (`1` = straight ray, `1.333` water) |
+| `water.optics.fresnel` | float | 0..1 | Schlick normal-incidence reflectance `F0` (0.02 for water) |
+
+The optical path applies to every water model (`flat`, `spectral`, `shallow`) when `enabled` is true:
+`F0 = fresnel`, `F = F0 + (1−F0)·(1−cosθ)^5` (Schlick), reflected sky = legacy `skyColor(reflectedDir)·reflectionTint`,
+refracted ray from Snell `rt = normalize(η·rd + n·(η·cosθ − sqrt(max(0, 1−η²(1−cos²θ)))))` with `η = 1/ior`.
+A second terrain march starts at `p + 0.05·rt` along `rt`; if it hits terrain at `tSeabed`, the seabed is shaded
+with the normal terrain shader and attenuated per channel by `T = exp(−absorption·(0.05 + tSeabed))`, blended with
+the legacy deep-water colour `deep` as `seabed·T + deep·(1−T)`. If no seabed is hit, refracted colour is `deep`.
+Final surface colour is `mix(refracted, reflected, F)` plus the same sun specular term. Legacy seeds (v1–v6 or
+`enabled=false`) use the untouched legacy `shadeWater` shader path. This is single-scatter geometric optics: no
+caustics, underwater multiple scattering or total internal reflection (the camera is always in air).
+
 ### Execution
 
 | Field | Type | Valid range | Meaning |
@@ -318,6 +354,8 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
 - v6 only (after ecosystem, before execution): `fields` in the order gravity, wind, wind_gust, wind_period,
   electric, magnetic, object_drag, water_wind_coupling, water_electric_coupling; then `objects` with entries in
   the order position, velocity, radius, mass, charge.
+- v7 water: inside `water`, after `shallow` when present: `optics` with fields in the order enabled, absorption,
+  ior, fresnel.
 - Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
@@ -336,13 +374,14 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–6);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–7);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
-  versions, or v6 `fields`/`objects` in v1–v5 where those fields are unknown, and v6 objects without shallow
-  water);
+  versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water, and
+  v7 `water.optics` in older versions or missing in v7);
 - v6 `fields` values outside their ranges, more than 8 objects, or object radius/mass/charge/position/velocity out
-  of range, unknown `fields`/`objects[i]` keys, or invalid `objects` type/array shape.
+  of range, unknown `fields`/`objects[i]` keys, or invalid `objects` type/array shape;
+- v7 `water.optics` absorption/ior/fresnel out of range, unknown keys or wrong types.
 
 ### Water model and spectral ocean (v4 only)
 
@@ -391,7 +430,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `6`; supported versions are `1`, `2`, `3`, `4`, `5`, `6`.
+- Current version is `7`; supported versions are `1`, `2`, `3`, `4`, `5`, `6`, `7`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -407,6 +446,10 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 - **v5 → v6:** adds required top-level `fields` and `objects`. v1–v5 seeds load with zero/default fields and empty
   objects, and canonical v1–v5 omit both blocks so their bytes, ids and rendered pixels stay unchanged. Old-version
   seeds containing `fields` or `objects` are rejected as unknown fields; v6 objects require shallow water.
+- **v6 → v7:** adds required `water.optics` (enabled, absorption, ior, fresnel). v1–v6 seeds load with optics
+  disabled and canonical v1–v6 omit the `optics` block so their bytes, ids and rendered pixels stay identical;
+  old-version seeds containing `water.optics` are rejected as an unknown field. v7 seeds with
+  `optics.enabled=false` render through the legacy water path.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.

@@ -21,6 +21,8 @@ public struct Globals
     public float4 shallowB;   // depth, damping, boundary (0 periodic/1 closed), reserved
     public float4 misc;       // width, height, max steps, shadow steps
     public uint4 info;        // seed, octaves, AA samples, ecosystem id
+    public float4 opticsA;    // v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b
+    public float4 opticsB;    // v7 ior, fresnel F0, reserved, reserved
 };
 
 public struct SimObject

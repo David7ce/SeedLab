@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -44,12 +44,15 @@ build\backend-check.exe seeds\coast.seed.json
 build\backend-check.exe seeds\swell.seed.json
 build\backend-check.exe seeds\shallow.seed.json 1.0
 build\backend-check.exe seeds\currents.seed.json 3.0
+build\backend-check.exe seeds\optics.seed.json 3.0
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\shallow.seed.json --warmup 5 --frames 30
 build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --frames 30
+build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frames 30
 build\seedlab.exe render seeds\swell.seed.json --output swell.png
 build\seedlab.exe render seeds\shallow.seed.json --output shallow.png
 build\seedlab.exe render seeds\currents.seed.json --time 3 --output currents.png
+build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
 build\seedlab.exe video seeds\shallow.seed.json --output shallow.mp4 --seconds 4 --fps 30
 build\seedlab.exe video seeds\currents.seed.json --output currents.mp4 --seconds 4 --fps 30
 
@@ -292,6 +295,36 @@ Command: `build\seedlab.exe benchmark seeds\currents.seed.json --warmup 10 --fra
   `landscape.main.spv` + `shallow.simulate.spv` + `objects.simulate.spv` = 157,352 bytes (153.7 KiB; landscape
   135,400, shallow 12,716, objects 9,236); total ≈3.27 MiB with no new dependency.
 
+### Optics v7 seed — water optics on shallow/currents scene, 1280×720, 2 AA samples
+
+Seed: `seeds/optics.seed.json` (v7, seed id `04f152fa467d36dbfcee46db4f2452c816008677c1a0dd0ff4fed5895f44b654`;
+same as currents v6 plus `water.optics`: enabled, absorption `[0.55, 0.16, 0.07]`, ior 1.333, fresnel 0.02).
+Rendered at t=3 s (90 steps) still hash:
+`ce7a3a311f3e3ba507b02006b238301c1fd8e7bbfefe76604a86d9b3b4a31c6e`.
+
+Command: `build\seedlab.exe benchmark seeds\optics.seed.json --warmup 10 --frames 30`.
+
+| Metric (warmup 10, frames 30, t=0) | mean | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Wall ms | 19.291 | 17.589 | 23.723 | 17.052 | 41.880 |
+| GPU ms (timestamp) | 18.884 | 17.379 | 21.644 | 16.752 | 39.670 |
+
+- Throughput: **47.77 MPix/s** (≈51.8 fps mean wall), process VRAM 11.7 MiB, GPU allocated estimate 7.03 MiB,
+  deterministic: yes. Opt-in cost ≈2× currents because every water pixel performs a Snell-refracted second terrain
+  march and shades the seabed with Beer-Lambert attenuation.
+- CPU/GPU parity (`backend-check optics`, 128×72, t=3 s = 90 steps): MAE **0.0316/255**, RMSE 0.1778/255,
+  PSNR **63.13 dB**, GPU deterministic.
+- Invariants in `synthesis-tests`: v7 with `optics.enabled=false` equals v6 currents bit-identically on CPU;
+  enabled changes the image; number determinism; absorption, ior (1.0 vs 1.333) and fresnel each change output;
+  uniform tail packing (`opticsA`/`opticsB`). `seed-tests`: v7 round-trip/id, optics range/required checks, v6
+  rejects optics, v7 rejects unsupported v8.
+- Legacy pixel hashes rechecked after v7: landscape v2 `3f38e410…`, coast v3 `ef54fe15…`, swell v4 `ab686d20…`,
+  shallow v5 `f08600f5…`, currents v6 `902f9514…` unchanged.
+- Footprint: `seedlab.exe` 3,275,264 bytes (3.12 MiB; +5,120 B vs. v6 build); shaders
+  `landscape.main.spv` 223,052 + `shallow.simulate.spv` 12,716 + `objects.simulate.spv` 9,236 = 245,004 bytes
+  (239.3 KiB); total ≈3.36 MiB with no new dependency. The shader growth comes from compiling the separate optics
+  function alongside the untouched legacy water function.
+
 ### Video export — coast, 1280×720, 2 AA samples, 30 fps, 8 s (240 frames)
 
 Command: `build\seedlab.exe video seeds\coast.seed.json --output coast.mp4`.
@@ -370,5 +403,7 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   conservation in that scheme and hydrostatic equilibrium; v6 adds spatially modulated wind relaxation, uniform
   electric forcing, up to 8 charged objects (gravity, drag, Lorentz E + v×B, softened Coulomb, one-step splash
   kernel) and sphere shading. It has no nonlinear advection, bottom topography,
-  wet/dry shoreline or wave breaking. Shallow GPU timings include simulation steps when time advances. See the
+  wet/dry shoreline or wave breaking. Shallow GPU timings include simulation steps when time advances. v7 water
+  optics add Beer-Lambert absorption, Snell refraction of the seabed ray, Schlick Fresnel and depth color
+  (single-ray geometric optics; no caustics, multiple scattering or total internal reflection). See the
   physics/math track in `docs/ROADMAP.md`.

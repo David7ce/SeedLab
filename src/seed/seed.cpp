@@ -286,11 +286,13 @@ LoadResult loadSeedString(std::string_view text) {
     if (const Json::Object* water = nullptr; (readObject(root, "water", "", result.errors, water), water)) {
         if (s.version >= 4) {
             const bool allowShallow = s.version >= 5;
-            checkKeys(*water, allowShallow ? std::initializer_list<std::string_view>{"enabled", "level", "model",
-                                                                                   "spectral", "shallow"}
-                                          : std::initializer_list<std::string_view>{"enabled", "level", "model",
-                                                                                   "spectral"},
-                      "water", result.errors);
+            if (s.version >= 7)
+                checkKeys(*water, {"enabled", "level", "model", "spectral", "shallow", "optics"}, "water",
+                          result.errors);
+            else if (allowShallow)
+                checkKeys(*water, {"enabled", "level", "model", "spectral", "shallow"}, "water", result.errors);
+            else
+                checkKeys(*water, {"enabled", "level", "model", "spectral"}, "water", result.errors);
             readBool(*water, "enabled", "water", result.errors, s.water.enabled);
             readNumber(*water, "level", "water", result.errors, s.water.level);
             readString(*water, "model", "water", result.errors, s.water.model);
@@ -331,6 +333,16 @@ LoadResult loadSeedString(std::string_view text) {
                 }
             } else if (allowShallow && water->find("shallow") != water->end()) {
                 result.errors.push_back("'water.shallow' is only allowed when water.model is 'shallow'");
+            }
+            if (s.version >= 7) {
+                if (const Json::Object* optics = nullptr;
+                    (readObject(*water, "optics", "water", result.errors, optics), optics)) {
+                    checkKeys(*optics, {"enabled", "absorption", "ior", "fresnel"}, "water.optics", result.errors);
+                    readBool(*optics, "enabled", "water.optics", result.errors, s.water.optics.enabled);
+                    readVec3(*optics, "absorption", "water.optics", result.errors, s.water.optics.absorption);
+                    readNumber(*optics, "ior", "water.optics", result.errors, s.water.optics.ior);
+                    readNumber(*optics, "fresnel", "water.optics", result.errors, s.water.optics.fresnel);
+                }
             }
         } else {
             checkKeys(*water, {"enabled", "level"}, "water", result.errors);
@@ -570,6 +582,13 @@ ValidationResult validateSeed(const Seed& s) {
         }
     }
 
+    if (s.version >= 7) {
+        const auto& optics = s.water.optics;
+        checkVec3Range(optics.absorption, "water.optics.absorption", 0.0f, 10.0f, errors);
+        checkRange(optics.ior, "water.optics.ior", 1.0f, 2.5f, errors);
+        checkRange(optics.fresnel, "water.optics.fresnel", 0.0f, 1.0f, errors);
+    }
+
     if (s.version >= 6) {
         const auto& f = s.fields;
         checkRange(f.gravity, "fields.gravity", 0.0f, 50.0f, errors);
@@ -650,6 +669,13 @@ std::string canonicalJson(const Seed& s) {
                    ",\"initial_amplitude\":" + core::formatFloat(shallow.initialAmplitude) +
                    ",\"damping\":" + core::formatFloat(shallow.damping) +
                    ",\"boundary\":" + quoteString(shallow.boundary) + "}";
+        }
+        if (s.version >= 7) {
+            const auto& optics = s.water.optics;
+            out += ",\"optics\":{\"enabled\":" + std::string(optics.enabled ? "true" : "false") +
+                   ",\"absorption\":" + vec3Json(optics.absorption) +
+                   ",\"ior\":" + core::formatFloat(optics.ior) +
+                   ",\"fresnel\":" + core::formatFloat(optics.fresnel) + "}";
         }
         out += "}";
     } else {
