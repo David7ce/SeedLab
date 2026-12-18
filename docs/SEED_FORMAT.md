@@ -1,6 +1,9 @@
-# Seed Format v11 (`seedlab.seed`)
+# Seed Format v12 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 11 is a strict, human-inspectable JSON
+A seed describes a computational process, not the resulting image. Version 12 adds optional animated geometry fields for each `world.geometry` shape: `rotation` (Euler XYZ degrees),
+`spin` (degrees/s), `orbit_center` (XYZ), `orbit_radius` (0..500), `orbit_speed` (-720..720 deg/s around Y) and
+`orbit_phase` (degrees). Orbit/render math is mirrored CPU/GPU; v1-v11 reject these fields. Sample:
+[`seeds/rings_rain.seed.json`](../seeds/rings_rain.seed.json). Version 12 is a strict, human-inspectable JSON
 document for the `landscape` domain. Relative to v9 it extends `world.operations` with four slice-3 operations:
 `terrain.cave` (local 3D ellipsoid cavity carved through the terrain heightfield), `flora.forest` (procedural
 forest canopy albedo material), `material.lava` (emissive animated lava disk) and `weather.eruption` (analytic
@@ -255,7 +258,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`..`11` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`12` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |

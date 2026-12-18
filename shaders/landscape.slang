@@ -988,6 +988,39 @@ float geometryShapeSdf(GeomShape shape, float3 local)
     }
 }
 
+float3 gcdRotateX(float3 v, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float3(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
+}
+float3 gcdRotateY(float3 v, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+}
+float3 gcdRotateZ(float3 v, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float3(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
+}
+float3 geometryInverseRotate(float3 v, float3 deg)
+{
+    const float deg2rad = 0.017453292519943295;
+    v = gcdRotateZ(v, -deg.z * deg2rad);
+    v = gcdRotateY(v, -deg.y * deg2rad);
+    v = gcdRotateX(v, -deg.x * deg2rad);
+    return v;
+}
+float3 geometryShapeCenterAt(GeomShape shape, float time)
+{
+    if (shape.d.w > 0.0)
+    {
+        float angle = (shape.f.w + shape.e.w * time) * 0.017453292519943295;
+        return float3(shape.f.x + cos(angle) * shape.d.w, shape.f.y, shape.f.z + sin(angle) * shape.d.w);
+    }
+    return shape.b.xyz;
+}
+
 float geometrySdf(float3 p)
 {
     float acc = 0.0;
@@ -996,7 +1029,13 @@ float geometrySdf(float3 p)
     for (uint i = 0; i < count; ++i)
     {
         GeomShape shape = geomShapes[i];
-        float d = geometryShapeSdf(shape, p - shape.b.xyz);
+        float3 local = p - shape.b.xyz;
+        if (G.geomB.y > 0.5)
+        {
+            float3 ang = shape.d.xyz + shape.e.xyz * G.camFwd.w;
+            local = geometryInverseRotate(p - geometryShapeCenterAt(shape, G.camFwd.w), ang);
+        }
+        float d = geometryShapeSdf(shape, local);
         uint combine = uint(shape.a.y + 0.5);
         if (combine == 0u)
             acc = first ? d : min(acc, d);

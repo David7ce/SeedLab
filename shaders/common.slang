@@ -44,7 +44,9 @@ public struct GeomShape
     public float4 a; // kind, combine, sides, reserved
     public float4 b; // center xyz, radius
     public float4 c; // radii/size/top_radius/height/minorRadius/thickness...
-    public float4 d; // reserved
+    public float4 d; // v12 rotation xyz (deg), orbit radius
+    public float4 e; // v12 spin xyz (deg/s), orbit speed (deg/s)
+    public float4 f; // v12 orbit center xyz, orbit phase (deg)
 };
 #endif
 

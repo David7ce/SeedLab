@@ -164,19 +164,32 @@ void geometryBounds(const seed::Seed& seed, Vec3& center, float& bound) {
     }
     Vec3 min{1e30f, 1e30f, 1e30f};
     Vec3 max{-1e30f, -1e30f, -1e30f};
-    for (const seed::GeomShape& shape : seed.world.geometry) {
-        const float r = geometryShapeRadius(shape);
-        min.x = std::min(min.x, shape.center.x - r);
-        min.y = std::min(min.y, shape.center.y - r);
-        min.z = std::min(min.z, shape.center.z - r);
-        max.x = std::max(max.x, shape.center.x + r);
-        max.y = std::max(max.y, shape.center.y + r);
-        max.z = std::max(max.z, shape.center.z + r);
-    }
+    const auto includePoint = [&](float x, float y, float z, float r) {
+        min.x = std::min(min.x, x - r);
+        min.y = std::min(min.y, y - r);
+        min.z = std::min(min.z, z - r);
+        max.x = std::max(max.x, x + r);
+        max.y = std::max(max.y, y + r);
+        max.z = std::max(max.z, z + r);
+    };
+    const auto orbitExtent = [&](const seed::GeomShape& shape) {
+        if (seed.version >= 12 && shape.orbitRadius > 0.0f) {
+            const float r = geometryShapeRadius(shape);
+            includePoint(shape.orbitCenter.x, shape.orbitCenter.y, shape.orbitCenter.z, r + shape.orbitRadius);
+        } else {
+            includePoint(shape.center.x, shape.center.y, shape.center.z, geometryShapeRadius(shape));
+        }
+    };
+    for (const seed::GeomShape& shape : seed.world.geometry)
+        orbitExtent(shape);
     center = (min + max) * 0.5f;
     bound = 0.0f;
-    for (const seed::GeomShape& shape : seed.world.geometry)
-        bound = std::max(bound, core::length(shape.center - center) + geometryShapeRadius(shape));
+    for (const seed::GeomShape& shape : seed.world.geometry) {
+        const float r = geometryShapeRadius(shape);
+        const Vec3 c = (seed.version >= 12 && shape.orbitRadius > 0.0f) ? shape.orbitCenter : shape.center;
+        const float extra = (seed.version >= 12 && shape.orbitRadius > 0.0f) ? shape.orbitRadius : 0.0f;
+        bound = std::max(bound, core::length(c - center) + r + extra);
+    }
 }
 
 struct EffectiveClouds {
@@ -770,6 +783,7 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
         u.geomA[2] = center.y;
         u.geomA[3] = center.z;
         u.geomB[0] = bound;
+        u.geomB[1] = s.version >= 12 ? 1.0f : 0.0f;
     }
     return u;
 }
@@ -1072,11 +1086,46 @@ float geometryShapeSdf(const seed::GeomShape& shape, Vec3 local) {
     return sdSphere(local, shape.radius);
 }
 
-float geometrySdf(const seed::Seed& s, Vec3 p) {
+Vec3 rotateAxisX(Vec3 v, float a) {
+    const float c = std::cos(a), sn = std::sin(a);
+    return {v.x, c * v.y - sn * v.z, sn * v.y + c * v.z};
+}
+Vec3 rotateAxisY(Vec3 v, float a) {
+    const float c = std::cos(a), sn = std::sin(a);
+    return {c * v.x + sn * v.z, v.y, -sn * v.x + c * v.z};
+}
+Vec3 rotateAxisZ(Vec3 v, float a) {
+    const float c = std::cos(a), sn = std::sin(a);
+    return {c * v.x - sn * v.y, sn * v.x + c * v.y, v.z};
+}
+constexpr float GEOM_DEG2RAD = 0.017453292519943295f;
+
+Vec3 geometryShapeCenter(const seed::GeomShape& shape, float time) {
+    if (shape.orbitRadius > 0.0f) {
+        const float angle = (shape.orbitPhase + shape.orbitSpeed * time) * GEOM_DEG2RAD;
+        return {shape.orbitCenter.x + std::cos(angle) * shape.orbitRadius, shape.orbitCenter.y,
+                shape.orbitCenter.z + std::sin(angle) * shape.orbitRadius};
+    }
+    return shape.center;
+}
+
+Vec3 geometryInverseRotate(Vec3 v, Vec3 deg) {
+    v = rotateAxisZ(v, -deg.z * GEOM_DEG2RAD);
+    v = rotateAxisY(v, -deg.y * GEOM_DEG2RAD);
+    v = rotateAxisX(v, -deg.x * GEOM_DEG2RAD);
+    return v;
+}
+
+float geometrySdf(const seed::Seed& s, Vec3 p, float time) {
     float acc = 0.0f;
     bool first = true;
     for (const seed::GeomShape& shape : s.world.geometry) {
-        const float d = geometryShapeSdf(shape, p - shape.center);
+        Vec3 local = p - shape.center;
+        if (s.version >= 12) {
+            local = geometryInverseRotate(p - geometryShapeCenter(shape, time),
+                                          shape.rotation + shape.spin * time);
+        }
+        const float d = geometryShapeSdf(shape, local);
         if (shape.combine == seed::GeomCombine::Union) {
             acc = first ? d : std::min(acc, d);
         } else if (shape.combine == seed::GeomCombine::Subtract) {
@@ -1089,7 +1138,7 @@ float geometrySdf(const seed::Seed& s, Vec3 p) {
     return acc;
 }
 
-bool intersectGeometry(const seed::Seed& s, Vec3 ro, Vec3 rd, float& tHit, Vec3& normal) {
+bool intersectGeometry(const seed::Seed& s, float time, Vec3 ro, Vec3 rd, float& tHit, Vec3& normal) {
     if (s.version < 9 || s.world.geometry.empty())
         return false;
     Vec3 boundsCenter;
@@ -1110,7 +1159,7 @@ bool intersectGeometry(const seed::Seed& s, Vec3 ro, Vec3 rd, float& tHit, Vec3&
     constexpr int MAX_STEPS = 80;
     for (int i = 0; i < MAX_STEPS; ++i) {
         const Vec3 p = ro + rd * t;
-        const float d = geometrySdf(s, p);
+        const float d = geometrySdf(s, p, time);
         if (d < 0.002f) {
             hit = true;
             break;
@@ -1123,9 +1172,9 @@ bool intersectGeometry(const seed::Seed& s, Vec3 ro, Vec3 rd, float& tHit, Vec3&
         return false;
     const Vec3 p = ro + rd * t;
     const float e = 0.01f;
-    const Vec3 grad{geometrySdf(s, p + Vec3{e, 0.0f, 0.0f}) - geometrySdf(s, p - Vec3{e, 0.0f, 0.0f}),
-                    geometrySdf(s, p + Vec3{0.0f, e, 0.0f}) - geometrySdf(s, p - Vec3{0.0f, e, 0.0f}),
-                    geometrySdf(s, p + Vec3{0.0f, 0.0f, e}) - geometrySdf(s, p - Vec3{0.0f, 0.0f, e})};
+    const Vec3 grad{geometrySdf(s, p + Vec3{e, 0.0f, 0.0f}, time) - geometrySdf(s, p - Vec3{e, 0.0f, 0.0f}, time),
+                    geometrySdf(s, p + Vec3{0.0f, e, 0.0f}, time) - geometrySdf(s, p - Vec3{0.0f, e, 0.0f}, time),
+                    geometrySdf(s, p + Vec3{0.0f, 0.0f, e}, time) - geometrySdf(s, p - Vec3{0.0f, 0.0f, e}, time)};
     normal = core::normalize(grad);
     tHit = t;
     return true;
@@ -1361,7 +1410,7 @@ Vec3 shadeLinear(const seed::Seed& s, const CompiledScene& scene, float pixelX, 
     const bool hitObject = intersectObjects(s, scene, ro, rd, objectHit);
     float tGeom = 0.0f;
     Vec3 nGeom{0.0f, 1.0f, 0.0f};
-    const bool hitGeom = intersectGeometry(s, ro, rd, tGeom, nGeom);
+    const bool hitGeom = intersectGeometry(s, scene.time, ro, rd, tGeom, nGeom);
 
     Vec3 color;
     if (hitGeom && tGeom < tWater && (!hit || tGeom < tHit) && (!hitObject || tGeom < objectHit.t)) {

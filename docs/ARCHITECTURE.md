@@ -189,6 +189,10 @@ values.
   `shallowSampleHeight`. Disabled/legacy seeds keep zero fields and bit-identical hashes. Coupling is two-way
   (flow -> sediment advection + erosion -> bed surface gradient -> momentum -> rendered height); still linear
   shallow-water waves, no wet/dry, no thermal talus.
+- **Animated geometry transforms (v12):** `world.geometry` shapes carry optional `rotation`/`spin` Euler degrees,
+  horizontal orbit (`orbit_center`, `orbit_radius`, `orbit_speed`, `orbit_phase`); `GeomShape` is 96 B (a..f),
+  bounds include orbit extents, and `geometrySdf` applies inverse rotation/orbit center in CPU and Slang under the
+  `geomB.y` v12 flag. v1-v11 skip the branch and keep bit-identical hashes. No scale transforms yet.
 - **World operations (v8):** `world.operations` is an ordered list of up to 16 registered ops uploaded into
   binding 5 (`WorldOp` packs: a = `{type, ...}`, b = params). `GpuRenderer` loads two landscape pipelines from
   the same source: `landscape.main.spv` compiled without `SEEDLAB_WORLD` (legacy path, source kept unchanged)

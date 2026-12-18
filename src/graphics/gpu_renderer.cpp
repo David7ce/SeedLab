@@ -53,9 +53,11 @@ struct GpuGeomShape {
     float a[4];
     float b[4];
     float c[4];
-    float d[4];
+    float d[4]; // rotation xyz (deg), orbit radius
+    float e[4]; // spin xyz (deg/s), orbit speed (deg/s)
+    float f[4]; // orbit center xyz, orbit phase (deg)
 };
-static_assert(sizeof(GpuGeomShape) == 64);
+static_assert(sizeof(GpuGeomShape) == 96);
 constexpr VkDeviceSize GEOM_BYTES = seed::MAX_GEOMETRY * sizeof(GpuGeomShape);
 
 } // namespace
@@ -587,6 +589,20 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
             dst.c[0] = shape.radii.x;
             dst.c[1] = shape.radii.y;
             dst.c[2] = shape.radii.z;
+        }
+        if (seed.version >= 12) {
+            dst.d[0] = shape.rotation.x;
+            dst.d[1] = shape.rotation.y;
+            dst.d[2] = shape.rotation.z;
+            dst.d[3] = shape.orbitRadius;
+            dst.e[0] = shape.spin.x;
+            dst.e[1] = shape.spin.y;
+            dst.e[2] = shape.spin.z;
+            dst.e[3] = shape.orbitSpeed;
+            dst.f[0] = shape.orbitCenter.x;
+            dst.f[1] = shape.orbitCenter.y;
+            dst.f[2] = shape.orbitCenter.z;
+            dst.f[3] = shape.orbitPhase;
         }
     }
     std::memcpy(geomBuffer_.mapped, geomGpu.data(), GEOM_BYTES);

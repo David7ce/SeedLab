@@ -705,6 +705,20 @@ dependency on either; the core stays dependency-free and works offline.
 optional offline tool. Any generated seed must pass strict validation/repair before rendering; the provider/model
 choice is recorded in provenance so experiments remain reproducible and comparable.
 
+### D29. v12 animated geometry transforms + rings in rain (2026-12-18)
+
+**Decision.** Add optional v12 geometry transform fields (Euler degrees, X then Y then Z): `rotation`, `spin`
+(deg/s), `orbit_center`, `orbit_radius`, `orbit_speed` (deg/s around Y), `orbit_phase` (deg). Orbit moves the shape
+center around `orbit_center` in XZ; local SDF points are inverse-rotated by `rotation + spin*time`. `GpuGeomShape`
+grows from 64 to 96 B (`d` rotation/orbit radius, `e` spin/orbit speed, `f` orbit center/phase); CPU `geometrySdf`
+and shader `geometrySdf` mirror the same math, gated by `G.geomB.y` / `seed.version >= 12` so v1-v11 remain
+bit-identical (geometry v9 hash/parity rechecked). Bounds include orbit extents. New seed `seeds/rings_rain.seed.json`
+(id `00973b9230ee3b0464b55673475aa38b7910442c54bb5a1b539e66c6a836d6f7`): 6 orbiting/spinning torus rings around the
+volcano in rain at t=2 hash `8c22a382...` (t=0 `889bfc22...`), parity `backend-cpu-gpu-rings` MAE 0.0297/255,
+PSNR 63.40 dB; benchmark 28.83 ms wall / 27.82 ms GPU, 3.90 J/frame. 17/17 CTest. Limitation: transforms are
+Euler-only (no scale), orbit is horizontal around Y, rings/lava remain stylized; undersea cave through water optics
+still pending.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

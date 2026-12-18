@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 11);
-    CHECK(seed::LEGACY_VERSION == 10);
+    CHECK(seed::VERSION == 12);
+    CHECK(seed::LEGACY_VERSION == 11);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":12"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":13"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":13"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":13"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -505,7 +505,7 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":13"));
             expectInvalid("v10-unsupported", text, "version");
         }
     }
@@ -571,7 +571,7 @@ int main() {
         }
         {
             std::string text = worldCanonical;
-            CHECK(replaceOnce(text, "\"version\":8", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":13"));
             expectInvalid("world-v10", text, "version");
         }
     }
@@ -638,7 +638,7 @@ int main() {
         }
         {
             std::string text = geometryCanonical;
-            CHECK(replaceOnce(text, "\"version\":9", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":13"));
             expectInvalid("geometry-v10", text, "version");
         }
     }
@@ -651,7 +651,7 @@ int main() {
     if (volcano.ok()) {
         const seed::Seed& w = *volcano.seed;
         CHECK(w.version == 10);
-        CHECK(w.version == seed::LEGACY_VERSION);
+        CHECK(w.version == 10);
         CHECK(w.world.operations.size() == 10);
         CHECK(w.world.geometry.empty());
         const std::string volcanoId = seed::seedId(w);
@@ -705,7 +705,7 @@ int main() {
         }
         {
             std::string text = volcanoCanonical;
-            CHECK(replaceOnce(text, "\"version\":10", "\"version\":12"));
+            CHECK(replaceOnce(text, "\"version\":10", "\"version\":13"));
             expectInvalid("volcano-v11", text, "version");
         }
     }
@@ -718,7 +718,7 @@ int main() {
     if (erosion.ok()) {
         const seed::Seed& w = *erosion.seed;
         CHECK(w.version == 11);
-        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == 11);
         CHECK(w.water.model == "shallow");
         CHECK(w.water.erosion.enabled);
         const std::string erosionId = seed::seedId(w);
@@ -754,6 +754,34 @@ int main() {
             // v10 volcano seed (no water.erosion) canonical form must not gain the v11 section.
             if (volcano.ok())
                 CHECK(seed::canonicalJson(*volcano.seed).find("erosion") == std::string::npos);
+        }
+    }
+
+    // Version 12: animated geometry transforms (rings in rain).
+    const seed::LoadResult rings =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "rings_rain.seed.json");
+    CHECK(rings.ok());
+    if (rings.ok()) {
+        const seed::Seed& w = *rings.seed;
+        CHECK(w.version == 12);
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.world.geometry.size() == 6);
+        if (!w.world.geometry.empty()) {
+            CHECK(w.world.geometry[0].kind == seed::GeomKind::Torus);
+            CHECK(w.world.geometry[0].orbitRadius == 10.0f);
+            CHECK(w.world.geometry[0].orbitSpeed == 55.0f);
+            CHECK(w.world.geometry[0].spin.x == 40.0f);
+        }
+        const std::string ringsCanonical = seed::canonicalJson(w);
+        CHECK(ringsCanonical.find("\"orbit_radius\":") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(ringsCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == seed::seedId(w));
+        {
+            std::string text = ringsCanonical;
+            CHECK(replaceOnce(text, "\"version\":12", "\"version\":11"));
+            expectInvalid("v11-geom-transform", text, "unknown field");
         }
     }
 

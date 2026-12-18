@@ -102,11 +102,13 @@ rather than rewriting it into a larger framework.
    emission and eruption plume each change the rendered image; all deterministic and CPU/GPU parity-checked.
    v11 erosion invariants: height/sediment start zero, stay bounded (`|height|<=max_delta`, `sediment>=0`), conserve
    `Σ(height+sediment)`, remain zero for flat still water, disabled is a no-op, enabled changes the rendered image;
-   CPU/GPU parity on `seeds/erosion.seed.json` (`backend-cpu-gpu-erosion`).
+   CPU/GPU parity on `seeds/erosion.seed.json` (`backend-cpu-gpu-erosion`). v12 geometry transforms: rotation/spin/
+   orbit are applied identically on CPU/GPU, orbit bounds cover swept centers, t=0/t=2 differ, legacy geometry v9
+   hash/parity unchanged; `backend-cpu-gpu-rings` on `seeds/rings_rain.seed.json`.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 11`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 12`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
@@ -122,7 +124,9 @@ rather than rewriting it into a larger framework.
    in v1–v8); v10 adds world op kinds 7..10: `terrain.cave`, `flora.forest`, `material.lava`,
    `weather.eruption` (strict
    per-op fields; rejected in v1–v9); v11 adds required `water.erosion` object (`enabled`, `capacity`,
-   `erode_rate`, `deposit_rate`, `max_delta`, enabled requires shallow water; rejected in v1–v10). Legacy v1 loads with `samples = 1`; legacy v1–v10 load with defaults/empty
+   `erode_rate`, `deposit_rate`, `max_delta`, enabled requires shallow water; rejected in v1–v10); v12 adds optional
+   per-shape `rotation`/`spin`/`orbit_center`/`orbit_radius`/`orbit_speed`/`orbit_phase` (rejected in v1–v11).
+   Legacy v1 loads with `samples = 1`; legacy v1–v11 load with defaults/empty
    lists and canonical v1–v10 omit newer sections so old ids survive. Old-version seeds containing newer fields are
    rejected. Any incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not
    silently accept unknown fields.
@@ -198,7 +202,7 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
 `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
-`backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+`backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `backend-cpu-gpu-rings`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
 Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
 equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
 `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/

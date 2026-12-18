@@ -20,6 +20,24 @@ std::string joinPath(std::string_view base, std::string_view key) {
     return base.empty() ? std::string(key) : std::string(base) + "." + std::string(key);
 }
 
+void checkGeometryKeys(const Json::Object& object, int version, std::initializer_list<std::string_view> allowed,
+                       std::string_view path, std::vector<std::string>& errors) {
+    for (const auto& [key, ignored] : object) {
+        bool known = false;
+        for (std::string_view candidate : allowed)
+            if (candidate == key)
+                known = true;
+        if (!known && version >= 12 &&
+            (key == "rotation" || key == "spin" || key == "orbit_center" || key == "orbit_radius" ||
+             key == "orbit_speed" || key == "orbit_phase"))
+            known = true;
+        if (!known) {
+            const std::string where = path.empty() ? key : std::string(path) + "." + key;
+            errors.push_back("unknown field '" + where + "'");
+        }
+    }
+}
+
 void checkKeys(const Json::Object& object, std::initializer_list<std::string_view> allowed, std::string_view path,
                std::vector<std::string>& errors) {
     for (const auto& [key, ignored] : object) {
@@ -614,34 +632,34 @@ LoadResult loadSeedString(std::string_view text) {
                             readVec3(item, "center", path, result.errors, shape.center);
                             if (opName == "geom.sphere") {
                                 shape.kind = GeomKind::Sphere;
-                                checkKeys(item, {"op", "combine", "center", "radius"}, path, result.errors);
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "radius"}, path, result.errors);
                                 readNumber(item, "radius", path, result.errors, shape.radius);
                             } else if (opName == "geom.ellipsoid") {
                                 shape.kind = GeomKind::Ellipsoid;
-                                checkKeys(item, {"op", "combine", "center", "radii"}, path, result.errors);
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "radii"}, path, result.errors);
                                 readVec3(item, "radii", path, result.errors, shape.radii);
                             } else if (opName == "geom.box") {
                                 shape.kind = GeomKind::Box;
-                                checkKeys(item, {"op", "combine", "center", "size"}, path, result.errors);
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "size"}, path, result.errors);
                                 readVec3(item, "size", path, result.errors, shape.size);
                             } else if (opName == "geom.prism" || opName == "geom.pyramid" ||
                                        opName == "geom.polygon") {
                                 if (opName == "geom.prism") {
                                     shape.kind = GeomKind::Prism;
-                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "top_radius",
+                                    checkGeometryKeys(item, s.version, {"op", "combine", "center", "sides", "radius", "top_radius",
                                                      "height"},
                                               path, result.errors);
                                     readNumber(item, "top_radius", path, result.errors, shape.topRadius);
                                     readNumber(item, "height", path, result.errors, shape.height);
                                 } else if (opName == "geom.pyramid") {
                                     shape.kind = GeomKind::Pyramid;
-                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "height"}, path,
+                                    checkGeometryKeys(item, s.version, {"op", "combine", "center", "sides", "radius", "height"}, path,
                                               result.errors);
                                     shape.topRadius = 0.0f;
                                     readNumber(item, "height", path, result.errors, shape.height);
                                 } else {
                                     shape.kind = GeomKind::Polygon;
-                                    checkKeys(item, {"op", "combine", "center", "sides", "radius", "thickness"},
+                                    checkGeometryKeys(item, s.version, {"op", "combine", "center", "sides", "radius", "thickness"},
                                               path, result.errors);
                                     readNumber(item, "thickness", path, result.errors, shape.thickness);
                                     shape.topRadius = shape.radius;
@@ -651,18 +669,18 @@ LoadResult loadSeedString(std::string_view text) {
                                 readNumber(item, "radius", path, result.errors, shape.radius);
                             } else if (opName == "geom.torus") {
                                 shape.kind = GeomKind::Torus;
-                                checkKeys(item, {"op", "combine", "center", "major_radius", "minor_radius"}, path,
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "major_radius", "minor_radius"}, path,
                                           result.errors);
                                 readNumber(item, "major_radius", path, result.errors, shape.majorRadius);
                                 readNumber(item, "minor_radius", path, result.errors, shape.minorRadius);
                             } else if (opName == "geom.capsule") {
                                 shape.kind = GeomKind::Capsule;
-                                checkKeys(item, {"op", "combine", "center", "radius", "height"}, path, result.errors);
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "radius", "height"}, path, result.errors);
                                 readNumber(item, "radius", path, result.errors, shape.radius);
                                 readNumber(item, "height", path, result.errors, shape.height);
                             } else if (opName == "geom.hyperboloid") {
                                 shape.kind = GeomKind::Hyperboloid;
-                                checkKeys(item, {"op", "combine", "center", "radius", "top_radius", "height"}, path,
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "radius", "top_radius", "height"}, path,
                                           result.errors);
                                 readNumber(item, "radius", path, result.errors, shape.radius);
                                 readNumber(item, "top_radius", path, result.errors, shape.topRadius);
@@ -675,12 +693,30 @@ LoadResult loadSeedString(std::string_view text) {
                                                         ? GeomKind::Octahedron
                                                         : (opName == "geom.dodecahedron" ? GeomKind::Dodecahedron
                                                                                          : GeomKind::Icosahedron));
-                                checkKeys(item, {"op", "combine", "center", "radius"}, path, result.errors);
+                                checkGeometryKeys(item, s.version, {"op", "combine", "center", "radius"}, path, result.errors);
                                 readNumber(item, "radius", path, result.errors, shape.radius);
                             } else {
                                 result.errors.push_back("'" + path + ".op' unknown geometry operation '" + opName +
                                                         "'");
                                 continue;
+                            }
+                            if (s.version >= 12) {
+                                if (item.find("rotation") != item.end())
+                                    readVec3(item, "rotation", path, result.errors, shape.rotation);
+                                if (item.find("spin") != item.end())
+                                    readVec3(item, "spin", path, result.errors, shape.spin);
+                                if (item.find("orbit_center") != item.end())
+                                    readVec3(item, "orbit_center", path, result.errors, shape.orbitCenter);
+                                if (item.find("orbit_radius") != item.end())
+                                    readNumber(item, "orbit_radius", path, result.errors, shape.orbitRadius);
+                                if (item.find("orbit_speed") != item.end())
+                                    readNumber(item, "orbit_speed", path, result.errors, shape.orbitSpeed);
+                                if (item.find("orbit_phase") != item.end())
+                                    readNumber(item, "orbit_phase", path, result.errors, shape.orbitPhase);
+                                if (shape.orbitRadius < 0.0f || shape.orbitRadius > 500.0f)
+                                    result.errors.push_back("'" + path + ".orbit_radius' must be in [0, 500]");
+                                if (std::fabs(shape.orbitSpeed) > 720.0f)
+                                    result.errors.push_back("'" + path + ".orbit_speed' must be in [-720, 720]");
                             }
                             s.world.geometry.push_back(shape);
                         }
@@ -1313,6 +1349,14 @@ std::string canonicalJson(const Seed& s) {
                                ",\"top_radius\":" + core::formatFloat(shape.topRadius) +
                                ",\"height\":" + core::formatFloat(shape.height);
                         break;
+                }
+                if (s.version >= 12) {
+                    out += ",\"rotation\":" + vec3Json(shape.rotation) +
+                           ",\"spin\":" + vec3Json(shape.spin) +
+                           ",\"orbit_center\":" + vec3Json(shape.orbitCenter) +
+                           ",\"orbit_radius\":" + core::formatFloat(shape.orbitRadius) +
+                           ",\"orbit_speed\":" + core::formatFloat(shape.orbitSpeed) +
+                           ",\"orbit_phase\":" + core::formatFloat(shape.orbitPhase);
                 }
                 out += "}";
             }

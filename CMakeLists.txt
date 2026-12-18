@@ -145,6 +145,8 @@ add_test(NAME backend-cpu-gpu-volcano COMMAND backend-check "${PROJECT_SOURCE_DI
 set_tests_properties(backend-cpu-gpu-volcano PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-erosion COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/erosion.seed.json" "3.0")
 set_tests_properties(backend-cpu-gpu-erosion PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-rings COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/rings_rain.seed.json" "2.0")
+set_tests_properties(backend-cpu-gpu-rings PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

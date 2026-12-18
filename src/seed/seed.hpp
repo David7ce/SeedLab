@@ -16,8 +16,8 @@ inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
 inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
 inline constexpr std::uint32_t MAX_GEOMETRY = 12;
-inline constexpr int VERSION = 11;
-inline constexpr int LEGACY_VERSION = 10;
+inline constexpr int VERSION = 12;
+inline constexpr int LEGACY_VERSION = 11;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -264,6 +264,13 @@ struct GeomShape {
     float majorRadius = 1.0f;           // torus
     float minorRadius = 0.25f;          // torus
     float thickness = 0.5f;             // polygon plate thickness
+    // v12 animated transforms (Euler degrees; zero = static legacy behavior).
+    core::Vec3 rotation{0.0f, 0.0f, 0.0f};
+    core::Vec3 spin{0.0f, 0.0f, 0.0f};
+    core::Vec3 orbitCenter{0.0f, 0.0f, 0.0f};
+    float orbitRadius = 0.0f;
+    float orbitSpeed = 0.0f;
+    float orbitPhase = 0.0f;
 };
 
 struct WorldParams {
