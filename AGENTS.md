@@ -15,6 +15,9 @@ seed/executable size, fidelity, determinism, portability) and exposing trade-off
 
 **Not goals now:** game engine, 3D editor, dashboard, universal language/simulation, content generator, mandatory
 LLM at runtime, microservices/background daemons. The CLI is the primary interface.
+Authoring-layer policy (D28): generated worlds separate prompt/intent (offline, may use an LLM) from execution
+(deterministic, never calls an LLM). Approved authoring LLMs for now: DeepSeek V4.1 Flash 1214 and Claude Sonnet 5.5
+only; concrete seeds are saved with optional provenance.
 
 This repository is at the **initial bootstrap (v0.1.0, milestone M0)**. Preserve its small, measurable foundation
 rather than rewriting it into a larger framework.

@@ -689,6 +689,22 @@ linear shallow-water wave equation (no nonlinear advection), with no wet/dry sho
 separate lake/river pooling maps. Next natural steps: wet/dry shoreline, thermal talus, river/lake accumulation maps
 inspired by SimpleHydrology, and energy-driven shader refactor.
 
+### D28. Two-layer seed model and authoring LLM policy (2026-12-18)
+
+**Context.** A seed is a deterministic program (same bytes for same seed/backend/device), but users also want
+LLM-like authoring: a prompt or intent should yield *similar but not identical* worlds per generation.
+
+**Decision.** Separate the **authoring layer** (intent/prompt -> concrete seed JSON; stochastic/LLM allowed) from the
+**execution layer** (concrete seed -> deterministic world; never calls an LLM). Generated variants are saved as
+ordinary strict seeds, optionally with provenance metadata (prompt/provider/model/variation); `seedlab generate`
+will offer procedural motif recipes plus optional LLM adapters, reproducibility via `--seed`, and `--variants N`.
+For now the approved authoring LLMs are **DeepSeek V4.1 Flash 1214** and **Claude Sonnet 5.5 only**. No runtime
+dependency on either; the core stays dependency-free and works offline.
+
+**Consequences.** `benchmark`, CPU/GPU parity and demoscene determinism remain untouched; LLM generation is an
+optional offline tool. Any generated seed must pass strict validation/repair before rendering; the provider/model
+choice is recorded in provenance so experiments remain reproducible and comparable.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).
