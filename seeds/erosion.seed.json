@@ -191,7 +191,7 @@
   },
   "execution": {
     "backend": "gpu",
-    "max_steps": 256,
+    "max_steps": 128,
     "shadow_steps": 12,
     "samples": 2,
     "render_scale": 1

@@ -473,14 +473,16 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
 
 ### Erosion v11 seed - shallow-driven hydraulic erosion, 1280x720, 2 AA samples
 
-Seed: `seeds/erosion.seed.json` (v11, seed id `b76adebe7cef1da36a250dae58be83d98c27d3465a7f344d41cb396eed9ccc76`)
+Seed: `seeds/erosion.seed.json` (v11, seed id `f5b31af41ca185d2f32990429d4afff033fc1c3f9ec179d508a35fe0b0aa4ed0`)
 extends the v8 world seed with `water.erosion` enabled (`capacity=0.08`, `erode_rate=1.5`, `deposit_rate=0.6`,
-`max_delta=3.0`). Rendered t=3 s still hash: `61318d50a651b808a504b68d6014b5c168c96fb1baabff4f386dd57e1cdd35a4`
-(after adding conservative upwind sediment advection in the shallow step).
-- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0318/255**, RMSE 0.1784/255,
-  PSNR **63.10 dB**, GPU deterministic.
-- Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **32.31 ms**, GPU mean **32.10 ms**, **28.52 MPix/s**,
-  process VRAM 12.5 MiB; NVML energy **144.5 W mean**, **4.67 J/frame** (includes idle/desktop draw; GPU thermal
+`max_delta=3.0`), upwind sediment advection, bed-slope capacity `(1+2*slope)` and effective-surface momentum
+feedback `(eta+height)`, plus `execution.max_steps=128` (reduced from 256: A/B alternating 3 runs showed
+32.4-33.9 -> 27.4-29.2 ms, 4.72-4.87 -> 4.02-4.28 J/frame, -17% time / -15% energy; visual delta MAE 0.29/255).
+Rendered t=3 s still hash: `5ecfb002f26935a161c222ca180a24bee40242321ef979ee2f906f53826a1ab8`.
+- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0327/255**, RMSE 0.1811/255,
+  PSNR **62.97 dB**, GPU deterministic.
+- Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **29.04 ms**, GPU mean **28.69 ms**, **31.73 MPix/s**,
+  process VRAM 12.5 MiB; NVML energy **141.1 W mean**, **4.10 J/frame** (includes idle/desktop draw; GPU thermal
   state varied across runs). `SimCell` buffers doubled to 32 B/cell (128x128 = 0.5 MiB per ping-pong state).
 - **Erosion sampling optimisation:** sampling `erosionHeightAt` bilinearly (4 loads + 4 modulo wraps per
   `terrainHeight` call) cost **+9.5 ms** (29.4 → 38.9 ms) even at t=0 with zero erosion height. Switching to a

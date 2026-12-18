@@ -677,9 +677,9 @@ bilinear sampling cost +9.5 ms per frame (29.4 → 38.9 ms at t=0) for 4 loads +
 nearest + bitmask gives 32.3 ms and changes the image by MAE 0.20/255 vs bilinear. Legacy/v1-v10 seeds upload zero
 erosion params and keep zero fields, preserving all verified hashes. `objects.slang` uses the same 32-byte layout.
 
-**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `a24aa6a6...` (latest bed-feedback /
-slope-capacity revision); `backend-cpu-gpu-erosion` MAE 0.0317/255, PSNR 63.12 dB; benchmark 32.34 ms wall /
-32.10 ms GPU, 4.50 J/frame (139.2 W mean NVML; thermal state varies);
+**Measured.** `seeds/erosion.seed.json` v11 id `f5b31af4...`, t=3 hash `5ecfb002...` (bed feedback + slope
+capacity + sediment advection + `max_steps=128`); `backend-cpu-gpu-erosion` MAE 0.0327/255, PSNR 62.97 dB;
+benchmark 29.04 ms wall / 28.69 ms GPU, 4.10 J/frame (141.1 W mean NVML; thermal state varies);
 128x128 SimCell ping-pong 2x0.5 MiB. 16/16 CTest pass on Windows (15 + new erosion parity).
 
 **Consequences / limitations.** Stylized two-way coupling: flow drives conservative upwind sediment advection +

@@ -11,13 +11,13 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 licencias; revisar antes de adoptar algoritmos externos).
 
 - **Erosion v11 (2026-12-18)**: seed v11 añade `water.erosion` (obligatorio v11, sólo shallow) y campos
-  `height/sediment` en `SimCell` (32 B/celda) con erosión/deposición acoplada al flujo shallow (`cap =
-  capacity*speed*depth*(1+2*slope)`, conservación `height+sediment`, `|height|<=max_delta`, acoplamiento bidireccional:
-  advección upwind de sedimento y superficie efectiva `eta+height` en el momento; hash t=3 `a24aa6a6...`, paridad
-  0.0317/255 / 63.12 dB, ~32.3 ms / 4.50 J por frame).
-  Nuevo seed `seeds/erosion.seed.json` (id `b76adebe...`, hash t=3 `61318d50...`; advección upwind de sedimento,
-  muestreo nearest-cell en render, ~31-32 ms / 4.4-4.7 J por frame), test `backend-cpu-gpu-erosion`
-  (MAE 0.0318, PSNR 63.10 dB), 16/16 CTest. Hashes legacy/v10 recheckeados intactos.
+  `height/sediment` en `SimCell` (32 B/celda) con advección upwind de sedimento, erosión/deposición por
+  `capacity*speed*depth*(1+2*slope)`, conservación `height+sediment`, `|height|<=max_delta`, acoplamiento
+  bidireccional con superficie efectiva `eta+height` en el momento y muestreo nearest-cell del delta en render.
+  Seed `seeds/erosion.seed.json` con `max_steps=128` (A/B: -17% tiempo, -15% J/frame, MAE visual 0.29/255 vs 256):
+  id `f5b31af41ca185d2f32990429d4afff033fc1c3f9ec179d508a35fe0b0aa4ed0`, hash t=3
+  `5ecfb002f26935a161c222ca180a24bee40242321ef979ee2f906f53826a1ab8`; test `backend-cpu-gpu-erosion`
+  (MAE 0.0327, PSNR 62.97 dB); 16/16 CTest; hashes legacy/v10 recheckeados intactos.
 - **CI/portabilidad (2026-12-18)**: `.github/workflows/ci.yml` (Windows `build.ps1` + Ubuntu 24.04 con
   `scripts/bootstrap.sh`) y build Linux/WSL2 verificado en Ubuntu 26.04 con GCC 15, CMake+Ninja y 15/15 tests
   pasando (Vulkan software `llvmpipe`; los tests GPU también corren ahí). En runners sin GPU los
