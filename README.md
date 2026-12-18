@@ -8,7 +8,7 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v10**; v1–v9 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v11**; v1-v10 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)

@@ -890,6 +890,97 @@ void testNextSlice3() {
     }
 }
 
+void testErosion() {
+    using namespace seedlab;
+    const seed::LoadResult loaded =
+        seed::loadSeedFile(std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "erosion.seed.json");
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& erosionSeed = *loaded.seed;
+    CHECK(erosionSeed.version == 11);
+    CHECK(erosionSeed.water.erosion.enabled);
+    const auto scene = synthesis::compileScene(erosionSeed, 64, 36, 0.0f, false);
+    const auto uniforms = synthesis::makeUniforms(erosionSeed, scene, 64, 36, 1);
+    CHECK(uniforms.shallowB[3] == 1.0f);
+
+    // Initial state has zero height/sediment and the solver creates both, bounded by max_delta.
+    synthesis::ShallowState a = synthesis::shallowInitialState(erosionSeed);
+    synthesis::ShallowState b = a;
+    CHECK(a.height.size() == a.eta.size());
+    bool initialZero = true;
+    for (float h : a.height)
+        initialZero = initialZero && h == 0.0f;
+    for (float s : a.sediment)
+        initialZero = initialZero && s == 0.0f;
+    CHECK(initialZero);
+    for (int step = 0; step < 90; ++step) {
+        synthesis::simulationStep(erosionSeed, a, b, step);
+        std::swap(a, b);
+    }
+    double total = 0.0, totalAbsHeight = 0.0, totalSediment = 0.0;
+    bool bounded = true;
+    bool nonNegativeSediment = true;
+    for (std::size_t i = 0; i < a.height.size(); ++i) {
+        bounded = bounded && std::fabs(a.height[i]) <= erosionSeed.water.erosion.maxDelta + 1e-3f;
+        nonNegativeSediment = nonNegativeSediment && a.sediment[i] >= -1e-5f;
+        total += static_cast<double>(a.height[i]) + static_cast<double>(a.sediment[i]);
+        totalAbsHeight += std::fabs(static_cast<double>(a.height[i]));
+        totalSediment += static_cast<double>(a.sediment[i]);
+    }
+    CHECK(totalAbsHeight > 1.0);
+    CHECK(totalSediment > 1.0);
+    CHECK(bounded);
+    CHECK(nonNegativeSediment);
+    CHECK(std::fabs(total) < std::max(1.0, 1e-3 * totalSediment)); // height + sediment conserved
+    CHECK(synthesis::shallowSampleHeight(erosionSeed, a, erosionSeed.water.shallow.centerX,
+                                         erosionSeed.water.shallow.centerZ) != 0.0f);
+
+    // Flat, still water with no forcing/objects stays at zero erosion forever.
+    seed::Seed still = erosionSeed;
+    still.water.shallow.initialAmplitude = 0.0f;
+    still.fields.waterWindCoupling = 0.0f;
+    still.fields.waterElectricCoupling = 0.0f;
+    still.objects.clear();
+    synthesis::ShallowState sa = synthesis::shallowInitialState(still);
+    synthesis::ShallowState sb = sa;
+    for (int step = 0; step < 60; ++step) {
+        synthesis::simulationStep(still, sa, sb, step);
+        std::swap(sa, sb);
+    }
+    bool stillZero = true;
+    for (std::size_t i = 0; i < sa.height.size(); ++i)
+        stillZero = stillZero && sa.height[i] == 0.0f && sa.sediment[i] == 0.0f;
+    CHECK(stillZero);
+
+    // Disabled v11 erosion matches v10 behavior (no height/sediment) and differs from enabled render.
+    seed::Seed disabled = erosionSeed;
+    disabled.water.erosion.enabled = false;
+    const auto disabledScene = synthesis::compileScene(disabled, 64, 36, 0.0f, false);
+    CHECK(synthesis::makeUniforms(disabled, disabledScene, 64, 36, 1).shallowB[3] == 0.0f);
+    synthesis::ShallowState da = synthesis::shallowInitialState(disabled);
+    synthesis::ShallowState db = da;
+    for (int step = 0; step < 20; ++step) {
+        synthesis::simulationStep(disabled, da, db, step);
+        std::swap(da, db);
+    }
+    bool disabledZero = true;
+    for (std::size_t i = 0; i < da.height.size(); ++i)
+        disabledZero = disabledZero && da.height[i] == 0.0f && da.sediment[i] == 0.0f;
+    CHECK(disabledZero);
+
+    runtime::RenderOptions options;
+    options.width = 64;
+    options.height = 36;
+    options.threads = 1;
+    options.samples = 1;
+    options.time = 2.0f;
+    const auto enabledImage = runtime::renderCpu(erosionSeed, options);
+    const auto disabledImage = runtime::renderCpu(disabled, options);
+    CHECK(enabledImage.image.rgba != disabledImage.image.rgba);
+    CHECK(enabledImage.image.rgba == runtime::renderCpu(erosionSeed, options).image.rgba);
+}
+
 } // namespace
 
 int main() {
@@ -913,6 +1004,7 @@ int main() {
     testWorldOps();
     testGeometry();
     testNextSlice3();
+    testErosion();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

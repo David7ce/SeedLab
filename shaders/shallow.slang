@@ -6,7 +6,8 @@ struct ShallowParams
     float4 b; // gravity, damping, boundary (0 periodic / 1 closed), reserved
     float4 c; // wind x, wind z, wind gust, wind period
     float4 d; // electric x, electric z, water wind coupling, water electric coupling
-    float4 e; // center x, center z, object count, reserved
+    float4 e; // center x, center z, object count, rain rate
+    float4 f; // v11 erosion: capacity, erode rate, deposit rate, max delta (capacity 0 = disabled)
 };
 
 struct SimCell
@@ -15,6 +16,10 @@ struct SimCell
     float u;
     float v;
     float pad;
+    float height;
+    float sediment;
+    float pad1;
+    float pad2;
 };
 
 struct SimObject
@@ -152,10 +157,38 @@ void simulate(uint3 tid : SV_DispatchThreadID)
         }
     }
 
+    float hgt = cell.height;
+    float sed = cell.sediment;
+    if (P.f.x > 0.0 && P.f.w > 0.0 && (P.f.y > 0.0 || P.f.z > 0.0))
+    {
+        float waterDepth = max(P.a.w + etaNew, 0.0);
+        float speed = sqrt(u * u + v * v);
+        float cap = P.f.x * speed * waterDepth;
+        if (sed < cap)
+        {
+            float e = (cap - sed) * P.f.y * dt;
+            e = min(e, max(0.0, hgt + P.f.w));
+            hgt -= e;
+            sed += e;
+        }
+        else
+        {
+            float d = (sed - cap) * P.f.z * dt;
+            d = min(d, sed);
+            d = min(d, max(0.0, P.f.w - hgt));
+            hgt += d;
+            sed -= d;
+        }
+    }
+
     SimCell outCell;
     outCell.eta = etaNew;
     outCell.u = u;
     outCell.v = v;
     outCell.pad = 0.0;
+    outCell.height = hgt;
+    outCell.sediment = sed;
+    outCell.pad1 = 0.0;
+    outCell.pad2 = 0.0;
     outputState[c] = outCell;
 }

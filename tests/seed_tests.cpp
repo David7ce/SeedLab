@@ -76,8 +76,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 10);
-    CHECK(seed::LEGACY_VERSION == 9);
+    CHECK(seed::VERSION == 11);
+    CHECK(seed::LEGACY_VERSION == 10);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -113,7 +113,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":11"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":12"));
         expectInvalid("version", text, "version");
     }
     {
@@ -256,7 +256,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":12"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -318,7 +318,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":12"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -505,7 +505,7 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":12"));
             expectInvalid("v10-unsupported", text, "version");
         }
     }
@@ -571,7 +571,7 @@ int main() {
         }
         {
             std::string text = worldCanonical;
-            CHECK(replaceOnce(text, "\"version\":8", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":12"));
             expectInvalid("world-v10", text, "version");
         }
     }
@@ -638,7 +638,7 @@ int main() {
         }
         {
             std::string text = geometryCanonical;
-            CHECK(replaceOnce(text, "\"version\":9", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":12"));
             expectInvalid("geometry-v10", text, "version");
         }
     }
@@ -651,7 +651,7 @@ int main() {
     if (volcano.ok()) {
         const seed::Seed& w = *volcano.seed;
         CHECK(w.version == 10);
-        CHECK(w.version == seed::VERSION);
+        CHECK(w.version == seed::LEGACY_VERSION);
         CHECK(w.world.operations.size() == 10);
         CHECK(w.world.geometry.empty());
         const std::string volcanoId = seed::seedId(w);
@@ -705,8 +705,55 @@ int main() {
         }
         {
             std::string text = volcanoCanonical;
-            CHECK(replaceOnce(text, "\"version\":10", "\"version\":11"));
+            CHECK(replaceOnce(text, "\"version\":10", "\"version\":12"));
             expectInvalid("volcano-v11", text, "version");
+        }
+    }
+
+    // Version 11: shallow-water-driven hydraulic erosion/deposition.
+    const std::filesystem::path erosionPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "erosion.seed.json";
+    const seed::LoadResult erosion = seed::loadSeedFile(erosionPath);
+    CHECK(erosion.ok());
+    if (erosion.ok()) {
+        const seed::Seed& w = *erosion.seed;
+        CHECK(w.version == 11);
+        CHECK(w.version == seed::VERSION);
+        CHECK(w.water.model == "shallow");
+        CHECK(w.water.erosion.enabled);
+        const std::string erosionId = seed::seedId(w);
+        CHECK(isHex64(erosionId));
+        const std::string erosionCanonical = seed::canonicalJson(w);
+        CHECK(erosionCanonical.find("\"erosion\":{\"enabled\":true") != std::string::npos);
+        CHECK(erosionCanonical.find("\"capacity\":") != std::string::npos);
+        const seed::LoadResult trip = seed::loadSeedString(erosionCanonical);
+        CHECK(trip.ok());
+        if (trip.ok())
+            CHECK(seed::seedId(*trip.seed) == erosionId);
+        {
+            std::string text = erosionCanonical;
+            CHECK(replaceOnce(text, "\"version\":11", "\"version\":10"));
+            expectInvalid("v10-erosion", text, "unknown field");
+        }
+        {
+            std::string text = erosionCanonical;
+            CHECK(replaceOnce(text, "\"capacity\":0.08", "\"capacity\":-1"));
+            expectInvalid("erosion-capacity", text, "capacity");
+        }
+        {
+            std::string text = erosionCanonical;
+            CHECK(replaceOnce(text, "\"max_delta\":3", "\"max_delta\":25"));
+            expectInvalid("erosion-max-delta", text, "max_delta");
+        }
+        {
+            std::string text = erosionCanonical;
+            CHECK(replaceOnce(text, "\"model\":\"shallow\"", "\"model\":\"flat\""));
+            expectInvalid("erosion-nonshallow", text, "requires water.model");
+        }
+        {
+            // v10 volcano seed (no water.erosion) canonical form must not gain the v11 section.
+            if (volcano.ok())
+                CHECK(seed::canonicalJson(*volcano.seed).find("erosion") == std::string::npos);
         }
     }
 

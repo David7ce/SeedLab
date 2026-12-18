@@ -1,10 +1,15 @@
-# Seed Format v10 (`seedlab.seed`)
+# Seed Format v11 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 10 is a strict, human-inspectable JSON
+A seed describes a computational process, not the resulting image. Version 11 is a strict, human-inspectable JSON
 document for the `landscape` domain. Relative to v9 it extends `world.operations` with four slice-3 operations:
 `terrain.cave` (local 3D ellipsoid cavity carved through the terrain heightfield), `flora.forest` (procedural
 forest canopy albedo material), `material.lava` (emissive animated lava disk) and `weather.eruption` (analytic
 smoke/glow plume). Legacy v1–v9 seeds keep their canonical bytes/ids and pixels bit-identically.
+
+Version 11 adds the required `water.erosion` block (`enabled`, `capacity`, `erode_rate`, `deposit_rate`,
+`max_delta`): stylized hydraulic erosion/deposition driven by the shallow-water velocity field on the same grid
+(conserved `height+sediment`, `|height|<=max_delta`; enabled requires `water.model = "shallow"`; rejected in v1-v10).
+The checked-in v11 sample is [`seeds/erosion.seed.json`](../seeds/erosion.seed.json).
 
 Version 9 added the required `world.geometry` array (at most 12
 SDF/CSG shapes: sphere, ellipsoid, box, n-gonal prism/pyramid/polygon plate, torus, capsule, hyperboloid and
@@ -250,7 +255,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`..`10` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`11` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -396,6 +401,23 @@ Final surface colour is `mix(refracted, reflected, F)` plus the same sun specula
 `enabled=false`) use the untouched legacy `shadeWater` shader path. This is single-scatter geometric optics: no
 caustics, underwater multiple scattering or total internal reflection (the camera is always in air).
 
+### Water erosion (v11 only, required block for v11; rejected in v1-v10)
+
+| Field | Type | Range | Meaning |
+| --- | --- | --- | --- |
+| `water.erosion.enabled` | boolean | true/false | enables erosion/deposition; requires `water.model = "shallow"`; false differs from v10 only by the required no-op block |
+| `water.erosion.capacity` | float | 0..5 | target suspended sediment `cap = capacity * speed * (depth + eta)` |
+| `water.erosion.erode_rate` | float | 0..20 | relaxation rate toward capacity when `sediment < cap` (1/s) |
+| `water.erosion.deposit_rate` | float | 0..20 | relaxation rate when `sediment > cap` (1/s) |
+| `water.erosion.max_delta` | float | 0..20 | clamp on `|height|` per cell (world units) |
+
+Per shallow step and cell: `speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth`;
+if `sediment<cap`, erode `e=min((cap-sediment)*erode_rate*dt, max(0,height+max_delta))` (`height-=e, sediment+=e`);
+else deposit `d=min((sediment-cap)*deposit_rate*dt, sediment, max(0,max_delta-height))` (`height+=d, sediment-=d`).
+`height` and `sediment` are stored in the 32-byte `SimCell`; rendered terrain adds bilinearly sampled `height`
+(`erosionHeightAt`). One-way coupling: flow drives erosion, flow is not re-solved over eroded bathymetry; no
+sediment advection and no wet/dry shoreline.
+
 ### World operations (v8 only, required `world.operations` array of at most 16 ops)
 
 Ops are applied in listed order. Each entry has `"op"` plus exactly the fields listed for that op (all required;
@@ -493,7 +515,7 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1–10);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1-11);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
   versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water,
@@ -508,7 +530,9 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
   non-positive radii/sizes/heights, torus `minor_radius > major_radius`, capsule `height < 2*radius`, or
   hyperboloid `top_radius < radius`;
 - v10 slice-3 op fields missing/unknown/out of range, lava `inner_radius > radius`, forest `max_height <
-  min_height`, or v1–v9 seeds using the v10 op names/fields.
+  min_height`, or v1-v9 seeds using the v10 op names/fields;
+- v11 `water.erosion` missing/unknown/out of range, `enabled=true` with non-shallow water, or v1-v10 seeds
+  containing the `erosion` key.
 
 ### Water model and spectral ocean (v4 only)
 

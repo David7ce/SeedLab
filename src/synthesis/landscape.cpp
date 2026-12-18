@@ -106,20 +106,25 @@ float worldTerrainOffset(const seed::Seed& s, float x, float z) {
     return offset;
 }
 
-float sceneTerrainHeight(const seed::Seed& s, float x, float z) {
+float sceneTerrainHeight(const seed::Seed& s, const CompiledScene& cs, float x, float z) {
     const float base = terrainHeight(s.terrain, s.seed, x, z);
-    if (s.world.operations.empty())
-        return base;
-    return base + worldTerrainOffset(s, x, z);
+    float result = base;
+    if (!s.world.operations.empty())
+        result += worldTerrainOffset(s, x, z);
+    if (s.version >= 11 && s.water.erosion.enabled && cs.shallow && !cs.shallow->height.empty())
+        result += shallowSampleHeight(s, *cs.shallow, x, z);
+    return result;
 }
 
-Vec3 sceneTerrainNormal(const seed::Seed& s, float x, float z, float eps) {
-    if (s.world.operations.empty())
+Vec3 sceneTerrainNormal(const seed::Seed& s, const CompiledScene& cs, float x, float z, float eps) {
+    const bool worldShape = !s.world.operations.empty() ||
+                            (s.version >= 11 && s.water.erosion.enabled && cs.shallow);
+    if (!worldShape)
         return terrainNormal(s.terrain, s.seed, x, z, eps);
-    const float hL = sceneTerrainHeight(s, x - eps, z);
-    const float hR = sceneTerrainHeight(s, x + eps, z);
-    const float hD = sceneTerrainHeight(s, x, z - eps);
-    const float hU = sceneTerrainHeight(s, x, z + eps);
+    const float hL = sceneTerrainHeight(s, cs, x - eps, z);
+    const float hR = sceneTerrainHeight(s, cs, x + eps, z);
+    const float hD = sceneTerrainHeight(s, cs, x, z - eps);
+    const float hU = sceneTerrainHeight(s, cs, x, z + eps);
     return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
 }
 
@@ -275,7 +280,7 @@ float shadowVisibility(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec
         const Vec3 q = p + sunDir * dist;
         if (q.y > cs.maxHeight)
             break;
-        const float h = sceneTerrainHeight(s, q.x, q.z);
+        const float h = sceneTerrainHeight(s, cs, q.x, q.z);
         const float clearance = q.y - h;
         if (clearance < 0.0f) {
             visibility = 0.0f;
@@ -402,7 +407,7 @@ void applyNextMaterials(const seed::Seed& s, const CompiledScene& cs, Vec3& albe
 }
 
 Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
-    const Vec3 n = sceneTerrainNormal(s, p.x, p.z, NORMAL_EPSILON);
+    const Vec3 n = sceneTerrainNormal(s, cs, p.x, p.z, NORMAL_EPSILON);
     const float slope = 1.0f - n.y;
     const float variation = valueNoise(p.x * 0.12f, p.z * 0.12f, s.seed + 53u) - 0.5f;
     const float rockMix = core::smoothstep(0.18f, 0.55f, slope + 0.15f * variation);
@@ -566,7 +571,7 @@ bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec
     const float span = tEnd - tStart;
     const float maxLeap = std::max(span * 0.06f, 1e-4f);
     const Vec3 startPoint = ro + rd * tStart;
-    float lowerD = startPoint.y - sceneTerrainHeight(s, startPoint.x, startPoint.z);
+    float lowerD = startPoint.y - sceneTerrainHeight(s, cs, startPoint.x, startPoint.z);
     if (lowerD <= 0.0f) {
         tHit = tStart;
         return true;
@@ -583,14 +588,14 @@ bool intersectTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec
         if (nextT > tEnd)
             nextT = tEnd;
         const Vec3 p = ro + rd * nextT;
-        const float d = p.y - sceneTerrainHeight(s, p.x, p.z);
+        const float d = p.y - sceneTerrainHeight(s, cs, p.x, p.z);
         if (d <= 0.0f) {
             float a = t;
             float b = nextT;
             for (int j = 0; j < MARCH_REFINE_STEPS; ++j) {
                 const float m = 0.5f * (a + b);
                 const Vec3 q = ro + rd * m;
-                const float dm = q.y - sceneTerrainHeight(s, q.x, q.z);
+                const float dm = q.y - sceneTerrainHeight(s, cs, q.x, q.z);
                 if (dm > 0.0f)
                     a = m;
                 else
@@ -728,7 +733,7 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
     u.shallowB[0] = s.water.shallow.depth;
     u.shallowB[1] = s.water.shallow.damping;
     u.shallowB[2] = shallowIsPeriodic(s.water.shallow) ? 0.0f : 1.0f;
-    u.shallowB[3] = 0.0f;
+    u.shallowB[3] = (s.version >= 11 && s.water.erosion.enabled) ? 1.0f : 0.0f;
     u.misc[0] = static_cast<float>(width);
     u.misc[1] = static_cast<float>(height);
     u.misc[2] = static_cast<float>(s.execution.maxSteps);
@@ -860,9 +865,20 @@ Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, 
     return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
 }
 
-float terrainHeight(const seed::Seed& s, float x, float z) { return sceneTerrainHeight(s, x, z); }
+float terrainHeight(const seed::Seed& s, float x, float z) {
+    const float base = terrainHeight(s.terrain, s.seed, x, z);
+    return s.world.operations.empty() ? base : base + worldTerrainOffset(s, x, z);
+}
 
-Vec3 terrainNormal(const seed::Seed& s, float x, float z, float eps) { return sceneTerrainNormal(s, x, z, eps); }
+Vec3 terrainNormal(const seed::Seed& s, float x, float z, float eps) {
+    if (s.world.operations.empty())
+        return terrainNormal(s.terrain, s.seed, x, z, eps);
+    const float hL = terrainHeight(s, x - eps, z);
+    const float hR = terrainHeight(s, x + eps, z);
+    const float hD = terrainHeight(s, x, z - eps);
+    const float hU = terrainHeight(s, x, z + eps);
+    return core::normalize(Vec3{hL - hR, 2.0f * eps, hD - hU});
+}
 
 Vec3 skyColor(const seed::Seed& s, const CompiledScene& scene, Vec3 direction) {
     const auto& a = s.atmosphere;
@@ -1196,7 +1212,7 @@ void resolveCaveHit(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 
         if (!caveExitAt(s, ro, rd, tHit, tOut, nOut))
             break;
         const Vec3 q = ro + rd * tOut;
-        if (q.y <= sceneTerrainHeight(s, q.x, q.z)) {
+        if (q.y <= sceneTerrainHeight(s, cs, q.x, q.z)) {
             tHit = tOut;
             caveWall = true;
             caveNormal = nOut;

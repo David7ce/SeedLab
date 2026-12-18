@@ -23,6 +23,10 @@ struct SimCell
     float u;
     float v;
     float pad;
+    float height;
+    float sediment;
+    float pad1;
+    float pad2;
 };
 
 [[vk::binding(0)]] ConstantBuffer<ObjectParams> P;

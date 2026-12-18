@@ -18,7 +18,7 @@ public struct Globals
     public float4 waterA;     // water model (0 flat/1 spectral/2 shallow), wave count, amplitude, wavelength min
     public float4 waterB;     // wavelength max, wind direction deg, spread deg, depth
     public float4 shallowA;   // grid, domain_size, center_x, center_z
-    public float4 shallowB;   // depth, damping, boundary (0 periodic/1 closed), reserved
+    public float4 shallowB;   // depth, damping, boundary (0 periodic/1 closed), v11 erosion render flag
     public float4 misc;       // width, height, max steps, shadow steps
     public uint4 info;        // seed, octaves, AA samples, ecosystem id
     public float4 opticsA;    // v7 optics enabled (0/1), absorption.r, absorption.g, absorption.b
@@ -73,6 +73,10 @@ public struct SimCell
     public float u;
     public float v;
     public float pad;
+    public float height;   // v11 erosion terrain height delta
+    public float sediment; // v11 suspended sediment equivalent height
+    public float pad1;
+    public float pad2;
 };
 
 [[vk::binding(0)]] public ConstantBuffer<Globals> G;

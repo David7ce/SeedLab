@@ -26,12 +26,13 @@ rather than rewriting it into a larger framework.
    enforces the size). Change both together and update `makeUniforms`. `camFwd.w` carries simulation time,
    `cloudsA/cloudsB` carry cloud + water-speed params (`cloudsB.w` is the v6 object count; reserved 0 for legacy
    seeds), `waterA/waterB` carry water model id/wave count/spectral params, `shallowA/shallowB` carry shallow
-   grid/domain/center/depth/damping/boundary, `info.z` = AA samples, `info.w` = resolved ecosystem id,
+   grid/domain/center/depth/damping/boundary (v11 `shallowB.w` = erosion render flag), `info.z` = AA samples, `info.w` = resolved ecosystem id,
    `opticsA` = v7 optics enabled + absorption RGB, `opticsB` = v7 ior + fresnel F0, `worldA` = v8 op count,
    cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity; `worldB` = v8 precipitation
    rate, slant, fall speed, reserved; `geomA` = v9 geometry count + bounds center xyz; `geomB` = v9 bounds
    radius + reserved. Binding 2 is a 512-byte storage buffer of `Wave` records (16 × 32 B);
-   binding 3 is the current 16-byte-per-cell `SimCell` shallow-water state buffer (grid² cells); binding 4 is the
+   binding 3 is the current 32-byte-per-cell `SimCell` shallow-water/erosion state buffer (grid² cells: eta, u, v, pad,
+   height, sediment, pad1, pad2; v11 height/sediment zero for legacy); binding 4 is the
    current 48-byte `SimObject` buffer (up to 8 objects; zeroed dummy for non-v6 seeds); binding 5 is the 16 × 48 B
    `WorldOp` buffer used only by the `SEEDLAB_WORLD` shader variant; binding 6 is the 12 × 64 B `GeomShape` buffer
    used only by the `SEEDLAB_GEOMETRY` shader variant.
@@ -67,7 +68,7 @@ rather than rewriting it into a larger framework.
    If you change an operation, change both and keep `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`,
    `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`, `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`,
    `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry` and `backend-cpu-gpu-volcano` passing (currently MAE
-   ~0.029–0.033/255 for sampling/currents/optics/world/geometry/volcano, ~0.029/255 for shallow at t=1 s / 30
+   ~0.029–0.033/255 for sampling/currents/optics/world/geometry/volcano/erosion, ~0.029/255 for shallow at t=1 s / 30
    steps; threshold in `tests/backend_check.cpp` is MAE ≤ 3/255, PSNR ≥ 28 dB). Do not loosen thresholds to hide
    divergence. With clouds disabled or `time = 0`, and for flat-water seeds, legacy v1–v9 pixels must stay
    bit-identical (verified hashes: landscape `3f38e410…`, coast `ef54fe15…`, swell `ab686d20…`, shallow
@@ -99,7 +100,7 @@ rather than rewriting it into a larger framework.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 10`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 11`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
@@ -114,8 +115,9 @@ rather than rewriting it into a larger framework.
    with `combine` union/subtract/intersect, center and kind-specific fields; first shape must be union; rejected
    in v1–v8); v10 adds world op kinds 7..10: `terrain.cave`, `flora.forest`, `material.lava`,
    `weather.eruption` (strict
-   per-op fields; rejected in v1–v9). Legacy v1 loads with `samples = 1`; legacy v1–v9 load with defaults/empty
-   lists and canonical v1–v9 omit newer sections so old ids survive. Old-version seeds containing newer fields are
+   per-op fields; rejected in v1–v9); v11 adds required `water.erosion` object (`enabled`, `capacity`,
+   `erode_rate`, `deposit_rate`, `max_delta`, enabled requires shallow water; rejected in v1–v10). Legacy v1 loads with `samples = 1`; legacy v1–v10 load with defaults/empty
+   lists and canonical v1–v10 omit newer sections so old ids survive. Old-version seeds containing newer fields are
    rejected. Any incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not
    silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
@@ -190,7 +192,7 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
 `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
-`backend-cpu-gpu-volcano`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+`backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
 Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
 equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
 `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/
@@ -203,7 +205,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), candidate generation |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), shallow-water/erosion solver, candidate generation |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |

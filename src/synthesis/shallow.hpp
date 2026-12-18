@@ -27,6 +27,8 @@ struct ShallowState {
     std::vector<float> eta; // surface elevation perturbation from water.level (cell centers)
     std::vector<float> u;   // velocity on x-faces (between i and i+1)
     std::vector<float> v;   // velocity on z-faces (between j and j+1)
+    std::vector<float> height;   // v11 erosion terrain height delta (world units, cell centers)
+    std::vector<float> sediment; // v11 suspended sediment equivalent height (world units, cell centers)
     std::vector<ObjectState> objects;
 };
 
@@ -43,6 +45,8 @@ void simulationStep(const seed::Seed& seed, const ShallowState& in, ShallowState
 
 // Bilinear sample of elevation perturbation at world (x, z); outside closed domains returns 0.
 [[nodiscard]] float shallowSampleEta(const seed::Seed& seed, const ShallowState& state, float x, float z);
+// Bilinear sample of the v11 erosion height delta at world (x, z); outside closed domains returns 0.
+[[nodiscard]] float shallowSampleHeight(const seed::Seed& seed, const ShallowState& state, float x, float z);
 [[nodiscard]] double shallowMassSum(const ShallowState& state);
 [[nodiscard]] double shallowEnergy(const ShallowState& state, const seed::ShallowWaterParams& params);
 

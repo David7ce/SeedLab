@@ -16,8 +16,8 @@ inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
 inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
 inline constexpr std::uint32_t MAX_GEOMETRY = 12;
-inline constexpr int VERSION = 10;
-inline constexpr int LEGACY_VERSION = 9;
+inline constexpr int VERSION = 11;
+inline constexpr int LEGACY_VERSION = 10;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -115,6 +115,16 @@ struct WaterOpticsParams {
     float fresnel = 0.02f;                      // F0 reflectance at normal incidence
 };
 
+// v11: stylized hydraulic erosion/deposition driven by the shallow-water velocity field on the same grid
+// (height/sediment fields stored per cell; conserved mass height+sediment; no sediment advection yet).
+struct ErosionParams {
+    bool enabled = false;
+    float capacity = 0.05f;      // target suspended sediment per unit speed*depth (world height units)
+    float erodeRate = 1.0f;      // relaxation rate toward capacity when under capacity (1/s)
+    float depositRate = 0.5f;    // relaxation rate when over capacity (1/s)
+    float maxDelta = 3.0f;       // |terrain height delta| clamp per cell (world units)
+};
+
 struct WaterParams {
     bool enabled = true;
     float level = 0.0f;
@@ -122,6 +132,7 @@ struct WaterParams {
     SpectralWaterParams spectral;
     ShallowWaterParams shallow;
     WaterOpticsParams optics;
+    ErosionParams erosion;
 };
 
 // v3: temporal evolution and camera drift (used by video/preview; static renders use time 0).

@@ -30,9 +30,10 @@ int cellIndex(int x, int y, int n, bool periodic) {
     return wrapIndex(y, n, periodic) * n + wrapIndex(x, n, periodic);
 }
 
-float sampleEtaGrid(const seed::ShallowWaterParams& params, const ShallowState& state, float x, float z) {
+float sampleGridField(const seed::ShallowWaterParams& params, const ShallowState& state,
+                      const std::vector<float>& field, float x, float z) {
     const int n = static_cast<int>(state.grid);
-    if (n <= 0)
+    if (n <= 0 || field.empty())
         return 0.0f;
     const float domain = params.domainSize;
     const float half = domain * 0.5f;
@@ -55,11 +56,15 @@ float sampleEtaGrid(const seed::ShallowWaterParams& params, const ShallowState& 
     const int iB = wrapIndex(i0 + 1, n, periodic);
     const int jA = wrapIndex(j0, n, periodic);
     const int jB = wrapIndex(j0 + 1, n, periodic);
-    const float e00 = state.eta[static_cast<std::size_t>(jA) * n + iA];
-    const float e10 = state.eta[static_cast<std::size_t>(jA) * n + iB];
-    const float e01 = state.eta[static_cast<std::size_t>(jB) * n + iA];
-    const float e11 = state.eta[static_cast<std::size_t>(jB) * n + iB];
+    const float e00 = field[static_cast<std::size_t>(jA) * n + iA];
+    const float e10 = field[static_cast<std::size_t>(jA) * n + iB];
+    const float e01 = field[static_cast<std::size_t>(jB) * n + iA];
+    const float e11 = field[static_cast<std::size_t>(jB) * n + iB];
     return core::mix(core::mix(e00, e10, fx), core::mix(e01, e11, fx), fz);
+}
+
+float sampleEtaGrid(const seed::ShallowWaterParams& params, const ShallowState& state, float x, float z) {
+    return sampleGridField(params, state, state.eta, x, z);
 }
 
 // Non-uniform wind stress: an integer 2D mode over the domain is seamless for periodic boundaries,
@@ -119,7 +124,8 @@ void updateObjects(const seed::Seed& seed, const ShallowState& in, ShallowState&
 }
 
 void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, ShallowState& out, float gravity,
-              const seed::FieldParams* fields, float time, float rainRate = 0.0f) {
+              const seed::FieldParams* fields, float time, float rainRate = 0.0f,
+              const seed::ErosionParams* erosion = nullptr) {
     const int n = static_cast<int>(in.grid);
     if (n <= 0)
         return;
@@ -127,6 +133,10 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
     out.eta.resize(in.eta.size());
     out.u.resize(in.u.size());
     out.v.resize(in.v.size());
+    out.height.resize(in.eta.size());
+    out.sediment.resize(in.eta.size());
+    const bool erosionActive = erosion && erosion->enabled && erosion->capacity > 0.0f &&
+                               erosion->maxDelta > 0.0f && (erosion->erodeRate > 0.0f || erosion->depositRate > 0.0f);
     const bool periodic = shallowIsPeriodic(params);
     const float dx = params.domainSize / static_cast<float>(n);
     const float dt = params.dt;
@@ -213,6 +223,27 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
             out.eta[static_cast<std::size_t>(c)] = etaNew;
             out.u[static_cast<std::size_t>(c)] = u;
             out.v[static_cast<std::size_t>(c)] = v;
+            float hgt = in.height.empty() ? 0.0f : in.height[static_cast<std::size_t>(c)];
+            float sed = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(c)];
+            if (erosionActive) {
+                const float waterDepth = std::max(depth + etaNew, 0.0f);
+                const float speed = std::sqrt(u * u + v * v);
+                const float cap = erosion->capacity * speed * waterDepth;
+                if (sed < cap) {
+                    float e = (cap - sed) * erosion->erodeRate * dt;
+                    e = std::min(e, std::max(0.0f, hgt + erosion->maxDelta));
+                    hgt -= e;
+                    sed += e;
+                } else {
+                    float d = (sed - cap) * erosion->depositRate * dt;
+                    d = std::min(d, sed);
+                    d = std::min(d, std::max(0.0f, erosion->maxDelta - hgt));
+                    hgt += d;
+                    sed -= d;
+                }
+            }
+            out.height[static_cast<std::size_t>(c)] = hgt;
+            out.sediment[static_cast<std::size_t>(c)] = sed;
         }
     }
 }
@@ -255,6 +286,8 @@ ShallowState shallowInitialState(const seed::Seed& seed) {
     state.eta.assign(static_cast<std::size_t>(n) * n, 0.0f);
     state.u.assign(static_cast<std::size_t>(n) * n, 0.0f);
     state.v.assign(static_cast<std::size_t>(n) * n, 0.0f);
+    state.height.assign(static_cast<std::size_t>(n) * n, 0.0f);
+    state.sediment.assign(static_cast<std::size_t>(n) * n, 0.0f);
     if (params.initialAmplitude != 0.0f) {
         for (int j = 0; j < n; ++j) {
             const float z = (static_cast<float>(j) + 0.5f) * dx - half;
@@ -302,8 +335,9 @@ void simulationStep(const seed::Seed& seed, const ShallowState& in, ShallowState
         if (const seed::WorldOp* precip = seed::lastOperation(seed, seed::WorldOpKind::WeatherPrecipitation))
             rainRate = precip->rate;
     }
+    const seed::ErosionParams* erosion = seed.version >= 11 ? &seed.water.erosion : nullptr;
     gridStep(params, in, out, unified ? seed.fields.gravity : 9.81f, unified ? &seed.fields : nullptr, stepTime,
-             rainRate);
+             rainRate, erosion);
 }
 
 long long shallowTargetSteps(const seed::ShallowWaterParams& params, float time) {
@@ -326,6 +360,10 @@ std::shared_ptr<const ShallowState> shallowStateAt(const seed::Seed& seed, float
 
 float shallowSampleEta(const seed::Seed& seed, const ShallowState& state, float x, float z) {
     return sampleEtaGrid(seed.water.shallow, state, x, z);
+}
+
+float shallowSampleHeight(const seed::Seed& seed, const ShallowState& state, float x, float z) {
+    return sampleGridField(seed.water.shallow, state, state.height, x, z);
 }
 
 double shallowMassSum(const ShallowState& state) {

@@ -138,6 +138,10 @@ void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emis
 }
 #endif
 
+#if SEEDLAB_NEXT
+float erosionHeightAt(float x, float z);
+#endif
+
 float terrainHeight(float x, float z)
 {
     float amp = G.terrainA.x;
@@ -173,7 +177,12 @@ float terrainHeight(float x, float z)
         v = v * lac - 9.1;
         a *= gain;
     }
-    return (sum / amplitudeSum - 0.35) * amp + worldTerrainOffset(x, z);
+    float height = (sum / amplitudeSum - 0.35) * amp + worldTerrainOffset(x, z);
+#if SEEDLAB_NEXT
+    if (G.shallowB.w > 0.5)
+        height += erosionHeightAt(x, z);
+#endif
+    return height;
 }
 #else
 float terrainHeight(float x, float z)
@@ -539,6 +548,45 @@ float shallowEtaAt(float x, float z)
 }
 
 float shallowSurfaceHeight(float x, float z) { return G.terrainB.z + shallowEtaAt(x, z); }
+
+#if SEEDLAB_NEXT
+// v11 bilinear erosion height delta; same grid wrapping as shallowEtaAt, reads SimCell.height.
+float erosionHeightAt(float x, float z)
+{
+    if (G.shallowB.w <= 0.5)
+        return 0.0;
+    int n = int(G.shallowA.x + 0.5);
+    if (n <= 0)
+        return 0.0;
+    float domain = G.shallowA.y;
+    float halfDomain = domain * 0.5;
+    float cx = G.shallowA.z;
+    float cz = G.shallowA.w;
+    if (G.shallowB.z > 0.5)
+    {
+        if (x < cx - halfDomain || x > cx + halfDomain || z < cz - halfDomain || z > cz + halfDomain)
+            return 0.0;
+    }
+    float invDx = float(n) / domain;
+    float gx = (x - (cx - halfDomain)) * invDx - 0.5;
+    float gz = (z - (cz - halfDomain)) * invDx - 0.5;
+    float fx0 = floor(gx);
+    float fz0 = floor(gz);
+    int i0 = int(fx0);
+    int j0 = int(fz0);
+    float fx = gx - fx0;
+    float fz = gz - fz0;
+    int iA = shallowWrap(i0, n);
+    int iB = shallowWrap(i0 + 1, n);
+    int jA = shallowWrap(j0, n);
+    int jB = shallowWrap(j0 + 1, n);
+    float e00 = simState[jA * n + iA].height;
+    float e10 = simState[jA * n + iB].height;
+    float e01 = simState[jB * n + iA].height;
+    float e11 = simState[jB * n + iB].height;
+    return lerp(lerp(e00, e10, fx), lerp(e01, e11, fx), fz);
+}
+#endif
 
 // Returns (height, gradient x, gradient z), mirroring synthesis::shallowWaterSample.
 float3 shallowWaterSample(float x, float z)

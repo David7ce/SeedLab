@@ -471,6 +471,21 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   same run. With 5 frames on a desktop GPU, run-to-run variation is visible; use larger `--frames` for decisions.
   Raw metrics and the Pareto set are preserved so the score-based choice can be revisited.
 
+### Erosion v11 seed - shallow-driven hydraulic erosion, 1280x720, 2 AA samples
+
+Seed: `seeds/erosion.seed.json` (v11, seed id `b76adebe7cef1da36a250dae58be83d98c27d3465a7f344d41cb396eed9ccc76`)
+extends the v8 world seed with `water.erosion` enabled (`capacity=0.08`, `erode_rate=1.5`, `deposit_rate=0.6`,
+`max_delta=3.0`). Rendered t=3 s still hash: `5809e7b156299033794e12a14de6e5fc4149acb4855c41e60e3891277e308ec8`.
+- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0314/255**, RMSE 0.1773/255,
+  PSNR **63.16 dB**, GPU deterministic.
+- Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **37.91 ms**, GPU mean **37.67 ms**, **24.31 MPix/s**,
+  process VRAM 12.5 MiB; NVML energy **139.7 W mean**, **5.30 J/frame** (includes idle/desktop draw; GPU thermal
+  state varied across runs). `SimCell` buffers doubled to 32 B/cell (128x128 = 0.5 MiB per ping-pong state).
+- Invariants in `synthesis-tests`: initial height/sediment zero, bounded by `max_delta`, non-negative sediment,
+  `Σ(height+sediment)` conserved, flat still water stays zero, disabled erosion is a no-op, enabled changes the rendered
+  image, CPU render deterministic; `seed-tests`: v11 round-trip/id, range checks, non-shallow rejection, v10 rejects
+  `erosion`. All nine legacy/v10 t=3 hashes rechecked unchanged.
+
 ### Bit-exact optimisation pass (2026-12-18) - A/B alternating runs
 
 Changes (all bit-identical: every legacy/v9/v10 t=3 hash above rechecked unchanged): (a) `valueNoise` computes the

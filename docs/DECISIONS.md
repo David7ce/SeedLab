@@ -660,6 +660,30 @@ require a new behavior/algorithm (new seed version or new shader variant): fewer
 heightfield samples, or gating costly features so unused code does not execute. Benchmark methodology now alternates
 baselines in one session because GPU clock/thermal drift is larger than these deltas.
 
+### D27. v11 shallow-driven hydraulic erosion (2026-12-18)
+
+**Context.** Rain/rivers were decorative/uniform shallow sources; terrain did not respond to water. Prior-art review
+(docs/RESEARCH.md) pointed to `UnityTerrainErosionGPU` (MIT) and `SimpleHydrology` (README MIT) for velocity-driven
+erosion and stream/pool maps, but a full coupled shallow-water + terrain re-solve would be large, fragile and hard to
+keep CPU/GPU parity/determinism.
+
+**Decision.** Add a minimal, deterministic, one-way erosion vertical slice in seed v11: `water.erosion`
+(required block, shallow-only) uploaded into `shallow.slang` params `f`; `SimCell` grows to 32 bytes carrying
+`height` and `sediment`; per step the shallow velocity/depth drives stream-power target capacity
+`cap=capacity*speed*max(depth+eta,0)` with erode/deposit relaxation, `|height|<=max_delta`, conserving
+`height+sediment`. Rendered terrain adds bilinearly sampled erosion height (`erosionHeightAt` in the next shader,
+`shallowSampleHeight` in CPU). Legacy/v1-v10 seeds upload zero erosion params and keep zero fields, preserving all
+verified hashes. `objects.slang` was updated to the same 32-byte `SimCell` layout.
+
+**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `5809e7b1...`; `backend-cpu-gpu-erosion`
+MAE 0.0314/255, PSNR 63.16 dB; benchmark 37.91 ms wall / 37.67 ms GPU, 5.30 J/frame (139.7 W mean, NVML);
+128x128 SimCell ping-pong 2x0.5 MiB. 16/16 CTest pass on Windows (15 + new erosion parity).
+
+**Consequences / limitations.** It is a stylized one-way coupling: flow drives erosion/deposition and rendered
+terrain, but the shallow solver does not re-solve over eroded bathymetry, sediment does not advect between cells,
+there is no wet/dry shoreline or slope-limited talus/thermal erosion. Next natural steps: sediment advection /
+stream-power slope term, flow over eroded grid, and river/lake pooling maps inspired by SimpleHydrology.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

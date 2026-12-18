@@ -291,7 +291,10 @@ LoadResult loadSeedString(std::string_view text) {
     if (const Json::Object* water = nullptr; (readObject(root, "water", "", result.errors, water), water)) {
         if (s.version >= 4) {
             const bool allowShallow = s.version >= 5;
-            if (s.version >= 7)
+            if (s.version >= 11)
+                checkKeys(*water, {"enabled", "level", "model", "spectral", "shallow", "optics", "erosion"},
+                          "water", result.errors);
+            else if (s.version >= 7)
                 checkKeys(*water, {"enabled", "level", "model", "spectral", "shallow", "optics"}, "water",
                           result.errors);
             else if (allowShallow)
@@ -348,6 +351,21 @@ LoadResult loadSeedString(std::string_view text) {
                     readNumber(*optics, "ior", "water.optics", result.errors, s.water.optics.ior);
                     readNumber(*optics, "fresnel", "water.optics", result.errors, s.water.optics.fresnel);
                 }
+            }
+            if (s.version >= 11) {
+                if (const Json::Object* erosion = nullptr;
+                    (readObject(*water, "erosion", "water", result.errors, erosion), erosion)) {
+                    checkKeys(*erosion, {"enabled", "capacity", "erode_rate", "deposit_rate", "max_delta"},
+                              "water.erosion", result.errors);
+                    readBool(*erosion, "enabled", "water.erosion", result.errors, s.water.erosion.enabled);
+                    readNumber(*erosion, "capacity", "water.erosion", result.errors, s.water.erosion.capacity);
+                    readNumber(*erosion, "erode_rate", "water.erosion", result.errors, s.water.erosion.erodeRate);
+                    readNumber(*erosion, "deposit_rate", "water.erosion", result.errors,
+                               s.water.erosion.depositRate);
+                    readNumber(*erosion, "max_delta", "water.erosion", result.errors, s.water.erosion.maxDelta);
+                }
+                if (s.water.erosion.enabled && s.water.model != "shallow")
+                    result.errors.push_back("'water.erosion.enabled' requires water.model 'shallow'");
             }
         } else {
             checkKeys(*water, {"enabled", "level"}, "water", result.errors);
@@ -808,6 +826,14 @@ ValidationResult validateSeed(const Seed& s) {
         checkRange(spectral.depth, "water.spectral.depth", 0.5f, 500.0f, errors);
     }
 
+    if (s.version >= 11) {
+        const auto& erosion = s.water.erosion;
+        checkRange(erosion.capacity, "water.erosion.capacity", 0.0f, 5.0f, errors);
+        checkRange(erosion.erodeRate, "water.erosion.erode_rate", 0.0f, 20.0f, errors);
+        checkRange(erosion.depositRate, "water.erosion.deposit_rate", 0.0f, 20.0f, errors);
+        checkRange(erosion.maxDelta, "water.erosion.max_delta", 0.0f, 20.0f, errors);
+    }
+
     if (s.version >= 5 && s.water.model == "shallow") {
         const auto& shallow = s.water.shallow;
         checkRangeU(shallow.grid, "water.shallow.grid", 16, 256, errors);
@@ -1078,6 +1104,14 @@ std::string canonicalJson(const Seed& s) {
                    ",\"absorption\":" + vec3Json(optics.absorption) +
                    ",\"ior\":" + core::formatFloat(optics.ior) +
                    ",\"fresnel\":" + core::formatFloat(optics.fresnel) + "}";
+        }
+        if (s.version >= 11) {
+            const auto& erosion = s.water.erosion;
+            out += ",\"erosion\":{\"enabled\":" + std::string(erosion.enabled ? "true" : "false") +
+                   ",\"capacity\":" + core::formatFloat(erosion.capacity) +
+                   ",\"erode_rate\":" + core::formatFloat(erosion.erodeRate) +
+                   ",\"deposit_rate\":" + core::formatFloat(erosion.depositRate) +
+                   ",\"max_delta\":" + core::formatFloat(erosion.maxDelta) + "}";
         }
         out += "}";
     } else {

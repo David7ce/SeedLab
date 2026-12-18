@@ -18,9 +18,10 @@ struct ShallowGpuParams {
     float b[4]; // gravity, damping, boundary (0 periodic / 1 closed), reserved
     float c[4]; // wind x, wind z, wind gust, wind period
     float d[4]; // electric x, electric z, water wind coupling, water electric coupling
-    float e[4]; // center x, center z, object count, reserved
+    float e[4]; // center x, center z, object count, rain rate
+    float f[4]; // v11 erosion: capacity, erodeRate, depositRate, maxDelta
 };
-static_assert(sizeof(ShallowGpuParams) == 80);
+static_assert(sizeof(ShallowGpuParams) == 96);
 
 struct ObjectGpuParams {
     float p0[4]; // dt, gravity, water level, object count
@@ -64,7 +65,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     waveBuffer_ = device_->buffer(512, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    dummyState_ = device_->buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    dummyState_ = device_->buffer(32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     dummyObjects_ = device_->buffer(OBJECT_BUFFER_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -79,7 +80,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     for (Buffer& objects : objectState_)
         objects = device_->buffer(OBJECT_BUFFER_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    std::memset(dummyState_.mapped, 0, 16);
+    std::memset(dummyState_.mapped, 0, 32);
     std::memset(dummyObjects_.mapped, 0, OBJECT_BUFFER_BYTES);
     std::memset(worldOpsBuffer_.mapped, 0, WORLD_OPS_BYTES);
     std::memset(geomBuffer_.mapped, 0, GEOM_BYTES);
@@ -136,7 +137,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     waveWrite.descriptorCount = 1;
     waveWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     waveWrite.pBufferInfo = &waveBufferInfo;
-    const VkDescriptorBufferInfo dummyInfo{dummyState_.handle, 0, 16};
+    const VkDescriptorBufferInfo dummyInfo{dummyState_.handle, 0, 32};
     VkWriteDescriptorSet stateWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     stateWrite.dstSet = descriptorSet_;
     stateWrite.dstBinding = 3;
@@ -289,7 +290,7 @@ void GpuRenderer::ensureSimulationBuffers(std::uint32_t grid) {
     vkDeviceWaitIdle(device_->handle);
     for (Buffer& state : simState_)
         device_->destroy(state);
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(grid) * grid * 16;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(grid) * grid * 32;
     for (Buffer& state : simState_)
         state = device_->buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -384,6 +385,12 @@ void GpuRenderer::uploadSimulationParams(const seed::Seed& seed) {
             rainRate = precip->rate;
     }
     shallow.e[3] = rainRate;
+    if (seed.version >= 11 && seed.water.erosion.enabled) {
+        shallow.f[0] = seed.water.erosion.capacity;
+        shallow.f[1] = seed.water.erosion.erodeRate;
+        shallow.f[2] = seed.water.erosion.depositRate;
+        shallow.f[3] = seed.water.erosion.maxDelta;
+    }
     std::memcpy(shallowParams_.mapped, &shallow, sizeof shallow);
 
     ObjectGpuParams objects{};
@@ -596,12 +603,16 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
         const long long target = synthesis::shallowTargetSteps(sp, time);
         if (key != simKey_ || target < simSteps_) {
             const synthesis::ShallowState initial = synthesis::shallowInitialState(seed);
-            std::vector<float> cells(static_cast<std::size_t>(simGrid) * simGrid * 4, 0.0f);
+            std::vector<float> cells(static_cast<std::size_t>(simGrid) * simGrid * 8, 0.0f);
             for (std::size_t k = 0; k < initial.eta.size(); ++k) {
-                cells[k * 4 + 0] = initial.eta[k];
-                cells[k * 4 + 1] = initial.u[k];
-                cells[k * 4 + 2] = initial.v[k];
-                cells[k * 4 + 3] = 0.0f;
+                cells[k * 8 + 0] = initial.eta[k];
+                cells[k * 8 + 1] = initial.u[k];
+                cells[k * 8 + 2] = initial.v[k];
+                cells[k * 8 + 3] = 0.0f;
+                cells[k * 8 + 4] = initial.height[k];
+                cells[k * 8 + 5] = initial.sediment[k];
+                cells[k * 8 + 6] = 0.0f;
+                cells[k * 8 + 7] = 0.0f;
             }
             std::memcpy(simState_[0].mapped, cells.data(), cells.size() * sizeof(float));
             std::vector<GpuObject> objects(seed::MAX_OBJECTS);

@@ -177,6 +177,14 @@ values.
   `mix(refracted, reflected, F)` plus the legacy sun specular. Works for flat/spectral/shallow water models.
   Legacy v1–v6 or `enabled=false` use `shadeWater` unchanged. Cost roughly doubles water-pixel cost because of
   the second terrain march and seabed shading (opt-in seed, benchmark recorded in BENCHMARKS.md).
+- **Hydraulic erosion (v11):** the shallow grid `SimCell` grew from 16 to 32 bytes (eta, u, v, pad, height,
+  sediment, pad1, pad2). `shaders/shallow.slang` and CPU `gridStep` run the same per-cell erosion/deposition block
+  using flow speed and water depth (`cap = capacity*speed*max(depth+eta,0)`), relaxing `height`/`sediment` with
+  `|height| <= max_delta` and conserving `height+sediment`. `objects.slang` reads the same 32-byte cell layout.
+  `landscape.slang` (next variant, under `SEEDLAB_NEXT`) adds bilinear `erosionHeightAt` to terrain height when
+  `shallowB.w > 0.5` (`makeUniforms` sets it for v11 enabled erosion); CPU mirrors it in `sceneTerrainHeight` via
+  `shallowSampleHeight`. Disabled/legacy seeds keep zero fields and bit-identical hashes. Coupling is one-way:
+  flow -> erosion -> rendered height; no sediment advection, wet/dry, or flow re-solve over eroded bathymetry.
 - **World operations (v8):** `world.operations` is an ordered list of up to 16 registered ops uploaded into
   binding 5 (`WorldOp` packs: a = `{type, ...}`, b = params). `GpuRenderer` loads two landscape pipelines from
   the same source: `landscape.main.spv` compiled without `SEEDLAB_WORLD` (legacy path, source kept unchanged)
