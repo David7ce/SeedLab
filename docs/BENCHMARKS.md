@@ -471,6 +471,34 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
   same run. With 5 frames on a desktop GPU, run-to-run variation is visible; use larger `--frames` for decisions.
   Raw metrics and the Pareto set are preserved so the score-based choice can be revisited.
 
+### Bit-exact optimisation pass (2026-12-18) - A/B alternating runs
+
+Changes (all bit-identical: every legacy/v9/v10 t=3 hash above rechecked unchanged): (a) `valueNoise` computes the
+hash base once and derives the four corner hashes by wrapping-uint additions; (b) shadow visibility is skipped when
+`ndl <= 0` (the direct term is already zero) in terrain/object/geometry shading on CPU and GPU; (c) world terrain/
+material Gaussian terms `exp(-d²)`/`exp(-q²)` skip the SFU `exp` when the square is ≥ 80 (contribution < 2e-35,
+far below float ulp of the height/albedo sum) on both CPU and GPU.
+
+Method: same machine/session, old commit `c68f758` binary vs new binary, alternating old/new for 4 runs per seed
+(`--warmup 10 --frames 30`, 1280x720, t=0, default AA). Because the GPU thermal/clock state drifted during the
+session, absolute times are higher than the isolated section above; only the paired old/new deltas are meaningful.
+
+| Seed | Old wall ms | New wall ms | Δ time | Old J/frame | New J/frame | Δ energy |
+| --- | --- | --- | --- | --- | --- | --- |
+| `volcano` v10 (2 AA) | 30.12 | 29.50 | -2.1% | 4.567 | 4.489 | -1.7% |
+| `geometry` v9 (2 AA) | 35.82 | 34.44 | -3.8% | 5.208 | 5.119 | -1.7% |
+| `world` v8 (2 AA) | 28.23 | 27.75 | -1.7% | 4.328 | 4.229 | -2.3% |
+| `optics` v7 (2 AA) | 17.47 | 17.42 | -0.2% | 2.619 | 2.558 | -2.3% |
+| `landscape` v2 (4 AA) | 20.73 | 20.52 | -1.0% | 2.989 | 2.977 | -0.4% |
+
+- Result is a small, real **~1–4% time / ~0–2% energy** reduction with zero pixel change, not a step change: terrain
+  fBm noise + ray marching dominate and must stay bit-exact for legacy hashes.
+- Rejected experiment: fully unrolling the 6-octave 3D noise path (world/geo/v10) caused severe register pressure:
+  `volcano`/`geometry`/`world` jumped to ~46–48 ms / 5.7–6.1 J per frame at ~120 W (stalled execution, lower power)
+  vs ~27–32 ms / 4.2–4.9 J; reverted. Lower power did **not** mean lower energy - the energy metric caught it.
+- Next energy wins require changing the algorithm/output (new seed version or new shader variant), not just inlining:
+  e.g. fewer march/refine iterations, caching heights/normals, or decoupling expensive features behind seed flags.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -480,6 +508,8 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
 | Seed format v2 with v1 compatibility | `seed-tests` | v1 seeds load at samples=1 with original canonical v1 id; v2 requires 1..16 samples; unknown fields still rejected |
 | Objective AA error metric | `aa-quality-check` (96×54 CPU vs 16-sample reference) | MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8; deterministic, monotonic |
 | Candidate generation includes `samples` | Experiment run (6 candidates) | Candidate set now mixes 1/2/4/8 samples; best by score is single-sample/no-shadow candidate-02; Pareto frontier 3 of 6 preserves higher-fidelity candidates (00, 04) |
+| Bit-exact noise/shadow/Gaussian-cutoff pass | Alternating A/B, 4 runs x 30 frames, 5 seeds | -0.2% to -3.8% wall/GPU time, -0.4% to -2.3% J/frame; all hashes unchanged |
+| Unrolled 6-octave world terrain noise | 30 frames, volcano/geometry/world | Reverted: ~46-48 ms and 5.7-6.1 J/frame at ~120 W (register spills/stalls); energy metric exposed the regression despite lower watts |
 
 ## Known measurement limitations
 

@@ -116,9 +116,11 @@ public float valueNoise(float x, float z, uint seed)
     float tz = z - fz;
     float ux = tx * tx * tx * (tx * (tx * 6.0 - 15.0) + 10.0);
     float uz = tz * tz * tz * (tz * (tz * 6.0 - 15.0) + 10.0);
-    float a = hash2(ix, iz, seed);
-    float b = hash2(ix + 1, iz, seed);
-    float c = hash2(ix, iz + 1, seed);
-    float d = hash2(ix + 1, iz + 1, seed);
+    // Compute the hash base once; corner hashes are bit-identical wrapping-uint additions.
+    uint base = uint(ix) * 374761393u + uint(iz) * 668265263u + seed * 1442695041u;
+    float a = float(pcg(base) >> 8) / 16777216.0;
+    float b = float(pcg(base + 374761393u) >> 8) / 16777216.0;
+    float c = float(pcg(base + 668265263u) >> 8) / 16777216.0;
+    float d = float(pcg(base + 374761393u + 668265263u) >> 8) / 16777216.0;
     return lerp(lerp(a, b, ux), lerp(c, d, ux), uz);
 }

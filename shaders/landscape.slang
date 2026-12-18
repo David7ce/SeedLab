@@ -23,7 +23,10 @@ float worldTerrainOffset(float x, float z)
         {
             float pathX = op.a.y + op.b.x * sin(6.2831853 * z / op.b.y);
             float d = (x - pathX) / op.a.z;
-            offset -= op.a.w * exp(-d * d);
+            float d2 = d * d;
+            // exp(-80) is below float ulp for any terrain-height sum; skip the SFU exp far from the path.
+            if (d2 < 80.0)
+                offset -= op.a.w * exp(-d2);
         }
         else if (type == 1)
         {
@@ -35,7 +38,9 @@ float worldTerrainOffset(float x, float z)
             if (op.b.y > 0.0)
             {
                 float q = r / op.b.y;
-                offset -= op.b.z * exp(-q * q);
+                float q2 = q * q;
+                if (q2 < 80.0)
+                    offset -= op.b.z * exp(-q2);
             }
         }
     }
@@ -66,8 +71,12 @@ float3 applyWorldMaterials(float3 albedo, float3 p, float3 n)
         {
             float pathX = op.a.y + op.b.x * sin(6.2831853 * p.z / op.b.y);
             float d = (p.x - pathX) / op.a.z;
-            float wet = exp(-d * d) * op.b.z;
-            albedo = albedo * (1.0 - 0.35 * wet);
+            float d2 = d * d;
+            if (d2 < 80.0)
+            {
+                float wet = exp(-d2) * op.b.z;
+                albedo = albedo * (1.0 - 0.35 * wet);
+            }
         }
     }
     return albedo;
@@ -411,7 +420,9 @@ float3 shadeObject(float3 p, float3 rd, float3 center, float radius, float charg
     else if (charge < 0.0)
         albedo = float3(0.20, 0.52, 1.0);
     float ndl = max(dot(n, G.sunDir.xyz), 0.0);
-    float visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxHeight);
+    float visibility = 0.0;
+    if (ndl > 0.0)
+        visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxHeight);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
     float3 color = albedo * (ambient + direct);
@@ -451,7 +462,9 @@ float3 shadeTerrain(float3 p, float maxHeight)
 
     float3 sunDir = G.sunDir.xyz;
     float ndl = max(dot(n, sunDir), 0.0);
-    float visibility = shadowVisibility(p, sunDir, int(G.misc.w), maxHeight);
+    float visibility = 0.0;
+    if (ndl > 0.0)
+        visibility = shadowVisibility(p, sunDir, int(G.misc.w), maxHeight);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
 #if SEEDLAB_NEXT
@@ -1002,7 +1015,9 @@ float3 shadeGeometry(float3 p, float3 rd, float3 n, float maxH)
 {
     float3 albedo = float3(0.82, 0.79, 0.73);
     float ndl = max(dot(n, G.sunDir.xyz), 0.0);
-    float visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxH);
+    float visibility = 0.0;
+    if (ndl > 0.0)
+        visibility = shadowVisibility(p, G.sunDir.xyz, int(G.misc.w), maxH);
     float3 ambient = lerp(G.skyHorizon.rgb, G.skyZenith.rgb, 0.5) * G.sunColor.w;
     float3 direct = G.sunColor.rgb * (G.sunDir.w * ndl * visibility);
     float3 color = albedo * (ambient + direct);

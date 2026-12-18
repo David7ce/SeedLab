@@ -86,7 +86,9 @@ float worldTerrainOffset(const seed::Seed& s, float x, float z) {
         if (op.kind == seed::WorldOpKind::TerrainValley || op.kind == seed::WorldOpKind::HydrologyRiver) {
             const float pathX = op.centerX + op.meander * std::sin(WORLD_TWO_PI * z / op.wavelength);
             const float d = (x - pathX) / op.width;
-            offset -= op.depth * std::exp(-d * d);
+            const float d2 = d * d;
+            if (d2 < 80.0f)
+                offset -= op.depth * std::exp(-d2);
         } else if (op.kind == seed::WorldOpKind::TerrainVolcano) {
             const float dx = x - op.centerX;
             const float dz = z - op.centerZ;
@@ -95,7 +97,9 @@ float worldTerrainOffset(const seed::Seed& s, float x, float z) {
             offset += op.height * cone * cone;
             if (op.craterRadius > 0.0f) {
                 const float q = r / op.craterRadius;
-                offset -= op.craterDepth * std::exp(-q * q);
+                const float q2 = q * q;
+                if (q2 < 80.0f)
+                    offset -= op.craterDepth * std::exp(-q2);
             }
         }
     }
@@ -135,8 +139,11 @@ Vec3 applyWorldMaterials(const seed::Seed& s, Vec3 albedo, Vec3 p, Vec3 n) {
         } else if (op.kind == seed::WorldOpKind::HydrologyRiver) {
             const float pathX = op.centerX + op.meander * std::sin(WORLD_TWO_PI * p.z / op.wavelength);
             const float d = (p.x - pathX) / op.width;
-            const float wet = std::exp(-d * d) * op.wetness;
-            albedo = albedo * (1.0f - 0.35f * wet);
+            const float d2 = d * d;
+            if (d2 < 80.0f) {
+                const float wet = std::exp(-d2) * op.wetness;
+                albedo = albedo * (1.0f - 0.35f * wet);
+            }
         }
     }
     return albedo;
@@ -328,7 +335,7 @@ Vec3 shadeObject(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, 
     else if (hit.charge < 0.0f)
         albedo = {0.20f, 0.52f, 1.0f};
     const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
-    const float visibility = shadowVisibility(s, cs, p, cs.sunDirection);
+    const float visibility = ndl > 0.0f ? shadowVisibility(s, cs, p, cs.sunDirection) : 0.0f;
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
     Vec3 color = albedo * (ambient + direct);
@@ -417,7 +424,7 @@ Vec3 shadeTerrain(const seed::Seed& s, const CompiledScene& cs, Vec3 p) {
 
     const Vec3 sunDir = cs.sunDirection;
     const float ndl = std::max(core::dot(n, sunDir), 0.0f);
-    const float visibility = shadowVisibility(s, cs, p, sunDir);
+    const float visibility = ndl > 0.0f ? shadowVisibility(s, cs, p, sunDir) : 0.0f;
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
     return albedo * (ambient + direct) + emission;
@@ -1111,7 +1118,7 @@ bool intersectGeometry(const seed::Seed& s, Vec3 ro, Vec3 rd, float& tHit, Vec3&
 Vec3 shadeGeometry(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, Vec3 n) {
     const Vec3 albedo{0.82f, 0.79f, 0.73f};
     const float ndl = std::max(core::dot(n, cs.sunDirection), 0.0f);
-    const float visibility = shadowVisibility(s, cs, p, cs.sunDirection);
+    const float visibility = ndl > 0.0f ? shadowVisibility(s, cs, p, cs.sunDirection) : 0.0f;
     const Vec3 ambient = core::mix(s.atmosphere.skyHorizon, s.atmosphere.skyZenith, 0.5f) * s.atmosphere.ambient;
     const Vec3 direct = s.sun.color * (s.sun.intensity * ndl * visibility);
     Vec3 color = albedo * (ambient + direct);

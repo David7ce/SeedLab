@@ -87,7 +87,8 @@ rather than rewriting it into a larger framework.
    optics invariants: with optics disabled, v7 output is bit-identical to the same v6 seed; enabled changes the
    image; absorption/IOR/Fresnel params affect it; refraction uses Snell with `ior` (1 = straight ray); fresnel=1
    is pure reflection; all CPU/GPU parity checks pass. v8 world-op invariants: valley/river carve lowers terrain
-   along the meandering path, volcano raises a cone minus Gaussian crater, far terrain unaffected; snow/glacier
+   along the meandering path, volcano raises a cone minus Gaussian crater, far terrain unaffected (Gaussian `exp`
+   terms are skipped at scaled squared distance >= 80, below float ulp, mirrored CPU/GPU); snow/glacier
    tint changes surfaces; weather.clouds overrides coverage/opacity/darkness; precipitation overlay draws
    rain/hail/snow and its `rate` adds uniform mass to shallow water (`ΔΣη ≈ rate·t·cells`); all ops deterministic
    and CPU/GPU parity-checked. v9 geometry invariants: every shape kind renders differently from the bare scene

@@ -636,6 +636,30 @@ measurement infrastructure, not a runtime cost for `render`/`preview` (sampler o
 Software Vulkan devices (`llvmpipe`/`lavapipe`/SwiftShader) are excluded because NVML would report idle board
 power while rendering happens on the CPU (observed in WSL2: 39.7 W idle reported for llvmpipe).
 
+### D26. Bit-exact micro-optimisation pass (2026-12-18)
+
+**Context.** After adding energy telemetry (D25), the v10/world/geometry seeds spend most time in terrain fBm noise
+inside ray marching and shadows. Legacy/v8/v9/v10 hashes must stay identical, so optimisations could only remove
+redundant work, not change arithmetic results.
+
+**Decision.** Keep three bit-exact changes, mirrored on CPU and GPU: (1) `valueNoise` computes the corner hash base
+once and derives the other three corners by wrapping-uint addition (`pcg(base + dx)`), avoiding repeated
+multiplications; (2) `shadowVisibility` is only called when `ndl > 0` in terrain/object/geometry shading (the direct
+term is zero otherwise); (3) world terrain/material Gaussian terms skip `exp()` when `d²`/`q² ≥ 80` (below float
+ulp). Rejected: unrolling the 6-octave world `terrainHeight`; it blew up register pressure/slowed GPU by ~70% and
+raised J/frame despite lower reported watts.
+
+**Measured results (alternating A/B, 4 runs, 10 warmup + 30 frames, 1280x720, t=0).** `volcano` wall 30.12→29.50 ms
+(-2.1%), 4.567→4.489 J/frame (-1.7%); `geometry` 35.82→34.44 ms (-3.8%), 5.208→5.119 J/frame (-1.7%); `world`
+28.23→27.75 ms (-1.7%), 4.328→4.229 J/frame (-2.3%); `optics` 17.47→17.42 ms, 2.619→2.558 J/frame; `landscape`
+20.73→20.52 ms, 2.989→2.977 J/frame. All nine verified pixel hashes (including v10 t=3) unchanged; 15/15 CTest pass
+on Windows and WSL2/llvmpipe.
+
+**Consequences.** Exact optimisations give only ~1–4% because terrain noise + marching dominate. Larger energy wins
+require a new behavior/algorithm (new seed version or new shader variant): fewer march/refine steps, cached
+heightfield samples, or gating costly features so unused code does not execute. Benchmark methodology now alternates
+baselines in one session because GPU clock/thermal drift is larger than these deltas.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

@@ -186,7 +186,9 @@ values.
   marching, normals, shadows and water-optics seabed march all see the modified terrain. `applyWorldMaterials`
   blends snow `(0.88,0.91,0.95)` / glacier `(0.55,0.72,0.80)` albedo by altitude band, slope mask and blend, and
   darkens river-bed albedo by `1−0.35·wetness·exp(−d²)`. `effectiveClouds`/`makeUniforms` apply the last
-  `weather.clouds` override (enables clouds; `worldA.y` carries darkness multiply of cloud lit/shadow terms).
+  Gaussian `exp` terms in terrain offsets and river wetness are skipped when the squared scaled distance is >= 80
+  (below float ulp; CPU/GPU identical). `weather.clouds` override (enables clouds; `worldA.y` carries darkness
+  multiply of cloud lit/shadow terms).
   `weather.precipitation` draws a display-space overlay after tone mapping: hash2 cells (rain 18×64 px streaks
   0.55 alpha, hail 24×28 px dots 0.8 alpha radius 1.6 px, snow 26×34 px dots 0.7 alpha radius 1.25 px) sheared
   by `slant` and animated by `time·speed/cellHeight`; `intensity` selects active cell fraction

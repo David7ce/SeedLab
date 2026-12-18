@@ -13,7 +13,10 @@ licencias; revisar antes de adoptar algoritmos externos).
 - **CI/portabilidad (2026-12-18)**: `.github/workflows/ci.yml` (Windows `build.ps1` + Ubuntu 24.04 con
   `scripts/bootstrap.sh`) y build Linux/WSL2 verificado en Ubuntu 26.04 con GCC 15, CMake+Ninja y 15/15 tests
   pasando (Vulkan software `llvmpipe`; los tests GPU también corren ahí). En runners sin GPU los
-  `backend-cpu-gpu-*` devuelven 77 y CTest los marca skipped. `benchmark` mide energía GPU opcional vía NVML
+  `backend-cpu-gpu-*` devuelven 77 y CTest los marca skipped. Pase de optimización bit-exacta (D26): reutilización
+  de base hash en `valueNoise`, sombras sólo con `ndl>0`, corte `exp()` con `d²>=80` en ops de mundo; ~1–4% menos
+  tiempo y ~0–2% menos J/frame con hashes idénticos (unroll de 6 octavas probado y revertido por register spills).
+  `benchmark` mide energía GPU opcional vía NVML
   (D25): `volcano` v10 ~149 W / 4.42 J/frame; `landscape` 4AA ~157 W / 2.99 J/frame (RTX 2060 SUPER, incluye
   consumo en reposo de la placa; se omite en dispositivos Vulkan software).
 
