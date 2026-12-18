@@ -5,3 +5,4 @@ experiments/
 *.png
 *.mp4
 *.wav
+dist/

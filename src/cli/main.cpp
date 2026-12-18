@@ -84,10 +84,11 @@ Preview options:
   --no-vsync            disable vsync (uncapped preview, higher FPS)
   --samples N           override AA samples (e.g. 1 for fastest live preview)
 
-Preview keys (shown in the built-in HUD):
+Preview keys (shown in the built-in HUD; F1 or ? toggles help overlay):
   Space pause/play, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
-  [ / ] playback speed, E erosion on/off (v11 shallow seeds), F fullscreen, R reset,
-  S save preview.png, H/Tab toggle HUD, Esc quit
+  [ / ] playback speed, , / . scrub time (pauses), mouse drag orbit, wheel zoom,
+  E erosion on/off (v11 shallow seeds), F fullscreen, R reset, S save preview.png,
+  H/Tab toggle HUD, F1/? help, Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -852,9 +853,9 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                   << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
                   << " | HUD: " << (hudEnabled ? "on (H toggles)" : "off (H toggles)")
                   << " | vsync: " << (previewVsync ? "on" : "off") << "\n"
-                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed |"
+                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed | , . time | DRAG orbit | WHEEL zoom |"
                   << (initialSeed.version >= 11 && initialSeed.water.model == "shallow" ? " E erosion |" : "")
-                  << " F fullscreen | R reset | S PNG | H HUD | ESC quit\n"
+                  << " F fullscreen | R reset | S PNG | H HUD | F1/? help | ESC quit\n"
                   << std::flush;
 
         const bool erosionSupported = initialSeed.version >= 11 && initialSeed.water.model == "shallow";
@@ -862,6 +863,8 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
         bool dirty = true;
         bool paused = false;
         bool showHud = hudEnabled;
+        bool showHelp = false;
+        bool dragging = false;
         constexpr std::array<float, 5> SPEEDS{0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
         int speedIndex = 2;
         bool fullscreen = previewFullscreen;
@@ -874,6 +877,30 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
             while (SDL_PollEvent(&event)) {
                 if (event.type == SDL_EVENT_QUIT) {
                     running = false;
+                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+                    dragging = true;
+                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+                    dragging = false;
+                } else if (event.type == SDL_EVENT_MOUSE_MOTION && dragging) {
+                    const core::Vec3 off = current.camera.position - current.camera.target;
+                    const float r = core::length(off);
+                    if (r > 1e-4f) {
+                        float yaw = std::atan2(off.x, off.z);
+                        float pitch = std::asin(std::clamp(off.y / r, -1.0f, 1.0f));
+                        yaw -= static_cast<float>(event.motion.xrel) * 0.005f;
+                        pitch = std::clamp(pitch + static_cast<float>(event.motion.yrel) * 0.005f, -1.45f, 1.45f);
+                        current.camera.position = current.camera.target + core::Vec3{
+                            r * std::cos(pitch) * std::sin(yaw), r * std::sin(pitch), r * std::cos(pitch) * std::cos(yaw)};
+                        dirty = true;
+                    }
+                } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+                    const core::Vec3 off = current.camera.position - current.camera.target;
+                    const float r = core::length(off);
+                    if (r > 1e-4f) {
+                        const float newR = std::clamp(r * std::pow(0.88f, static_cast<float>(event.wheel.y)), 3.0f, 2000.0f);
+                        current.camera.position = current.camera.target + off * (newR / r);
+                        dirty = true;
+                    }
                 } else if (event.type == SDL_EVENT_KEY_DOWN) {
                     switch (event.key.key) {
                         case SDLK_ESCAPE: running = false; break;
@@ -903,6 +930,24 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                                 dirty = true;
                             }
                             break;
+                        case SDLK_F1: case SDLK_SLASH:
+                            showHelp = !showHelp;
+                            showHud = showHelp ? true : showHud;
+                            dirty = true;
+                            break;
+                        case SDLK_COMMA: case SDLK_PERIOD: {
+                            paused = true;
+                            const float step = event.key.key == SDLK_COMMA ? -0.5f : 0.5f;
+                            previewTime += step;
+                            if (previewTime < 0.0f)
+                                previewTime = current.animation.durationSeconds > 0.0f
+                                    ? std::max(0.0f, current.animation.durationSeconds + previewTime) : 0.0f;
+                            if (current.animation.durationSeconds > 0.0f &&
+                                previewTime >= current.animation.durationSeconds)
+                                previewTime = std::fmod(previewTime, current.animation.durationSeconds);
+                            dirty = true;
+                            break;
+                        }
                         case SDLK_F:
                             fullscreen = !fullscreen;
                             SDL_SetWindowFullscreen(ctx.window, fullscreen);
@@ -984,9 +1029,20 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                               paused ? " [paused]" : (animated ? "" : " [static]"), erosionTag);
                 SDL_SetWindowTitle(ctx.window, title);
 
-                if (showHud) {
+                if (showHud || showHelp) {
                     const int hudWidth = static_cast<int>(ctx.swapchain.extent.width);
-                    const int hudHeight = cli::HUD_HEIGHT;
+                    static constexpr std::array<std::string_view, 7> HELP_LINES{{
+                        "SPACE PAUSE/PLAY   R RESET TO T=0   H/TAB HUD   ESC QUIT",
+                        "DRAG LEFT MOUSE ORBIT CAMERA   WHEEL ZOOM   [ ] PLAYBACK SPEED",
+                        ", / . STEP TIME -/+0.5S (PAUSES)   LEFT/RIGHT SUN AZIMUTH",
+                        "UP/DOWN SUN ELEVATION   +/- EXPOSURE   F FULLSCREEN",
+                        "E EROSION ON/OFF (V11 SHALLOW SEEDS, SAME INSTANT)",
+                        "S SAVE PREVIEW.PNG   F1 OR ? TOGGLE THIS HELP",
+                        "EDIT SEED JSON IN SEEDS/ (STRICT V11) AND RELAUNCH",
+                    }};
+                    const int hudHeight = showHelp
+                        ? cli::HUD_HEIGHT + 8 + static_cast<int>(HELP_LINES.size()) * cli::HUD_HELP_LINE_HEIGHT + 6
+                        : cli::HUD_HEIGHT;
                     if (hudWidth >= 32 && ctx.swapchain.extent.height >= 16) {
                         if (hudWidth != ctx.hudWidth || hudHeight != ctx.hudHeight || !ctx.hudBuffer.handle) {
                             vkDeviceWaitIdle(ctx.device.handle);
@@ -1008,10 +1064,16 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                                                                                          : " | EROSION OFF")
                                                        : "");
                         const std::string right =
-                            std::string("SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | F FULL | R RESET | S PNG | H HUD | ESC QUIT") +
+                            std::string("SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | , . TIME | DRAG ORBIT | WHEEL ZOOM | F FULL | R RESET | S PNG | H HUD | F1/? HELP | ESC QUIT") +
                             (erosionSupported ? " | E EROSION" : "");
-                        cli::renderHudBar(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
-                                          left, right, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
+                        const bool bgra = ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM;
+                        if (showHelp)
+                            cli::renderHudPanel(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth,
+                                                ctx.hudHeight, left, right, HELP_LINES.data(),
+                                                static_cast<int>(HELP_LINES.size()), bgra);
+                        else
+                            cli::renderHudBar(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth,
+                                              ctx.hudHeight, left, right, bgra);
                     }
                 }
                 dirty = false;

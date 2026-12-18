@@ -148,4 +148,30 @@ inline void renderHudBar(std::uint8_t* pixels, int width, int height, std::strin
         drawText(pixels, width, height, rightX, y0, right, 205, 218, 230, bgra, leftEnd);
 }
 
+// Multi-line help panel: dark opaque backing with the status bar on top and left-aligned help lines below.
+inline constexpr int HUD_HELP_LINE_HEIGHT = 14;
+inline void renderHudPanel(std::uint8_t* pixels, int width, int height, std::string_view left,
+                           std::string_view right, const std::string_view* helpLines, int helpLineCount, bool bgra) {
+    using namespace hud_detail;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const bool border = (y == height - 1) || (x == width - 1);
+            putPixel(pixels, width, height, x, y, border ? 54 : 10, border ? 92 : 16, border ? 120 : 26, bgra);
+        }
+    }
+    const int barY = (HUD_HEIGHT - 10) / 2;
+    drawText(pixels, width, height, HUD_PADDING_X, barY, left, 255, 205, 120, bgra, 0);
+    const int leftEnd = HUD_PADDING_X + static_cast<int>(left.size()) * HUD_CHAR_ADVANCE + 10;
+    const int rightX = width - HUD_PADDING_X - static_cast<int>(right.size()) * HUD_CHAR_ADVANCE;
+    if (rightX >= leftEnd)
+        drawText(pixels, width, height, rightX, barY, right, 205, 218, 230, bgra, 0);
+    else
+        drawText(pixels, width, height, rightX, barY, right, 205, 218, 230, bgra, leftEnd);
+    int y = HUD_HEIGHT + 8;
+    for (int i = 0; i < helpLineCount; ++i) {
+        drawText(pixels, width, height, HUD_PADDING_X + 4, y, helpLines[i], 228, 236, 244, bgra, 0);
+        y += HUD_HELP_LINE_HEIGHT;
+    }
+}
+
 } // namespace seedlab::cli

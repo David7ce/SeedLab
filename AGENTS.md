@@ -235,7 +235,9 @@ bitmap font at 2×, 20 px high, no external libs) into a host buffer: left-align
 play/pause) and right-aligned key hints; no last-key echo. `H`/`Tab` shows/hides the HUD; `--no-hud` starts
 hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`,
 and `E` toggles `water.erosion.enabled` for v11 shallow seeds at the current time (deterministic replay; HUD/title
-show `EROSION ON/OFF`).
+show `EROSION ON/OFF`). Preview also supports left-drag orbit, wheel zoom, `,`/`.` time steps (-/+0.5 s, pauses),
+and `F1`/`?` multi-line help overlay (`cli::renderHudPanel` in `src/cli/hud.hpp`). `scripts/package.ps1` builds the
+portable `dist/SeedLab-win64.zip` (exe, shaders, seeds, docs, gallery, demo video, .cmd launchers).
 Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds (v5 and v6), `GpuRenderer` keeps
 ping-pong state buffers and object buffers (`shallow.simulate.spv` and `objects.simulate.spv` passes with a float
 time push constant) and advances to `floor(time/dt)` steps deterministically, reusing state when time increases and

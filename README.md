@@ -214,10 +214,13 @@ Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (
 `preview` (alias `play`) opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and
 animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It shows a
 slim English single-line HUD bar (no external font or GUI library): left-aligned status (seed name, time, FPS,
-speed, PLAY/PAUSE) and right-aligned key hints. No last-key echo. Keys: `Space` pause/play, `←`/`→` sun azimuth,
+speed, PLAY/PAUSE, EROSION ON/OFF) and right-aligned key hints. No last-key echo. Keys: `Space` pause/play,
+mouse drag orbit camera, mouse wheel zoom, `,`/`.` step time -/+0.5 s (pauses), `←`/`→` sun azimuth,
 `↑`/`↓` sun elevation, `+`/`-` exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `R` reset (time 0),
-`S` save `preview.png` at the current time, `H`/`Tab` show/hide HUD, `E` toggles erosion on/off for v11 shallow
-seeds at the same time (replays the simulation deterministically), `Esc` quit. Preview options: `--no-hud`
+`S` save `preview.png` at the current time, `H`/`Tab` show/hide HUD, `F1`/`?` toggle the multi-line help overlay,
+`E` toggles erosion on/off for v11 shallow seeds at the same time (replays the simulation deterministically), `Esc`
+quit. `pwsh scripts/package.ps1` builds a portable `dist/SeedLab-win64.zip` with the executable, shaders, seeds,
+rendered gallery, demo video (when `ffmpeg` is available) and launcher `.cmd` files. Preview options: `--no-hud`
 starts hidden, `--fullscreen` starts fullscreen, `--no-vsync` uncaps presentation, `--samples 1` is the fastest
 live preview. Static v2 seeds simply show the still frame and update on key edits. Shaders/seed edits are not
 persisted. The HUD is a 3×5 bitmap font (2× scale, 20 px bar) drawn into a small host buffer and copied into the
