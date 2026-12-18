@@ -97,6 +97,9 @@ rather than rewriting it into a larger framework.
    geometry is occluded by nearer terrain/water/objects and vice versa; CPU/GPU parity on 10-shape seed. v10
    slice 3 invariants: cave cavity removes terrain at its location and shows dark cave wall; forest canopy, lava
    emission and eruption plume each change the rendered image; all deterministic and CPU/GPU parity-checked.
+   v11 erosion invariants: height/sediment start zero, stay bounded (`|height|<=max_delta`, `sediment>=0`), conserve
+   `Σ(height+sediment)`, remain zero for flat still water, disabled is a no-op, enabled changes the rendered image;
+   CPU/GPU parity on `seeds/erosion.seed.json` (`backend-cpu-gpu-erosion`).
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.

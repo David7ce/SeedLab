@@ -69,7 +69,7 @@ CMake fetches SDL3, Vulkan-Headers and volk into the same cache (`fetchcontent/`
 dependencies. `build/` (CMake build output), `experiments/`, `*.png`, `*.mp4` and `*.wav` are the only generated
 paths inside the repo; FreeFileSync should exclude those (no long `tools/` exclusion is needed).
 Linux/WSL2 is verified with GCC 15, CMake + Ninja and `scripts/bootstrap.sh` (pinned Slang, SHA-256 checked, same
-cache layout). The WSL2 run used Mesa `llvmpipe` Vulkan and passed all 15 tests, including CPU/GPU parity (llvmpipe
+cache layout). The WSL2 run used Mesa `llvmpipe` Vulkan and passed all tests, including CPU/GPU parity (llvmpipe
 is software rendering, so timings/energy there are not comparable to native NVIDIA). GitHub Actions runs Windows
 and Ubuntu builds in `.github/workflows/ci.yml`; GPU parity tests skip via return code 77 when no Vulkan device is
 available.
@@ -293,7 +293,7 @@ shaders/landscape.slang         GPU compute shader (legacy, SEEDLAB_WORLD, SEEDL
 shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash + rain source)
 shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator (v1..v10), canonical JSON, seed id
+src/seed/                       seed structs, strict loader/validator (v1..v11), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
@@ -335,7 +335,7 @@ experiments/run/                generated example experiment (ignored by git)
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
 - The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
   fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
-- The seed format is readable JSON (v10); it is versioned and backward-compatible for v1–v9 but not compact.
+- The seed format is readable JSON (v11); it is versioned and backward-compatible for v1-v10 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 
