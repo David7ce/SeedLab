@@ -671,12 +671,14 @@ keep CPU/GPU parity/determinism.
 (required block, shallow-only) uploaded into `shallow.slang` params `f`; `SimCell` grows to 32 bytes carrying
 `height` and `sediment`; per step the shallow velocity/depth drives stream-power target capacity
 `cap=capacity*speed*max(depth+eta,0)` with erode/deposit relaxation, `|height|<=max_delta`, conserving
-`height+sediment`. Rendered terrain adds bilinearly sampled erosion height (`erosionHeightAt` in the next shader,
-`shallowSampleHeight` in CPU). Legacy/v1-v10 seeds upload zero erosion params and keep zero fields, preserving all
-verified hashes. `objects.slang` was updated to the same 32-byte `SimCell` layout.
+`height+sediment`. Rendered terrain adds sampled erosion height (`erosionHeightAt` in the next shader,
+`shallowSampleHeight` in CPU). It uses **nearest-cell single-load sampling** with a power-of-two bitmask wrap:
+bilinear sampling cost +9.5 ms per frame (29.4 → 38.9 ms at t=0) for 4 loads + 4 modulo ops per terrainHeight call;
+nearest + bitmask gives 32.3 ms and changes the image by MAE 0.20/255 vs bilinear. Legacy/v1-v10 seeds upload zero
+erosion params and keep zero fields, preserving all verified hashes. `objects.slang` uses the same 32-byte layout.
 
-**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `5809e7b1...`; `backend-cpu-gpu-erosion`
-MAE 0.0314/255, PSNR 63.16 dB; benchmark 37.91 ms wall / 37.67 ms GPU, 5.30 J/frame (139.7 W mean, NVML);
+**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `c8350d7a...`; `backend-cpu-gpu-erosion`
+MAE 0.0316/255, PSNR 63.13 dB; benchmark 32.31 ms wall / 32.10 ms GPU, 4.67 J/frame (144.5 W mean, NVML);
 128x128 SimCell ping-pong 2x0.5 MiB. 16/16 CTest pass on Windows (15 + new erosion parity).
 
 **Consequences / limitations.** It is a stylized one-way coupling: flow drives erosion/deposition and rendered

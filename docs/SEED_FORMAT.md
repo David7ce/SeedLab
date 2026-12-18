@@ -414,8 +414,8 @@ caustics, underwater multiple scattering or total internal reflection (the camer
 Per shallow step and cell: `speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth`;
 if `sediment<cap`, erode `e=min((cap-sediment)*erode_rate*dt, max(0,height+max_delta))` (`height-=e, sediment+=e`);
 else deposit `d=min((sediment-cap)*deposit_rate*dt, sediment, max(0,max_delta-height))` (`height+=d, sediment-=d`).
-`height` and `sediment` are stored in the 32-byte `SimCell`; rendered terrain adds bilinearly sampled `height`
-(`erosionHeightAt`). One-way coupling: flow drives erosion, flow is not re-solved over eroded bathymetry; no
+`height` and `sediment` are stored in the 32-byte `SimCell`; rendered terrain adds nearest-cell sampled `height`
+(`erosionHeightAt`, single load with power-of-two wrap for performance). One-way coupling: flow drives erosion, flow is not re-solved over eroded bathymetry; no
 sediment advection and no wet/dry shoreline.
 
 ### World operations (v8 only, required `world.operations` array of at most 16 ops)

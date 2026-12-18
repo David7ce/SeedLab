@@ -13,8 +13,9 @@ licencias; revisar antes de adoptar algoritmos externos).
 - **Erosion v11 (2026-12-18)**: seed v11 añade `water.erosion` (obligatorio v11, sólo shallow) y campos
   `height/sediment` en `SimCell` (32 B/celda) con erosión/deposición acoplada al flujo shallow (`cap =
   capacity*speed*depth`, conservación `height+sediment`, `|height|<=max_delta`, acoplamiento unidireccional).
-  Nuevo seed `seeds/erosion.seed.json` (id `b76adebe...`, hash t=3 `5809e7b1...`), test
-  `backend-cpu-gpu-erosion` (MAE 0.0314, PSNR 63.16 dB), 16/16 CTest. Hashes legacy/v10 recheckeados intactos.
+  Nuevo seed `seeds/erosion.seed.json` (id `b76adebe...`, hash t=3 `c8350d7a...`; muestreo nearest-cell en
+  render, 32.3 ms / 4.67 J por frame), test `backend-cpu-gpu-erosion` (MAE 0.0316, PSNR 63.13 dB), 16/16 CTest.
+  Hashes legacy/v10 recheckeados intactos.
 - **CI/portabilidad (2026-12-18)**: `.github/workflows/ci.yml` (Windows `build.ps1` + Ubuntu 24.04 con
   `scripts/bootstrap.sh`) y build Linux/WSL2 verificado en Ubuntu 26.04 con GCC 15, CMake+Ninja y 15/15 tests
   pasando (Vulkan software `llvmpipe`; los tests GPU también corren ahí). En runners sin GPU los

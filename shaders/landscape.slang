@@ -562,7 +562,8 @@ float erosionHeightAt(float x, float z)
     float halfDomain = domain * 0.5;
     float cx = G.shallowA.z;
     float cz = G.shallowA.w;
-    if (G.shallowB.z > 0.5)
+    bool closed = G.shallowB.z > 0.5;
+    if (closed)
     {
         if (x < cx - halfDomain || x > cx + halfDomain || z < cz - halfDomain || z > cz + halfDomain)
             return 0.0;
@@ -570,21 +571,15 @@ float erosionHeightAt(float x, float z)
     float invDx = float(n) / domain;
     float gx = (x - (cx - halfDomain)) * invDx - 0.5;
     float gz = (z - (cz - halfDomain)) * invDx - 0.5;
-    float fx0 = floor(gx);
-    float fz0 = floor(gz);
-    int i0 = int(fx0);
-    int j0 = int(fz0);
-    float fx = gx - fx0;
-    float fz = gz - fz0;
-    int iA = shallowWrap(i0, n);
-    int iB = shallowWrap(i0 + 1, n);
-    int jA = shallowWrap(j0, n);
-    int jB = shallowWrap(j0 + 1, n);
-    float e00 = simState[jA * n + iA].height;
-    float e10 = simState[jA * n + iB].height;
-    float e01 = simState[jB * n + iA].height;
-    float e11 = simState[jB * n + iB].height;
-    return lerp(lerp(e00, e10, fx), lerp(e01, e11, fx), fz);
+    int i0 = int(floor(gx + 0.5));
+    int j0 = int(floor(gz + 0.5));
+    // Power-of-two grids (default 128) avoid signed integer modulo per terrainHeight call.
+    int mask = n - 1;
+    bool fastWrap = !closed && (n & mask) == 0;
+    int i = fastWrap ? (i0 & mask) : shallowWrap(i0, n);
+    int j = fastWrap ? (j0 & mask) : shallowWrap(j0, n);
+    // Nearest-cell sample: one load per terrainHeight call instead of four (v11 erosion is smooth/slow).
+    return simState[j * n + i].height;
 }
 #endif
 

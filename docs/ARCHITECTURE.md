@@ -181,7 +181,7 @@ values.
   sediment, pad1, pad2). `shaders/shallow.slang` and CPU `gridStep` run the same per-cell erosion/deposition block
   using flow speed and water depth (`cap = capacity*speed*max(depth+eta,0)`), relaxing `height`/`sediment` with
   `|height| <= max_delta` and conserving `height+sediment`. `objects.slang` reads the same 32-byte cell layout.
-  `landscape.slang` (next variant, under `SEEDLAB_NEXT`) adds bilinear `erosionHeightAt` to terrain height when
+  `landscape.slang` (next variant, under `SEEDLAB_NEXT`) adds nearest-cell `erosionHeightAt` to terrain height when
   `shallowB.w > 0.5` (`makeUniforms` sets it for v11 enabled erosion); CPU mirrors it in `sceneTerrainHeight` via
   `shallowSampleHeight`. Disabled/legacy seeds keep zero fields and bit-identical hashes. Coupling is one-way:
   flow -> erosion -> rendered height; no sediment advection, wet/dry, or flow re-solve over eroded bathymetry.

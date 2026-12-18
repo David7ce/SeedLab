@@ -363,7 +363,22 @@ float shallowSampleEta(const seed::Seed& seed, const ShallowState& state, float 
 }
 
 float shallowSampleHeight(const seed::Seed& seed, const ShallowState& state, float x, float z) {
-    return sampleGridField(seed.water.shallow, state, state.height, x, z);
+    const seed::ShallowWaterParams& params = seed.water.shallow;
+    const int n = static_cast<int>(state.grid);
+    if (n <= 0 || state.height.empty())
+        return 0.0f;
+    const float domain = params.domainSize;
+    const float half = domain * 0.5f;
+    const bool periodic = shallowIsPeriodic(params);
+    if (!periodic && (x < params.centerX - half || x > params.centerX + half || z < params.centerZ - half ||
+                      z > params.centerZ + half))
+        return 0.0f;
+    const float invDx = static_cast<float>(n) / domain;
+    const int i = wrapIndex(static_cast<int>(std::floor((x - (params.centerX - half)) * invDx - 0.5f + 0.5f)),
+                            n, periodic);
+    const int j = wrapIndex(static_cast<int>(std::floor((z - (params.centerZ - half)) * invDx - 0.5f + 0.5f)),
+                            n, periodic);
+    return state.height[static_cast<std::size_t>(j) * n + i];
 }
 
 double shallowMassSum(const ShallowState& state) {

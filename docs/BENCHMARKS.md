@@ -475,12 +475,17 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
 
 Seed: `seeds/erosion.seed.json` (v11, seed id `b76adebe7cef1da36a250dae58be83d98c27d3465a7f344d41cb396eed9ccc76`)
 extends the v8 world seed with `water.erosion` enabled (`capacity=0.08`, `erode_rate=1.5`, `deposit_rate=0.6`,
-`max_delta=3.0`). Rendered t=3 s still hash: `5809e7b156299033794e12a14de6e5fc4149acb4855c41e60e3891277e308ec8`.
-- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0314/255**, RMSE 0.1773/255,
-  PSNR **63.16 dB**, GPU deterministic.
-- Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **37.91 ms**, GPU mean **37.67 ms**, **24.31 MPix/s**,
-  process VRAM 12.5 MiB; NVML energy **139.7 W mean**, **5.30 J/frame** (includes idle/desktop draw; GPU thermal
+`max_delta=3.0`). Rendered t=3 s still hash: `c8350d7adcf935cd2cf67eed1374c475e5098b353727501172c9b1e5cc5eca85`.
+- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0316/255**, RMSE 0.1779/255,
+  PSNR **63.13 dB**, GPU deterministic.
+- Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **32.31 ms**, GPU mean **32.10 ms**, **28.52 MPix/s**,
+  process VRAM 12.5 MiB; NVML energy **144.5 W mean**, **4.67 J/frame** (includes idle/desktop draw; GPU thermal
   state varied across runs). `SimCell` buffers doubled to 32 B/cell (128x128 = 0.5 MiB per ping-pong state).
+- **Erosion sampling optimisation:** sampling `erosionHeightAt` bilinearly (4 loads + 4 modulo wraps per
+  `terrainHeight` call) cost **+9.5 ms** (29.4 → 38.9 ms) even at t=0 with zero erosion height. Switching to a
+  single nearest-cell load with power-of-two bitmask wrap cut the enabled render to **32.3 ms (-17%)** and
+  **5.24 → 4.67 J/frame (-11%)**; visual delta vs bilinear is MAE **0.20/255** (edge silhouettes up to 227/255 on
+  sparse edge pixels). CPU `shallowSampleHeight` mirrors the nearest-cell rule; legacy/v10 hashes unchanged.
 - Invariants in `synthesis-tests`: initial height/sediment zero, bounded by `max_delta`, non-negative sediment,
   `Σ(height+sediment)` conserved, flat still water stays zero, disabled erosion is a no-op, enabled changes the rendered
   image, CPU render deterministic; `seed-tests`: v11 round-trip/id, range checks, non-shallow rejection, v10 rejects
