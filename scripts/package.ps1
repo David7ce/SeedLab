@@ -44,6 +44,7 @@ if (-not $SkipMedia) {
         $name = [System.IO.Path]::GetFileNameWithoutExtension($seed.Name) -replace '\.seed$', ''
         $t = '0'
         if ($name -in @('currents', 'optics', 'world', 'geometry', 'volcano', 'erosion')) { $t = '3' }
+        if ($name -eq 'rings_rain') { $t = '2' }
         & $exe render $seed.FullName --width 640 --height 360 --time $t --output (Join-Path $stage "gallery\$name.png") | Out-Null
     }
     $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
