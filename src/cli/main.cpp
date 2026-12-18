@@ -477,7 +477,7 @@ int cmdBenchmark(int argc, char** argv, const char* argv0) {
                   << " J/frame, " << formatMetric(r.energyJoulesTotal, 2) << " J over timed loop"
                   << " (includes GPU idle/desktop draw)\n";
     } else {
-        std::cout << "  energy: not measured (NVML unavailable or no GPU power sensor)\n";
+        std::cout << "  energy: not measured (NVML/sensor unavailable or software Vulkan device)\n";
     }
     std::cout << "  image hash: " << r.imageHash << "\n";
     std::cout << "  deterministic: " << (r.deterministic ? "yes" : "NO") << "\n";

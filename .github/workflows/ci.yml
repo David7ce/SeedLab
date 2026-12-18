@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # CPU-only runner: backend-cpu-gpu-* return 77 and CTest marks them skipped.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxkbcommon-dev libwayland-dev
+      - name: Cache tools and FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/seedlab
+          key: linux-seedlab-${{ hashFiles('CMakeLists.txt', 'scripts/bootstrap.sh') }}
+      - name: Bootstrap Slang
+        run: bash scripts/bootstrap.sh
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    # GitHub-hosted Windows runner has no usable Vulkan device; GPU parity tests skip via 77.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache tools and FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/SeedLab/cache
+          key: windows-seedlab-${{ hashFiles('CMakeLists.txt', 'scripts/bootstrap.ps1') }}
+      - name: Build and test
+        run: ./build.ps1

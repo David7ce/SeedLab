@@ -67,9 +67,12 @@ downloads pinned Slang (SHA-256 checked) into the regenerable cache **`%LOCALAPP
 `~/.cache/seedlab`). A legacy `tools/` folder next to the repo is migrated automatically.
 CMake fetches SDL3, Vulkan-Headers and volk into the same cache (`fetchcontent/`), so `build.ps1 -Clean` keeps the
 dependencies. `build/` (CMake build output), `experiments/`, `*.png`, `*.mp4` and `*.wav` are the only generated
-paths inside the repo; FreeFileSync should exclude those (no long `tools/` exclusion is needed). Linux should work
-with the same CMake files (GCC/Clang C++23, `slangc` on `PATH` or `VULKAN_SDK`, Ninja, SDL3 dev packages) but has
-not yet been verified here.
+paths inside the repo; FreeFileSync should exclude those (no long `tools/` exclusion is needed).
+Linux/WSL2 is verified with GCC 15, CMake + Ninja and `scripts/bootstrap.sh` (pinned Slang, SHA-256 checked, same
+cache layout). The WSL2 run used Mesa `llvmpipe` Vulkan and passed all 15 tests, including CPU/GPU parity (llvmpipe
+is software rendering, so timings/energy there are not comparable to native NVIDIA). GitHub Actions runs Windows
+and Ubuntu builds in `.github/workflows/ci.yml`; GPU parity tests skip via return code 77 when no Vulkan device is
+available.
 
 ## Build and test
 
@@ -80,6 +83,18 @@ pwsh scripts/bootstrap.ps1 -Force # re-download the requested tools
 pwsh build.ps1                    # configure + build + CTest
 pwsh build.ps1 -Run               # ... and render seeds/landscape.seed.json to landscape.png
 pwsh build.ps1 -Clean             # remove build/ first
+```
+
+Linux / WSL2 (Ubuntu; X11/Wayland dev headers are needed for SDL3 to configure):
+
+```bash
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+  libxtst-dev libxkbcommon-dev libwayland-dev
+bash scripts/bootstrap.sh
+cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux
+ctest --test-dir build-linux --output-on-failure
 ```
 
 Build artifacts go to `build/`, compiled shaders to `build/shaders/`. `SEEDLAB_SHADERS` or `--shaders DIR`

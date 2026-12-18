@@ -5,6 +5,7 @@
 #include "optimization/metrics.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <stdexcept>
 
@@ -57,8 +58,18 @@ BenchmarkResult runBenchmark(runtime::Session& session, const seed::Seed& seed, 
     std::vector<double> gpuSamples;
     wallSamples.reserve(static_cast<std::size_t>(frames));
     gpuSamples.reserve(static_cast<std::size_t>(frames));
+    // Board power is only meaningful when rendering on a real NVIDIA GPU; skip software Vulkan
+    // devices (llvmpipe/lavapipe/SwiftShader) because NVML would report idle board power instead.
+    const auto isSoftwareDevice = [](const std::string& name) {
+        std::string lower;
+        lower.reserve(name.size());
+        for (const char c : name)
+            lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        return lower.find("llvmpipe") != std::string::npos || lower.find("lavapipe") != std::string::npos ||
+               lower.find("swiftshader") != std::string::npos || lower.find("software") != std::string::npos;
+    };
     GpuPowerSampler powerSampler;
-    if (result.backend == runtime::Backend::Gpu)
+    if (result.backend == runtime::Backend::Gpu && !isSoftwareDevice(result.deviceName))
         (void)powerSampler.start(result.deviceName);
     for (int i = 0; i < frames; ++i) {
         const runtime::RenderOutcome outcome = session.render(seed, options, false);

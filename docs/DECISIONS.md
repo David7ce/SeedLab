@@ -633,6 +633,8 @@ parallel benchmark runs were discarded because concurrent GPU work inflated wall
 **Consequences.** Future optimizations can now be judged on energy per frame alongside wall/GPU time. Energy
 comparisons still need same-machine, idle-GPU runs and enough frames; CPU/DRAM energy remains unmeasured. This is
 measurement infrastructure, not a runtime cost for `render`/`preview` (sampler only runs inside `benchmark`).
+Software Vulkan devices (`llvmpipe`/`lavapipe`/SwiftShader) are excluded because NVML would report idle board
+power while rendering happens on the CPU (observed in WSL2: 39.7 W idle reported for llvmpipe).
 
 ## Open questions / revisit triggers
 

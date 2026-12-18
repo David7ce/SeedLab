@@ -10,6 +10,13 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **CI/portabilidad (2026-12-18)**: `.github/workflows/ci.yml` (Windows `build.ps1` + Ubuntu 24.04 con
+  `scripts/bootstrap.sh`) y build Linux/WSL2 verificado en Ubuntu 26.04 con GCC 15, CMake+Ninja y 15/15 tests
+  pasando (Vulkan software `llvmpipe`; los tests GPU también corren ahí). En runners sin GPU los
+  `backend-cpu-gpu-*` devuelven 77 y CTest los marca skipped. `benchmark` mide energía GPU opcional vía NVML
+  (D25): `volcano` v10 ~149 W / 4.42 J/frame; `landscape` 4AA ~157 W / 2.99 J/frame (RTX 2060 SUPER, incluye
+  consumo en reposo de la placa; se omite en dispositivos Vulkan software).
+
 ## Estado actual
 
 - Consulta `git log -1` para el último commit. Hitos recientes: bootstrap v1/v2 con AA, v3 con animación, nubes,

@@ -140,6 +140,22 @@ pwsh build.ps1 -Clean             # clean rebuild
 `cmake --build` from a plain PowerShell session fails because the MSVC include environment is not loaded; use
 `pwsh build.ps1` or `Enter-VsDevShell` first.
 
+Linux / WSL2 and CI (Ubuntu runner; X11/Wayland dev headers let SDL3 configure):
+
+```bash
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+  libxtst-dev libxkbcommon-dev libwayland-dev
+bash scripts/bootstrap.sh       # pinned Slang into ~/.cache/seedlab (SEEDLAB_CACHE_DIR)
+cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux
+ctest --test-dir build-linux --output-on-failure
+```
+
+`.github/workflows/ci.yml` runs the Windows (`build.ps1`) and Ubuntu builds; on runners without a Vulkan device the
+`backend-cpu-gpu-*` tests return 77 and CTest reports them skipped. WSL2 with Mesa `llvmpipe` actually passes all 15
+tests (software Vulkan; not a performance/energy reference).
+
 Verification after renderer/shader changes:
 
 ```powershell

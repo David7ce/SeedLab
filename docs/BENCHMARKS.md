@@ -97,8 +97,9 @@ build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
   dependency; Windows `nvml.dll`, Linux `libnvidia-ml.so.1`) and polls `nvmlDeviceGetPowerUsage` on a background
   thread every ~20 ms. Board power is integrated over the exact timed-loop window; `energy_joules_per_frame =
   joules_total / frames`. It includes GPU idle/desktop draw and is therefore an **estimate of total GPU energy
-  during the loop**, not marginal render energy; compare runs on the same idle machine. Without NVML or a power
-  sensor, JSON records `energy_measured: false` (e.g. CPU backend or non-NVIDIA GPUs).
+  during the loop**, not marginal render energy; compare runs on the same idle machine. Without NVML, a power
+  sensor or a hardware Vulkan device (software `llvmpipe`/`lavapipe`/SwiftShader is skipped because NVML would only
+  report idle board power), JSON records `energy_measured: false` (e.g. CPU backend or non-NVIDIA GPUs).
 
 ## Results
 
