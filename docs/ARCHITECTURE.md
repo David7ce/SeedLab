@@ -180,13 +180,15 @@ values.
 - **Hydraulic erosion (v11):** the shallow grid `SimCell` grew from 16 to 32 bytes (eta, u, v, pad, height,
   sediment, pad1, pad2). `shaders/shallow.slang` and CPU `gridStep` run the same per-cell erosion/deposition block
   using flow speed and water depth (`cap = capacity*speed*max(depth+eta,0)`), with explicit conservative upwind
-  sediment advection from input face velocities, relaxing `height`/`sediment` with
-  `|height| <= max_delta` and conserving `height+sediment`. `objects.slang` reads the same 32-byte cell layout.
+  sediment advection from input face velocities; capacity is multiplied by `(1 + 2*bedSlope)` where
+  `bedSlope = sqrt((hE-hW)²+(hN-hS)²)/(2*dx)`, and momentum uses the effective surface gradient
+  `(eta + height)` so bed changes feed back into flow (legacy seeds keep plain `eta`). Erosion/deposition relaxes
+  `height`/`sediment` with `|height| <= max_delta` and conserves `height+sediment`. `objects.slang` reads the same 32-byte cell layout.
   `landscape.slang` (next variant, under `SEEDLAB_NEXT`) adds nearest-cell `erosionHeightAt` to terrain height when
   `shallowB.w > 0.5` (`makeUniforms` sets it for v11 enabled erosion); CPU mirrors it in `sceneTerrainHeight` via
-  `shallowSampleHeight`. Disabled/legacy seeds keep zero fields and bit-identical hashes. Coupling is one-way:
-  flow -> sediment advection + erosion -> rendered height; no wet/dry, slope-limited talus, or flow re-solve over
-  eroded bathymetry.
+  `shallowSampleHeight`. Disabled/legacy seeds keep zero fields and bit-identical hashes. Coupling is two-way
+  (flow -> sediment advection + erosion -> bed surface gradient -> momentum -> rendered height); still linear
+  shallow-water waves, no wet/dry, no thermal talus.
 - **World operations (v8):** `world.operations` is an ordered list of up to 16 registered ops uploaded into
   binding 5 (`WorldOp` packs: a = `{type, ...}`, b = params). `GpuRenderer` loads two landscape pipelines from
   the same source: `landscape.main.spv` compiled without `SEEDLAB_WORLD` (legacy path, source kept unchanged)

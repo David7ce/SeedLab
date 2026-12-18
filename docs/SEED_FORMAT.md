@@ -413,12 +413,14 @@ caustics, underwater multiple scattering or total internal reflection (the camer
 
 Per shallow step and cell: suspended `sediment` is first advected by conservative explicit upwind fluxes using the
 input state's face velocities (`u` east, `v` north; boundary faces zero when closed), then
-`speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth`;
+speed/depth and the v11 bed-slope term (`slope = sqrt((hE-hW)²+(hN-hS)²)/(2*dx)`):
+`speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth*(1+2*slope)`;
 if `sediment<cap`, erode `e=min((cap-sediment)*erode_rate*dt, max(0,height+max_delta))` (`height-=e, sediment+=e`);
 else deposit `d=min((sediment-cap)*deposit_rate*dt, sediment, max(0,max_delta-height))` (`height+=d, sediment-=d`).
 `height` and `sediment` are stored in the 32-byte `SimCell`; rendered terrain adds nearest-cell sampled `height`
-(`erosionHeightAt`, single load with power-of-two wrap for performance). One-way coupling: flow drives advection/erosion,
-flow is not re-solved over eroded bathymetry; no wet/dry shoreline and no slope-limited thermal erosion.
+(`erosionHeightAt`, single load with power-of-two wrap for performance). When erosion is enabled, momentum uses the
+effective surface gradient `(eta + height)` so the bed feeds back into the flow (two-way stylized coupling); it is
+still the linear shallow-water wave equation (no nonlinear advection), no wet/dry shoreline, no thermal talus.
 
 ### World operations (v8 only, required `world.operations` array of at most 16 ops)
 

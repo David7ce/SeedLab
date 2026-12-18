@@ -176,11 +176,30 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
         for (int i = 0; i < n; ++i) {
             const float xCenter = leftX + (static_cast<float>(i) + 0.5f) * dx;
             const int c = cellIndex(i, j, n, periodic);
+            const int idxL = cellIndex(i - 1, j, n, periodic);
+            const int idxD = cellIndex(i, j - 1, n, periodic);
+            const int idxR = cellIndex(i + 1, j, n, periodic);
+            const int idxU = cellIndex(i, j + 1, n, periodic);
+            const bool erosionOn = erosionActive && !in.height.empty();
+            float hC = 0.0f, hE = 0.0f, hW = 0.0f, hN = 0.0f, hS = 0.0f;
+            if (erosionOn) {
+                hC = in.height[static_cast<std::size_t>(c)];
+                hE = in.height[static_cast<std::size_t>(idxR)];
+                hW = in.height[static_cast<std::size_t>(idxL)];
+                hN = in.height[static_cast<std::size_t>(idxU)];
+                hS = in.height[static_cast<std::size_t>(idxD)];
+            }
             const float eta = in.eta[static_cast<std::size_t>(c)];
-            const float etaR = in.eta[static_cast<std::size_t>(cellIndex(i + 1, j, n, periodic))];
-            const float etaU = in.eta[static_cast<std::size_t>(cellIndex(i, j + 1, n, periodic))];
-            float u = drag * in.u[static_cast<std::size_t>(c)] - gravity * dt * (etaR - eta) / dx;
-            float v = drag * in.v[static_cast<std::size_t>(c)] - gravity * dt * (etaU - eta) / dx;
+            const float etaR = in.eta[static_cast<std::size_t>(idxR)];
+            const float etaU = in.eta[static_cast<std::size_t>(idxU)];
+            float dER = etaR - eta;
+            float dEU = etaU - eta;
+            if (erosionOn) {
+                dER = (etaR + hE) - (eta + hC);
+                dEU = (etaU + hN) - (eta + hC);
+            }
+            float u = drag * in.u[static_cast<std::size_t>(c)] - gravity * dt * dER / dx;
+            float v = drag * in.v[static_cast<std::size_t>(c)] - gravity * dt * dEU / dx;
             applyForcing(u, leftX + (static_cast<float>(i) + 1.0f) * dx, zCenter, true);
             applyForcing(v, xCenter, leftZ + (static_cast<float>(j) + 1.0f) * dx, false);
             if (!periodic) {
@@ -189,12 +208,14 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
                 if (j == n - 1)
                     v = 0.0f;
             }
-            const int idxL = cellIndex(i - 1, j, n, periodic);
-            const int idxD = cellIndex(i, j - 1, n, periodic);
-            float uLeft = drag * in.u[static_cast<std::size_t>(idxL)] -
-                          gravity * dt * (eta - in.eta[static_cast<std::size_t>(idxL)]) / dx;
-            float vDown = drag * in.v[static_cast<std::size_t>(idxD)] -
-                          gravity * dt * (eta - in.eta[static_cast<std::size_t>(idxD)]) / dx;
+            float dEL = eta - in.eta[static_cast<std::size_t>(idxL)];
+            float dED = eta - in.eta[static_cast<std::size_t>(idxD)];
+            if (erosionOn) {
+                dEL = (eta + hC) - (in.eta[static_cast<std::size_t>(idxL)] + hW);
+                dED = (eta + hC) - (in.eta[static_cast<std::size_t>(idxD)] + hS);
+            }
+            float uLeft = drag * in.u[static_cast<std::size_t>(idxL)] - gravity * dt * dEL / dx;
+            float vDown = drag * in.v[static_cast<std::size_t>(idxD)] - gravity * dt * dED / dx;
             applyForcing(uLeft, leftX + static_cast<float>(i) * dx, zCenter, true);
             applyForcing(vDown, xCenter, leftZ + static_cast<float>(j) * dx, false);
             if (!periodic) {
@@ -227,8 +248,6 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
             float sed = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(c)];
             if (erosionActive) {
                 // Conservative explicit upwind sediment advection using shared face velocities from the input state.
-                const int idxR = cellIndex(i + 1, j, n, periodic);
-                const int idxU = cellIndex(i, j + 1, n, periodic);
                 const float sedE = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxR)];
                 const float sedW = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxL)];
                 const float sedN = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxU)];
@@ -252,7 +271,9 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
                 sed = std::max(sed + (dt / dx) * ((fW - fE) + (fS - fN)), 0.0f);
                 const float waterDepth = std::max(depth + etaNew, 0.0f);
                 const float speed = std::sqrt(u * u + v * v);
-                const float cap = erosion->capacity * speed * waterDepth;
+                const float bedSlope =
+                    std::sqrt((hE - hW) * (hE - hW) + (hN - hS) * (hN - hS)) / (2.0f * dx);
+                const float cap = erosion->capacity * speed * waterDepth * (1.0f + 2.0f * bedSlope);
                 if (sed < cap) {
                     float e = (cap - sed) * erosion->erodeRate * dt;
                     e = std::min(e, std::max(0.0f, hgt + erosion->maxDelta));

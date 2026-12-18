@@ -12,7 +12,9 @@ licencias; revisar antes de adoptar algoritmos externos).
 
 - **Erosion v11 (2026-12-18)**: seed v11 añade `water.erosion` (obligatorio v11, sólo shallow) y campos
   `height/sediment` en `SimCell` (32 B/celda) con erosión/deposición acoplada al flujo shallow (`cap =
-  capacity*speed*depth`, conservación `height+sediment`, `|height|<=max_delta`, acoplamiento unidireccional).
+  capacity*speed*depth*(1+2*slope)`, conservación `height+sediment`, `|height|<=max_delta`, acoplamiento bidireccional:
+  advección upwind de sedimento y superficie efectiva `eta+height` en el momento; hash t=3 `a24aa6a6...`, paridad
+  0.0317/255 / 63.12 dB, ~32.3 ms / 4.50 J por frame).
   Nuevo seed `seeds/erosion.seed.json` (id `b76adebe...`, hash t=3 `61318d50...`; advección upwind de sedimento,
   muestreo nearest-cell en render, ~31-32 ms / 4.4-4.7 J por frame), test `backend-cpu-gpu-erosion`
   (MAE 0.0318, PSNR 63.10 dB), 16/16 CTest. Hashes legacy/v10 recheckeados intactos.

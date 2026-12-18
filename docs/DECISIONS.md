@@ -667,7 +667,7 @@ baselines in one session because GPU clock/thermal drift is larger than these de
 erosion and stream/pool maps, but a full coupled shallow-water + terrain re-solve would be large, fragile and hard to
 keep CPU/GPU parity/determinism.
 
-**Decision.** Add a minimal, deterministic, one-way erosion vertical slice in seed v11: `water.erosion`
+**Decision.** Add a deterministic erosion vertical slice in seed v11: `water.erosion`
 (required block, shallow-only) uploaded into `shallow.slang` params `f`; `SimCell` grows to 32 bytes carrying
 `height` and `sediment`; per step the shallow velocity/depth drives stream-power target capacity
 `cap=capacity*speed*max(depth+eta,0)` with erode/deposit relaxation, `|height|<=max_delta`, conserving
@@ -677,16 +677,17 @@ bilinear sampling cost +9.5 ms per frame (29.4 → 38.9 ms at t=0) for 4 loads +
 nearest + bitmask gives 32.3 ms and changes the image by MAE 0.20/255 vs bilinear. Legacy/v1-v10 seeds upload zero
 erosion params and keep zero fields, preserving all verified hashes. `objects.slang` uses the same 32-byte layout.
 
-**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `61318d50...` (latest sediment-advection
-revision); `backend-cpu-gpu-erosion` MAE 0.0318/255, PSNR 63.10 dB; benchmark 30.9-32.3 ms wall / 30.7-32.1 ms GPU,
-4.37-4.67 J/frame (NVML, thermal state varies);
+**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `a24aa6a6...` (latest bed-feedback /
+slope-capacity revision); `backend-cpu-gpu-erosion` MAE 0.0317/255, PSNR 63.12 dB; benchmark 32.34 ms wall /
+32.10 ms GPU, 4.50 J/frame (139.2 W mean NVML; thermal state varies);
 128x128 SimCell ping-pong 2x0.5 MiB. 16/16 CTest pass on Windows (15 + new erosion parity).
 
-**Consequences / limitations.** It is a stylized one-way coupling: flow drives erosion/deposition and rendered
-terrain; suspended sediment now advects conservatively (explicit upwind using input face velocities), but the
-shallow solver does not re-solve over eroded bathymetry, there is no wet/dry shoreline, slope-limited talus/thermal
-erosion or flow-over-eroded-bed pressure gradient. Next natural steps: bed-slope feedback in momentum, slope/stream
-power term, and river/lake pooling maps inspired by SimpleHydrology.
+**Consequences / limitations.** Stylized two-way coupling: flow drives conservative upwind sediment advection +
+erosion/deposition; capacity is amplified by `(1 + 2*bedSlope)`; momentum uses the effective surface gradient
+`(eta + height)` so the eroded bed feeds back into flow, and rendered terrain adds sampled height. It is still the
+linear shallow-water wave equation (no nonlinear advection), with no wet/dry shoreline, thermal talus/failure, or
+separate lake/river pooling maps. Next natural steps: wet/dry shoreline, thermal talus, river/lake accumulation maps
+inspired by SimpleHydrology, and energy-driven shader refactor.
 
 ## Open questions / revisit triggers
 

@@ -74,16 +74,37 @@ void simulate(uint3 tid : SV_DispatchThreadID)
 
     bool periodic = P.b.z < 0.5;
     int c = cellIndex(i, j, n, periodic);
+    int idxL = cellIndex(i - 1, j, n, periodic);
+    int idxD = cellIndex(i, j - 1, n, periodic);
+    int idxR = cellIndex(i + 1, j, n, periodic);
+    int idxU = cellIndex(i, j + 1, n, periodic);
     SimCell cell = inputState[c];
+    bool erosionOn = P.f.x > 0.0 && P.f.w > 0.0 && (P.f.y > 0.0 || P.f.z > 0.0);
+    float hC = 0.0, hE = 0.0, hW = 0.0, hN = 0.0, hS = 0.0;
+    if (erosionOn)
+    {
+        hC = inputState[c].height;
+        hE = inputState[idxR].height;
+        hW = inputState[idxL].height;
+        hN = inputState[idxU].height;
+        hS = inputState[idxD].height;
+    }
     float eta = cell.eta;
-    float etaR = inputState[cellIndex(i + 1, j, n, periodic)].eta;
-    float etaU = inputState[cellIndex(i, j + 1, n, periodic)].eta;
+    float etaR = inputState[idxR].eta;
+    float etaU = inputState[idxU].eta;
     float drag = 1.0 - P.b.y * P.a.z;
     float gravity = P.b.x;
     float dx = P.a.y;
     float dt = P.a.z;
-    float u = drag * cell.u - gravity * dt * (etaR - eta) / dx;
-    float v = drag * cell.v - gravity * dt * (etaU - eta) / dx;
+    float dER = etaR - eta;
+    float dEU = etaU - eta;
+    if (erosionOn)
+    {
+        dER = (etaR + hE) - (eta + hC);
+        dEU = (etaU + hN) - (eta + hC);
+    }
+    float u = drag * cell.u - gravity * dt * dER / dx;
+    float v = drag * cell.v - gravity * dt * dEU / dx;
 
     float windCoupling = P.d.z;
     float electricCoupling = P.d.w;
@@ -116,10 +137,15 @@ void simulate(uint3 tid : SV_DispatchThreadID)
             v = 0.0;
     }
 
-    int idxL = cellIndex(i - 1, j, n, periodic);
-    int idxD = cellIndex(i, j - 1, n, periodic);
-    float uLeft = drag * inputState[idxL].u - gravity * dt * (eta - inputState[idxL].eta) / dx;
-    float vDown = drag * inputState[idxD].v - gravity * dt * (eta - inputState[idxD].eta) / dx;
+    float dEL = eta - inputState[idxL].eta;
+    float dED = eta - inputState[idxD].eta;
+    if (erosionOn)
+    {
+        dEL = (eta + hC) - (inputState[idxL].eta + hW);
+        dED = (eta + hC) - (inputState[idxD].eta + hS);
+    }
+    float uLeft = drag * inputState[idxL].u - gravity * dt * dEL / dx;
+    float vDown = drag * inputState[idxD].v - gravity * dt * dED / dx;
     if (forcing)
     {
         float modUL = windModulation(leftX + float(i) * dx, zCenter, leftX, leftZ, domain);
@@ -159,11 +185,9 @@ void simulate(uint3 tid : SV_DispatchThreadID)
 
     float hgt = cell.height;
     float sed = cell.sediment;
-    if (P.f.x > 0.0 && P.f.w > 0.0 && (P.f.y > 0.0 || P.f.z > 0.0))
+    if (erosionOn)
     {
         // Conservative explicit upwind sediment advection using shared face velocities from inputState.
-        int idxR = cellIndex(i + 1, j, n, periodic);
-        int idxU = cellIndex(i, j + 1, n, periodic);
         float sedE = inputState[idxR].sediment;
         float sedW = inputState[idxL].sediment;
         float sedN = inputState[idxU].sediment;
@@ -187,7 +211,8 @@ void simulate(uint3 tid : SV_DispatchThreadID)
         sed = max(sed + (dt / dx) * ((fW - fE) + (fS - fN)), 0.0);
         float waterDepth = max(P.a.w + etaNew, 0.0);
         float speed = sqrt(u * u + v * v);
-        float cap = P.f.x * speed * waterDepth;
+        float bedSlope = sqrt((hE - hW) * (hE - hW) + (hN - hS) * (hN - hS)) / (2.0 * dx);
+        float cap = P.f.x * speed * waterDepth * (1.0 + 2.0 * bedSlope);
         if (sed < cap)
         {
             float e = (cap - sed) * P.f.y * dt;
