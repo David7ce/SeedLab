@@ -655,6 +655,12 @@ float3 shadeWater(float3 p, float3 rd)
     return color;
 }
 
+#if SEEDLAB_NEXT
+void resolveCaveHit(float3 ro, float3 rd, int maxSteps, float minH, float maxH, inout bool hit, inout float tHit,
+                    out bool caveWall, out float3 caveNormal);
+float3 shadeCaveWall(float3 p, float3 rd, float3 n);
+#endif
+
 float3 shadeWaterOptics(float3 p, float3 rd, float maxH)
 {
     uint seed = G.info.x;
@@ -699,10 +705,27 @@ float3 shadeWaterOptics(float3 p, float3 rd, float maxH)
     float offset = 0.05;
     float3 underwaterOrigin = p + rt * offset;
     float tSeabed = 0.0;
-    if (intersectTerrain(underwaterOrigin, rt, int(G.misc.z), -0.35 * G.terrainA.x - 0.01, maxH, tSeabed))
+    float minH = -0.35 * G.terrainA.x - 0.01;
+    bool seabedHit = intersectTerrain(underwaterOrigin, rt, int(G.misc.z), minH, maxH, tSeabed);
+#if SEEDLAB_NEXT
+    bool seabedCaveWall = false;
+    float3 seabedCaveNormal = float3(0.0, 1.0, 0.0);
+    if (seabedHit && G.worldA.x > 0.5)
+        resolveCaveHit(underwaterOrigin, rt, int(G.misc.z), minH, maxH, seabedHit, tSeabed, seabedCaveWall,
+                       seabedCaveNormal);
+#endif
+    if (seabedHit)
     {
         float3 q = underwaterOrigin + rt * tSeabed;
-        float3 seabed = shadeTerrain(q, maxH);
+        float3 seabed;
+#if SEEDLAB_NEXT
+        if (seabedCaveWall)
+            seabed = shadeCaveWall(q, rt, seabedCaveNormal);
+        else
+            seabed = shadeTerrain(q, maxH);
+#else
+        seabed = shadeTerrain(q, maxH);
+#endif
         float dist = offset + tSeabed;
         float3 transmittance = float3(exp(-G.opticsA.y * dist), exp(-G.opticsA.z * dist), exp(-G.opticsA.w * dist));
         refracted = seabed * transmittance + deep * (float3(1.0, 1.0, 1.0) - transmittance);

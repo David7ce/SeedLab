@@ -10,6 +10,10 @@ namespace seedlab::synthesis {
 
 using core::Vec3;
 
+void resolveCaveHit(const seed::Seed& s, const CompiledScene& cs, Vec3 ro, Vec3 rd, int maxSteps, bool& hit,
+                    float& tHit, bool& caveWall, Vec3& caveNormal);
+Vec3 shadeCaveWall(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3 rd, Vec3 n);
+
 namespace {
 
 constexpr float MAX_RAY_DISTANCE = 900.0f;
@@ -525,9 +529,17 @@ Vec3 shadeWaterOptics(const seed::Seed& s, const CompiledScene& cs, Vec3 p, Vec3
     constexpr float UNDERWATER_OFFSET = 0.05f;
     const Vec3 underwaterOrigin = p + rt * UNDERWATER_OFFSET;
     float tSeabed = 0.0f;
-    if (intersectTerrain(s, cs, underwaterOrigin, rt, static_cast<int>(s.execution.maxSteps), tSeabed)) {
+    bool seabedHit =
+        intersectTerrain(s, cs, underwaterOrigin, rt, static_cast<int>(s.execution.maxSteps), tSeabed);
+    bool seabedCaveWall = false;
+    Vec3 seabedCaveNormal{0.0f, 1.0f, 0.0f};
+    if (seabedHit && s.version >= 10 && !s.world.operations.empty())
+        resolveCaveHit(s, cs, underwaterOrigin, rt, static_cast<int>(s.execution.maxSteps), seabedHit, tSeabed,
+                       seabedCaveWall, seabedCaveNormal);
+    if (seabedHit) {
         const Vec3 q = underwaterOrigin + rt * tSeabed;
-        const Vec3 seabed = shadeTerrain(s, cs, q);
+        const Vec3 seabed =
+            seabedCaveWall ? shadeCaveWall(s, cs, q, rt, seabedCaveNormal) : shadeTerrain(s, cs, q);
         const float dist = UNDERWATER_OFFSET + tSeabed;
         const Vec3 transmittance{std::exp(-optics.absorption.x * dist),
                                  std::exp(-optics.absorption.y * dist),

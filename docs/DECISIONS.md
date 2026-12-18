@@ -715,9 +715,11 @@ and shader `geometrySdf` mirror the same math, gated by `G.geomB.y` / `seed.vers
 bit-identical (geometry v9 hash/parity rechecked). Bounds include orbit extents. New seed `seeds/rings_rain.seed.json`
 (id `00973b9230ee3b0464b55673475aa38b7910442c54bb5a1b539e66c6a836d6f7`): 6 orbiting/spinning torus rings around the
 volcano in rain at t=2 hash `8c22a382...` (t=0 `889bfc22...`), parity `backend-cpu-gpu-rings` MAE 0.0297/255,
-PSNR 63.40 dB; benchmark 28.83 ms wall / 27.82 ms GPU, 3.90 J/frame. 17/17 CTest. Limitation: transforms are
-Euler-only (no scale), orbit is horizontal around Y, rings/lava remain stylized; undersea cave through water optics
-still pending.
+PSNR 63.40 dB; benchmark 28.83 ms wall / 27.82 ms GPU, 3.90 J/frame. 17/17 CTest. Also v12 (next shader)
+`shadeWaterOptics` seabed march now runs `resolveCaveHit` and shades `shadeCaveWall`, so submerged cave cavities are
+carved through the refracted-water path on CPU and GPU; existing hashes unchanged. Limitation: transforms are
+Euler-only (no scale), orbit is horizontal around Y, lava/rings remain stylized; no dedicated undersea-cave gallery seed
+yet.
 
 ## Open questions / revisit triggers
 
