@@ -1,4 +1,5 @@
 #include "seed/seed.hpp"
+#include "synthesis/generate.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -783,6 +784,21 @@ int main() {
             CHECK(replaceOnce(text, "\"version\":12", "\"version\":11"));
             expectInvalid("v11-geom-transform", text, "unknown field");
         }
+    }
+
+    // Procedural motif generator: every motif yields valid deterministic v12 seeds, variants differ.
+    for (const auto& motif : synthesis::motifs()) {
+        const seed::Seed a = synthesis::generateSeed(motif.name, 7, 0);
+        const seed::Seed b = synthesis::generateSeed(motif.name, 7, 0);
+        const seed::Seed c = synthesis::generateSeed(motif.name, 7, 1);
+        CHECK(seed::validateSeed(a).ok());
+        CHECK(a.version == 12);
+        CHECK(seed::seedId(a) == seed::seedId(b));
+        CHECK(seed::seedId(a) != seed::seedId(c));
+        const seed::LoadResult round = seed::loadSeedString(seed::canonicalJson(a));
+        CHECK(round.ok());
+        if (round.ok())
+            CHECK(seed::seedId(*round.seed) == seed::seedId(a));
     }
 
     if (failures != 0) {

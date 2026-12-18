@@ -123,6 +123,10 @@ build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
 
+# Generate procedural world variants (deterministic motifs -> strict v12 seeds)
+build\seedlab.exe generate --list-motifs
+build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output worlds
+
 # Benchmark
 build\seedlab.exe benchmark seeds\coast.seed.json
 build\seedlab.exe benchmark seeds\swell.seed.json --warmup 5 --frames 30

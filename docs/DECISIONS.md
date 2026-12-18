@@ -721,6 +721,16 @@ carved through the refracted-water path on CPU and GPU; existing hashes unchange
 Euler-only (no scale), orbit is horizontal around Y, lava/rings remain stylized; no dedicated undersea-cave gallery seed
 yet.
 
+### D30. `seedlab generate` procedural motif generator (2026-12-18)
+
+**Decision.** Add `synthesis::generateSeed(motif, seed, variant)` + CLI `seedlab generate --list-motifs`,
+`--motif`, `--seed N`, `--variants K`, `--output PATH`: deterministic PCG32 parameter exploration producing strict
+validated v12 seeds. Motifs for now: `volcanic-coast`, `rings-storm` (4-8 orbiting/spinning torus rings + heavy
+rain) and `undersea-cave` (shallow coast + optics + submerged ellipsoidal cave). Same motif/seed/variant is
+byte-identical; variants differ; generated seeds round-trip and pass CPU/GPU parity (undersea-cave variant t=2:
+MAE 0.0326/255, PSNR 63.01 dB). LLM adapters (DeepSeek V4.1 Flash 1214 / Claude Sonnet 5.5) are layer above this
+and remain optional.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

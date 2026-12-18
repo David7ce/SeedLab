@@ -9,6 +9,7 @@
 #include "optimization/experiment.hpp"
 #include "runtime/session.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/generate.hpp"
 #include "synthesis/landscape.hpp"
 
 #include <SDL3/SDL.h>
@@ -41,6 +42,7 @@ Usage:
   seedlab render <seed.json> --output <image.png> [options]
   seedlab benchmark <seed.json> [options]
   seedlab experiment <seed.json> [options]
+  seedlab generate --motif NAME --seed N [--variants K] [--output PATH]
   seedlab video <seed.json> [options]
   seedlab preview|play <seed.json> [options]
   seedlab version
@@ -70,6 +72,13 @@ Experiment options:
   --seed N              deterministic experiment seed (default 1)
   --warmup N            warmup renders per candidate (default 1)
   --frames N            measured renders per candidate (default 3)
+
+Generate options (deterministic procedural motifs -> strict v12 seeds):
+  --list-motifs         list available motifs and exit
+  --motif NAME          motif to generate (default volcanic-coast)
+  --seed N              base seed number (default 1)
+  --variants K          number of similar-but-different variants (default 1)
+  --output PATH         output .json (single) or directory (variants); default seed.json
 
 Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
   --output FILE.mp4     video output path (default seedlab.mp4)
@@ -1167,6 +1176,63 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
 
 } // namespace
 
+int cmdGenerate(int argc, char** argv) {
+    std::string motif = "volcanic-coast";
+    std::string output = "seed.json";
+    std::uint32_t seedNumber = 1;
+    std::uint32_t variants = 1;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            std::cout << USAGE;
+            return 0;
+        }
+        if (arg == "--list-motifs") {
+            for (const auto& m : synthesis::motifs())
+                std::cout << "  " << m.name << " - " << m.description << "\n";
+            return 0;
+        }
+        auto value = [&]() -> std::string {
+            if (i + 1 >= argc)
+                throw std::runtime_error(arg + " needs a value");
+            return argv[++i];
+        };
+        if (arg == "--motif") motif = value();
+        else if (arg == "--output") output = value();
+        else if (arg == "--seed") seedNumber = static_cast<std::uint32_t>(parseU32(value(), arg));
+        else if (arg == "--variants") variants = static_cast<std::uint32_t>(parseU32(value(), arg));
+        else throw std::runtime_error("unknown option " + arg);
+    }
+    if (variants < 1 || variants > 64)
+        throw std::runtime_error("--variants must be in [1, 64]");
+    if (!synthesis::isMotif(motif))
+        throw std::runtime_error("unknown motif '" + motif + "' (use --list-motifs)");
+    const bool singleFile = variants == 1 && output.size() >= 5 && output.substr(output.size() - 5) == ".json";
+    std::filesystem::path outBase(output);
+    if (!singleFile)
+        std::filesystem::create_directories(outBase);
+    for (std::uint32_t v = 0; v < variants; ++v) {
+        seed::Seed s = synthesis::generateSeed(motif, seedNumber, v);
+        const seed::ValidationResult valid = seed::validateSeed(s);
+        if (!valid.ok()) {
+            std::string msg = "generated seed failed validation:";
+            for (const auto& e : valid.errors) msg += " [" + e + "]";
+            throw std::runtime_error(msg);
+        }
+        std::filesystem::path file = singleFile
+            ? outBase
+            : outBase / (motif + "-" + std::to_string(seedNumber) + "-v" + std::to_string(v) + ".seed.json");
+        std::ofstream f(file, std::ios::binary);
+        if (!f) throw std::runtime_error("cannot write '" + file.string() + "'");
+        f << seed::prettyJson(s);
+        f.close();
+        const seed::LoadResult check = seed::loadSeedFile(file);
+        if (!check.ok()) throw std::runtime_error("written seed failed round-trip: " + file.string());
+        std::cout << "  " << file.string() << "  id=" << seed::seedId(s) << "\n";
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 2) {
@@ -1184,6 +1250,7 @@ int main(int argc, char** argv) {
         if (command == "render") return cmdRender(argc, argv, argv[0]);
         if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
         if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
+        if (command == "generate") return cmdGenerate(argc, argv);
         if (command == "video") return cmdVideo(argc, argv, argv[0]);
         if (command == "preview" || command == "play") return cmdPreview(argc, argv, argv[0]);
         std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());
