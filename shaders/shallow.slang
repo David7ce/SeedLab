@@ -161,6 +161,30 @@ void simulate(uint3 tid : SV_DispatchThreadID)
     float sed = cell.sediment;
     if (P.f.x > 0.0 && P.f.w > 0.0 && (P.f.y > 0.0 || P.f.z > 0.0))
     {
+        // Conservative explicit upwind sediment advection using shared face velocities from inputState.
+        int idxR = cellIndex(i + 1, j, n, periodic);
+        int idxU = cellIndex(i, j + 1, n, periodic);
+        float sedE = inputState[idxR].sediment;
+        float sedW = inputState[idxL].sediment;
+        float sedN = inputState[idxU].sediment;
+        float sedS = inputState[idxD].sediment;
+        float uEastFace = cell.u;
+        if (!periodic && i == n - 1)
+            uEastFace = 0.0;
+        float uWestFace = inputState[idxL].u;
+        if (!periodic && i == 0)
+            uWestFace = 0.0;
+        float vNorthFace = cell.v;
+        if (!periodic && j == n - 1)
+            vNorthFace = 0.0;
+        float vSouthFace = inputState[idxD].v;
+        if (!periodic && j == 0)
+            vSouthFace = 0.0;
+        float fE = uEastFace * (uEastFace >= 0.0 ? sed : sedE);
+        float fW = uWestFace * (uWestFace >= 0.0 ? sedW : sed);
+        float fN = vNorthFace * (vNorthFace >= 0.0 ? sed : sedN);
+        float fS = vSouthFace * (vSouthFace >= 0.0 ? sedS : sed);
+        sed = max(sed + (dt / dx) * ((fW - fE) + (fS - fN)), 0.0);
         float waterDepth = max(P.a.w + etaNew, 0.0);
         float speed = sqrt(u * u + v * v);
         float cap = P.f.x * speed * waterDepth;

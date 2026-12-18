@@ -411,12 +411,14 @@ caustics, underwater multiple scattering or total internal reflection (the camer
 | `water.erosion.deposit_rate` | float | 0..20 | relaxation rate when `sediment > cap` (1/s) |
 | `water.erosion.max_delta` | float | 0..20 | clamp on `|height|` per cell (world units) |
 
-Per shallow step and cell: `speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth`;
+Per shallow step and cell: suspended `sediment` is first advected by conservative explicit upwind fluxes using the
+input state's face velocities (`u` east, `v` north; boundary faces zero when closed), then
+`speed=sqrt(u²+v²)`, `waterDepth=max(depth+eta,0)`, `cap=capacity*speed*waterDepth`;
 if `sediment<cap`, erode `e=min((cap-sediment)*erode_rate*dt, max(0,height+max_delta))` (`height-=e, sediment+=e`);
 else deposit `d=min((sediment-cap)*deposit_rate*dt, sediment, max(0,max_delta-height))` (`height+=d, sediment-=d`).
 `height` and `sediment` are stored in the 32-byte `SimCell`; rendered terrain adds nearest-cell sampled `height`
-(`erosionHeightAt`, single load with power-of-two wrap for performance). One-way coupling: flow drives erosion, flow is not re-solved over eroded bathymetry; no
-sediment advection and no wet/dry shoreline.
+(`erosionHeightAt`, single load with power-of-two wrap for performance). One-way coupling: flow drives advection/erosion,
+flow is not re-solved over eroded bathymetry; no wet/dry shoreline and no slope-limited thermal erosion.
 
 ### World operations (v8 only, required `world.operations` array of at most 16 ops)
 

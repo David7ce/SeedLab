@@ -475,9 +475,10 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
 
 Seed: `seeds/erosion.seed.json` (v11, seed id `b76adebe7cef1da36a250dae58be83d98c27d3465a7f344d41cb396eed9ccc76`)
 extends the v8 world seed with `water.erosion` enabled (`capacity=0.08`, `erode_rate=1.5`, `deposit_rate=0.6`,
-`max_delta=3.0`). Rendered t=3 s still hash: `c8350d7adcf935cd2cf67eed1374c475e5098b353727501172c9b1e5cc5eca85`.
-- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0316/255**, RMSE 0.1779/255,
-  PSNR **63.13 dB**, GPU deterministic.
+`max_delta=3.0`). Rendered t=3 s still hash: `61318d50a651b808a504b68d6014b5c168c96fb1baabff4f386dd57e1cdd35a4`
+(after adding conservative upwind sediment advection in the shallow step).
+- CPU/GPU parity (`backend-cpu-gpu-erosion`, 128x72, t=3 s = 90 steps): MAE **0.0318/255**, RMSE 0.1784/255,
+  PSNR **63.10 dB**, GPU deterministic.
 - Benchmark (`--warmup 10 --frames 30`, t=0): wall mean **32.31 ms**, GPU mean **32.10 ms**, **28.52 MPix/s**,
   process VRAM 12.5 MiB; NVML energy **144.5 W mean**, **4.67 J/frame** (includes idle/desktop draw; GPU thermal
   state varied across runs). `SimCell` buffers doubled to 32 B/cell (128x128 = 0.5 MiB per ping-pong state).

@@ -677,14 +677,16 @@ bilinear sampling cost +9.5 ms per frame (29.4 → 38.9 ms at t=0) for 4 loads +
 nearest + bitmask gives 32.3 ms and changes the image by MAE 0.20/255 vs bilinear. Legacy/v1-v10 seeds upload zero
 erosion params and keep zero fields, preserving all verified hashes. `objects.slang` uses the same 32-byte layout.
 
-**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `c8350d7a...`; `backend-cpu-gpu-erosion`
-MAE 0.0316/255, PSNR 63.13 dB; benchmark 32.31 ms wall / 32.10 ms GPU, 4.67 J/frame (144.5 W mean, NVML);
+**Measured.** `seeds/erosion.seed.json` v11 id `b76adebe...`, t=3 hash `61318d50...` (latest sediment-advection
+revision); `backend-cpu-gpu-erosion` MAE 0.0318/255, PSNR 63.10 dB; benchmark 30.9-32.3 ms wall / 30.7-32.1 ms GPU,
+4.37-4.67 J/frame (NVML, thermal state varies);
 128x128 SimCell ping-pong 2x0.5 MiB. 16/16 CTest pass on Windows (15 + new erosion parity).
 
 **Consequences / limitations.** It is a stylized one-way coupling: flow drives erosion/deposition and rendered
-terrain, but the shallow solver does not re-solve over eroded bathymetry, sediment does not advect between cells,
-there is no wet/dry shoreline or slope-limited talus/thermal erosion. Next natural steps: sediment advection /
-stream-power slope term, flow over eroded grid, and river/lake pooling maps inspired by SimpleHydrology.
+terrain; suspended sediment now advects conservatively (explicit upwind using input face velocities), but the
+shallow solver does not re-solve over eroded bathymetry, there is no wet/dry shoreline, slope-limited talus/thermal
+erosion or flow-over-eroded-bed pressure gradient. Next natural steps: bed-slope feedback in momentum, slope/stream
+power term, and river/lake pooling maps inspired by SimpleHydrology.
 
 ## Open questions / revisit triggers
 

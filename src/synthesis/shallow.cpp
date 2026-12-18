@@ -226,6 +226,30 @@ void gridStep(const seed::ShallowWaterParams& params, const ShallowState& in, Sh
             float hgt = in.height.empty() ? 0.0f : in.height[static_cast<std::size_t>(c)];
             float sed = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(c)];
             if (erosionActive) {
+                // Conservative explicit upwind sediment advection using shared face velocities from the input state.
+                const int idxR = cellIndex(i + 1, j, n, periodic);
+                const int idxU = cellIndex(i, j + 1, n, periodic);
+                const float sedE = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxR)];
+                const float sedW = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxL)];
+                const float sedN = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxU)];
+                const float sedS = in.sediment.empty() ? 0.0f : in.sediment[static_cast<std::size_t>(idxD)];
+                float uEastFace = in.u[static_cast<std::size_t>(c)];
+                if (!periodic && i == n - 1)
+                    uEastFace = 0.0f;
+                float uWestFace = in.u[static_cast<std::size_t>(idxL)];
+                if (!periodic && i == 0)
+                    uWestFace = 0.0f;
+                float vNorthFace = in.v[static_cast<std::size_t>(c)];
+                if (!periodic && j == n - 1)
+                    vNorthFace = 0.0f;
+                float vSouthFace = in.v[static_cast<std::size_t>(idxD)];
+                if (!periodic && j == 0)
+                    vSouthFace = 0.0f;
+                const float fE = uEastFace * (uEastFace >= 0.0f ? sed : sedE);
+                const float fW = uWestFace * (uWestFace >= 0.0f ? sedW : sed);
+                const float fN = vNorthFace * (vNorthFace >= 0.0f ? sed : sedN);
+                const float fS = vSouthFace * (vSouthFace >= 0.0f ? sedS : sed);
+                sed = std::max(sed + (dt / dx) * ((fW - fE) + (fS - fN)), 0.0f);
                 const float waterDepth = std::max(depth + etaNew, 0.0f);
                 const float speed = std::sqrt(u * u + v * v);
                 const float cap = erosion->capacity * speed * waterDepth;
