@@ -67,6 +67,7 @@ add_library(seedlab_gpu STATIC
     src/graphics/gpu_renderer.cpp
     src/runtime/session.cpp
     src/optimization/benchmark.cpp
+    src/optimization/energy.cpp
     src/optimization/experiment.cpp
 )
 target_link_libraries(seedlab_gpu PUBLIC seedlab_core SDL3::SDL3-static Vulkan::Headers ${CMAKE_DL_LIBS})

@@ -1,6 +1,7 @@
 #include "optimization/benchmark.hpp"
 
 #include "core/json.hpp"
+#include "optimization/energy.hpp"
 #include "optimization/metrics.hpp"
 
 #include <algorithm>
@@ -56,12 +57,17 @@ BenchmarkResult runBenchmark(runtime::Session& session, const seed::Seed& seed, 
     std::vector<double> gpuSamples;
     wallSamples.reserve(static_cast<std::size_t>(frames));
     gpuSamples.reserve(static_cast<std::size_t>(frames));
+    GpuPowerSampler powerSampler;
+    if (result.backend == runtime::Backend::Gpu)
+        (void)powerSampler.start(result.deviceName);
     for (int i = 0; i < frames; ++i) {
         const runtime::RenderOutcome outcome = session.render(seed, options, false);
         wallSamples.push_back(outcome.report.wallMs);
         if (outcome.report.gpuTimingValid)
             gpuSamples.push_back(outcome.report.gpuMs);
     }
+    powerSampler.stop();
+    const PowerSummary power = powerSampler.summary();
 
     const runtime::RenderOutcome first = session.render(seed, options, true);
     const runtime::RenderOutcome second = session.render(seed, options, true);
@@ -77,6 +83,16 @@ BenchmarkResult runBenchmark(runtime::Session& session, const seed::Seed& seed, 
     result.deterministic = imageHash(second.image) == result.imageHash;
     const double megapixels = static_cast<double>(resolution.width) * resolution.height / 1.0e6;
     result.mpixPerSec = result.wallMs.mean > 0.0 ? megapixels / (result.wallMs.mean / 1000.0) : 0.0;
+    if (power.valid) {
+        result.energyMeasured = true;
+        result.energySource = power.source;
+        result.gpuPowerMeanW = power.meanW;
+        result.gpuPowerMinW = power.minW;
+        result.gpuPowerMaxW = power.maxW;
+        result.energyJoulesTotal = power.joules;
+        result.energyJoulesPerFrame = power.joules / static_cast<double>(frames);
+        result.powerSamples = power.samples;
+    }
     return result;
 }
 
@@ -116,6 +132,14 @@ std::string benchmarkJson(const BenchmarkResult& r) {
     o["deterministic"] = Json(r.deterministic);
     o["megapixels_per_second"] = Json(r.mpixPerSec);
     o["energy_measured"] = Json(r.energyMeasured);
+    o["energy_source"] = Json(r.energySource);
+    o["gpu_power_w"] = Json::object();
+    o["gpu_power_w"].asObject()["mean"] = Json(r.gpuPowerMeanW);
+    o["gpu_power_w"].asObject()["min"] = Json(r.gpuPowerMinW);
+    o["gpu_power_w"].asObject()["max"] = Json(r.gpuPowerMaxW);
+    o["gpu_power_w"].asObject()["samples"] = Json(static_cast<double>(r.powerSamples));
+    o["energy_joules_total"] = Json(r.energyJoulesTotal);
+    o["energy_joules_per_frame"] = Json(r.energyJoulesPerFrame);
     return core::dumpJson(root, true) + "\n";
 }
 

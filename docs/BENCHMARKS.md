@@ -93,8 +93,12 @@ build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
   driver overhead; it varies with other GPU activity/system state. Measured 9.8 MiB (720p run) and 14.4 MiB
   (1080p run) this pass; an earlier M0 pass reported 23.7/28.4 MiB with the same code paths, so treat it as an
   upper-bound-ish observation rather than a stable benchmark constant.
-- **Energy**: not measured. No energy counter is exposed through Vulkan and no vendor-specific telemetry is
-  introduced yet. Benchmark/experiment JSON records `energy_measured: false`.
+- **Energy**: during the timed render loop `GpuPowerSampler` loads NVIDIA NVML dynamically (no build or runtime
+  dependency; Windows `nvml.dll`, Linux `libnvidia-ml.so.1`) and polls `nvmlDeviceGetPowerUsage` on a background
+  thread every ~20 ms. Board power is integrated over the exact timed-loop window; `energy_joules_per_frame =
+  joules_total / frames`. It includes GPU idle/desktop draw and is therefore an **estimate of total GPU energy
+  during the loop**, not marginal render energy; compare runs on the same idle machine. Without NVML or a power
+  sensor, JSON records `energy_measured: false` (e.g. CPU backend or non-NVIDIA GPUs).
 
 ## Results
 
@@ -408,6 +412,8 @@ Command: `build\seedlab.exe benchmark seeds\volcano.seed.json --warmup 10 --fram
 
 - Throughput: **31.36 MPix/s** (≈34.0 fps mean wall), process VRAM 13.4 MiB, GPU allocated estimate 7.03 MiB,
   deterministic: yes.
+- Energy (NVML board power, RTX 2060 SUPER, 10 warmup + 30 frames): mean **149.2 W** (135.1–159.4 W, 40 samples),
+  **4.42 J/frame**, 132.55 J over the timed loop (includes GPU idle/desktop draw; measured 2026-12-18).
 - CPU/GPU parity (`backend-check volcano`, 128×72, t=3 s = 90 steps): MAE **0.0317/255**, RMSE 0.1780/255,
   PSNR **63.12 dB**, GPU deterministic.
 - Invariants in `synthesis-tests`: full v10 seed deterministic and differs from its v8-op-only base; cave ellipsoid
@@ -478,7 +484,9 @@ Baseline: wall 23.363 ms mean, GPU 22.139 ms mean, image `3f38e410…`, 4 sample
 
 - GPU memory target estimate is analytic (RGBA8 target + readback + UBO) and excludes driver overhead; process
   VRAM includes overhead and varies between runs. Neither is a full per-allocation audit.
-- Energy consumption is not measured.
+- Energy is an NVML board-power estimate over the timed loop, including idle/desktop draw; it is not a marginal
+  per-frame energy counter, ignores CPU/DRAM energy, and is unavailable on non-NVIDIA GPUs. The sampler's polling
+  thread adds a small host-side overhead during the timed loop.
 - The benchmark's `wall_ms` excludes image readback; use `render` wall time when end-to-end cost including readback
   is needed.
 - Small sample counts (3–60 frames) can be affected by GPU clocks, desktop activity and warm-up; p95 is reported to

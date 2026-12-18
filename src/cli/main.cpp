@@ -470,7 +470,15 @@ int cmdBenchmark(int argc, char** argv, const char* argv0) {
                   << (r.vramUsedMiB >= 0.0 ? formatMetric(r.vramUsedMiB, 1) + " MiB" : std::string("unavailable"))
                   << "\n";
     }
-    std::cout << "  energy: not measured (no counter exposed through Vulkan)\n";
+    if (r.energyMeasured) {
+        std::cout << "  energy: " << formatMetric(r.gpuPowerMeanW, 1) << " W mean GPU board power ("
+                  << formatMetric(r.gpuPowerMinW, 1) << "-" << formatMetric(r.gpuPowerMaxW, 1) << " W, "
+                  << r.powerSamples << " NVML samples), " << formatMetric(r.energyJoulesPerFrame, 3)
+                  << " J/frame, " << formatMetric(r.energyJoulesTotal, 2) << " J over timed loop"
+                  << " (includes GPU idle/desktop draw)\n";
+    } else {
+        std::cout << "  energy: not measured (NVML unavailable or no GPU power sensor)\n";
+    }
     std::cout << "  image hash: " << r.imageHash << "\n";
     std::cout << "  deterministic: " << (r.deterministic ? "yes" : "NO") << "\n";
 

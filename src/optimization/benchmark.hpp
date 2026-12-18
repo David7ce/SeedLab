@@ -41,7 +41,14 @@ struct BenchmarkResult {
     std::string imageHash;
     bool deterministic = false;
     double mpixPerSec = 0.0;
-    bool energyMeasured = false; // no energy counter is available through Vulkan
+    bool energyMeasured = false; // optional NVML board-power estimate during the timed loop
+    std::string energySource;
+    double gpuPowerMeanW = 0.0;
+    double gpuPowerMinW = 0.0;
+    double gpuPowerMaxW = 0.0;
+    double energyJoulesTotal = 0.0;
+    double energyJoulesPerFrame = 0.0;
+    std::size_t powerSamples = 0;
 };
 
 [[nodiscard]] BenchmarkResult runBenchmark(runtime::Session& session, const seed::Seed& seed,

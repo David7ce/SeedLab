@@ -276,7 +276,9 @@ state to `floor(time/dt)` on every call (reference; slower).
   needs external `ffmpeg` with libx264 and no audio.
 - CPU reference is much slower than GPU (landscape 4-sample 720p ~122×; coast 2-sample 720p is heavier per pixel
   with clouds; see `docs/BENCHMARKS.md`); not a performance target.
-- Energy is unmeasured (no Vulkan counter); reported as unavailable.
+- Energy is an optional NVML board-power estimate over the benchmark's timed loop (includes GPU idle/desktop draw,
+  no CPU/DRAM energy; unavailable on non-NVIDIA/no-sensor systems); `benchmark` reports mean W, J/frame, J total
+  and JSON fields `energy_measured`, `gpu_power_w`, `energy_joules_per_frame`, `energy_joules_total`.
 - No Linux/AMD/Intel verification yet; no code signing/installers; no CPU SIMD path yet.
 - `experiments/run/`, `landscape.png`, `coast.png`, `coast.mp4` are generated artifacts (png/mp4 ignored); regenerate
   them rather than depending on them. Process VRAM readings vary between runs with system/GPU activity.

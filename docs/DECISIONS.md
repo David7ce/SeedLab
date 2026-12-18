@@ -610,6 +610,30 @@ rotations/CSG trees, and water remains linear shallow without wet-dry. Next cand
 trees for geometry, cave tunnels/multiple ellipsoids & lava flow/eruption particles, flow-solved rivers + wet-dry
 shallow, TAA/perceptual metrics, portability.
 
+### D25. Optional NVML energy telemetry in `benchmark` (2026-12-18)
+
+**Context.** Energy efficiency is a primary objective, but until now `benchmark` reported `energy_measured: false`.
+Vulkan exposes no energy counter; NVIDIA's NVML does provide board power (`nvmlDeviceGetPowerUsage`, milliwatts)
+through a driver library already present with the driver.
+
+**Decision.** Add `optimization::GpuPowerSampler` (`src/optimization/energy.{hpp,cpp}`), loaded dynamically at runtime
+(`LoadLibraryA("nvml.dll")` / `dlopen("libnvidia-ml.so.1")`) with a tiny hand-declared function subset: no header,
+build dependency or linked library. It selects the NVML device matching `session.deviceName()` (or GPU 0), polls
+power on a background thread every ~20 ms during the timed render loop, and trapezoid-integrates board power over
+the exact loop window. `BenchmarkResult`/JSON add `energy_source`, `gpu_power_w{mean,min,max,samples}`,
+`energy_joules_total`, `energy_joules_per_frame`; CLI prints W, J/frame and total. On CPU/non-NVIDIA/no-sensor
+systems it silently degrades to `energy_measured: false`.
+
+**Measured baseline (RTX 2060 SUPER, 1280x720, t=0, warmup 10).** Volcano v10, 2 AA, 30 frames: wall mean 29.600 ms,
+GPU mean 29.340 ms, **149.2 W mean** (135.1–159.4 W, 40 samples), **4.418 J/frame**, 132.55 J total. Landscape v2,
+4 AA, 60 frames: wall mean 19.041 ms, GPU mean 18.792 ms, **156.9 W mean**, **2.989 J/frame**. Values include GPU
+idle/desktop draw (board power is not marginal render power); the polling thread adds small host overhead. Initial
+parallel benchmark runs were discarded because concurrent GPU work inflated wall/GPU times ~2x.
+
+**Consequences.** Future optimizations can now be judged on energy per frame alongside wall/GPU time. Energy
+comparisons still need same-machine, idle-GPU runs and enough frames; CPU/DRAM energy remains unmeasured. This is
+measurement infrastructure, not a runtime cost for `render`/`preview` (sampler only runs inside `benchmark`).
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

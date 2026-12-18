@@ -315,7 +315,8 @@ experiments/run/                generated example experiment (ignored by git)
   (~120–280× depending on scene/samples); it is a correctness reference, not a performance target.
 - Video export requires an external `ffmpeg` with `libx264`; SeedLab does not bundle it and writes no audio.
 - Clouds are a 2D projected fBm layer (no volumetric scattering); the water is a flat plane (no refraction).
-- Energy consumption is not measured.
+- Energy is measured only as an optional NVML GPU board-power estimate over the timed benchmark loop (includes
+  idle/desktop draw; no CPU/DRAM energy; unavailable on non-NVIDIA/no-sensor systems).
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
 - The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
   fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
