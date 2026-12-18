@@ -1,5 +1,7 @@
 # SeedLab
 
+[![CI](https://github.com/David7ce/SeedLab/actions/workflows/ci.yml/badge.svg)](https://github.com/David7ce/SeedLab/actions/workflows/ci.yml)
+
 SeedLab is an experimental computational synthesis system. It discovers, represents, executes, measures and
 optimizes computational processes (seeds) that produce complex digital results. The first domain is procedural
 landscape synthesis with real-time GPU graphics; the long-term objective is a system that can discover better ways
