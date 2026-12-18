@@ -86,8 +86,8 @@ Preview options:
 
 Preview keys (shown in the built-in HUD):
   Space pause/play, Left/Right sun azimuth, Up/Down sun elevation, +/- exposure,
-  [ / ] playback speed, F fullscreen, R reset, S save preview.png,
-  H/Tab toggle HUD, Esc quit
+  [ / ] playback speed, E erosion on/off (v11 shallow seeds), F fullscreen, R reset,
+  S save preview.png, H/Tab toggle HUD, Esc quit
 )";
 
 [[nodiscard]] std::string compilerString() {
@@ -852,9 +852,12 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                   << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
                   << " | HUD: " << (hudEnabled ? "on (H toggles)" : "off (H toggles)")
                   << " | vsync: " << (previewVsync ? "on" : "off") << "\n"
-                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed | F fullscreen | R reset | S PNG | H HUD | ESC quit\n"
+                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed |"
+                  << (initialSeed.version >= 11 && initialSeed.water.model == "shallow" ? " E erosion |" : "")
+                  << " F fullscreen | R reset | S PNG | H HUD | ESC quit\n"
                   << std::flush;
 
+        const bool erosionSupported = initialSeed.version >= 11 && initialSeed.water.model == "shallow";
         bool running = true;
         bool dirty = true;
         bool paused = false;
@@ -894,6 +897,12 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             break;
                         case SDLK_LEFTBRACKET: speedIndex = std::max(0, speedIndex - 1); dirty = true; break;
                         case SDLK_RIGHTBRACKET: speedIndex = std::min(4, speedIndex + 1); dirty = true; break;
+                        case SDLK_E:
+                            if (erosionSupported) {
+                                current.water.erosion.enabled = !current.water.erosion.enabled;
+                                dirty = true;
+                            }
+                            break;
                         case SDLK_F:
                             fullscreen = !fullscreen;
                             SDL_SetWindowFullscreen(ctx.window, fullscreen);
@@ -968,9 +977,11 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 previewOptions.samples = common.samples;
                 renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height, previewTime,
                                 runtime::resolveSamples(current, previewOptions), nullptr);
+                const char* erosionTag =
+                    erosionSupported ? (current.water.erosion.enabled ? " | EROSION ON" : " | EROSION OFF") : "";
                 char title[160]{};
-                std::snprintf(title, sizeof title, "SeedLab preview - t=%.1f s%s", previewTime,
-                              paused ? " [paused]" : (animated ? "" : " [static]"));
+                std::snprintf(title, sizeof title, "SeedLab preview - t=%.1f s%s%s", previewTime,
+                              paused ? " [paused]" : (animated ? "" : " [static]"), erosionTag);
                 SDL_SetWindowTitle(ctx.window, title);
 
                 if (showHud) {
@@ -990,11 +1001,15 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                         }
                         char left[256]{};
                         const float speed = SPEEDS[static_cast<std::size_t>(speedIndex)];
-                        std::snprintf(left, sizeof left, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s",
+                        std::snprintf(left, sizeof left, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s%s",
                                       initialSeed.id.c_str(), previewTime, smoothedFps, speed,
-                                      paused ? "PAUSE" : "PLAY");
-                        const std::string_view right =
-                            "SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | F FULL | R RESET | S PNG | H HUD | ESC QUIT";
+                                      paused ? "PAUSE" : "PLAY",
+                                      erosionSupported ? (current.water.erosion.enabled ? " | EROSION ON"
+                                                                                         : " | EROSION OFF")
+                                                       : "");
+                        const std::string right =
+                            std::string("SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | F FULL | R RESET | S PNG | H HUD | ESC QUIT") +
+                            (erosionSupported ? " | E EROSION" : "");
                         cli::renderHudBar(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth, ctx.hudHeight,
                                           left, right, ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM);
                     }

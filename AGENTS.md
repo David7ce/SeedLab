@@ -233,7 +233,9 @@ cloud advection and water ripple advection. Pass ordering and full details are i
 re-renders each frame for animated seeds (Space toggles pause). It draws a slim English single-line HUD bar (`src/cli/hud.hpp`, 3×5
 bitmap font at 2×, 20 px high, no external libs) into a host buffer: left-aligned status (seed, time, FPS, speed,
 play/pause) and right-aligned key hints; no last-key echo. `H`/`Tab` shows/hides the HUD; `--no-hud` starts
-hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`.
+hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`,
+and `E` toggles `water.erosion.enabled` for v11 shallow seeds at the current time (deterministic replay; HUD/title
+show `EROSION ON/OFF`).
 Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds (v5 and v6), `GpuRenderer` keeps
 ping-pong state buffers and object buffers (`shallow.simulate.spv` and `objects.simulate.spv` passes with a float
 time push constant) and advances to `floor(time/dt)` steps deterministically, reusing state when time increases and
