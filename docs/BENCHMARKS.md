@@ -533,6 +533,7 @@ session, absolute times are higher than the isolated section above; only the pai
 | Candidate generation includes `samples` | Experiment run (6 candidates) | Candidate set now mixes 1/2/4/8 samples; best by score is single-sample/no-shadow candidate-02; Pareto frontier 3 of 6 preserves higher-fidelity candidates (00, 04) |
 | Bit-exact noise/shadow/Gaussian-cutoff pass | Alternating A/B, 4 runs x 30 frames, 5 seeds | -0.2% to -3.8% wall/GPU time, -0.4% to -2.3% J/frame; all hashes unchanged |
 | Unrolled 6-octave world terrain noise | 30 frames, volcano/geometry/world | Reverted: ~46-48 ms and 5.7-6.1 J/frame at ~120 W (register spills/stalls); energy metric exposed the regression despite lower watts |
+| Optional offline LLM authoring adapters (D31) | 17/17 CTest (including all CPU/GPU parity checks) + offline CLI smoke with fake `curl` | No runtime/render path changed; seed format/hashes unchanged; no LLM in runtime; authoring is offline tooling only |
 
 ## Known measurement limitations
 

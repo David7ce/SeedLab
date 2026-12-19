@@ -731,6 +731,48 @@ byte-identical; variants differ; generated seeds round-trip and pass CPU/GPU par
 MAE 0.0326/255, PSNR 63.01 dB). LLM adapters (DeepSeek V4.1 Flash 1214 / Claude Sonnet 5.5) are layer above this
 and remain optional.
 
+### D31. Optional offline LLM authoring adapters for `generate` (2026-12-19)
+
+**Context.** D28 fixed the two-layer policy and approved models but left `seedlab generate` procedural-only. The
+authoring layer now needs real provider adapters (request shaping, response extraction, strict validation and
+repair) without adding any dependency or LLM path to execution.
+
+**Decision.** Add `src/synthesis/authoring.{hpp,cpp}` (in `seedlab_core`, namespace `synthesis`, never called by
+render/benchmark/video/preview) with exactly two approved providers: `deepseek` = **DeepSeek V4.1 Flash 1214**
+(API model `deepseek-v4.1-flash-1214`, `DEEPSEEK_API_KEY`, OpenAI-style `/chat/completions` request) and `claude` =
+**Claude Sonnet 5.5** (API model `claude-sonnet-5.5`, `ANTHROPIC_API_KEY`, Anthropic `/v1/messages` request with
+`anthropic-version: 2023-06-01`). Any other provider is rejected. The system prompt includes a valid v12 schema
+example generated procedurally and requires one strict JSON seed; the user prompt carries the intent, seed number
+and variant. Responses are extracted from prose/markdown fences into the first balanced JSON object, with
+deterministic structural repair (single `{ "seed": {...} }` / root-array unwrap, drop root `provenance`), then
+loaded through `seed::loadSeedString` and required to be version 12. Invalid replies are repaired by appending the
+assistant text and the exact validation errors and retrying up to `--attempts` (default 3, 1..16); exhaustion throws
+with the last errors. There is no silent fallback. The HTTP transport is injectable for tests; the CLI transport
+runs an external `curl` (override `SEEDLAB_CURL`), reading the API key from the environment and passing it through
+a temporary curl config file (owner-only permissions where supported) rather than argv or logs, deleting the temp
+files on every exit path. `curl` + a key are optional offline tooling dependencies only.
+
+CLI: `seedlab generate --list-providers` and `seedlab generate --prompt TEXT --provider deepseek|claude [--seed N]
+[--variants K] [--attempts N] [--output PATH]`; `--motif` and `--prompt` are mutually exclusive. Each generated
+seed is an ordinary strict v12 seed (same format/hash/determinism rules) and writes a deterministic provenance
+sidecar next to it (`*.provenance.json`, schema `seedlab.provenance` v1): prompt, provider, model, api_model, seed,
+variant, attempts, repaired flag and seed_id. No timestamps or secrets enter the sidecar. The seed format itself is
+unchanged (v12; old seeds/hashes untouched).
+
+**Measured/verified.** `seed-tests` covers provider allowlist, both request shapes, response parsing, extraction,
+wrapper repair, validation-repair loop (malformed reply, fenced valid reply, v11 rejection -> v12), exhaustion,
+provenance JSON and missing-key transport error; 17/17 CTest pass, all CPU/GPU parity tests unchanged. Offline CLI
+smoke with a fake `curl` (dummy key, env-local only) produced a valid seed + provenance sidecar and round-tripped;
+missing-key and `--list-providers` paths verified. No live provider API call was made (no key). Runtime benchmark
+paths are untouched (no runtime LLM; render determinism/parity suites unchanged).
+
+**Consequences.** Authoring is stochastic by design (same prompt may yield different worlds); provenance makes each
+saved seed comparable/reproducible, while execution stays deterministic. Actual provider API model identifiers are
+fixed constants in `authoring.cpp` and may need updating if a provider renames the approved model; only the two
+approved models are accepted. Failed model output never renders silently: it must pass the same strict validation
+as hand-written seeds. Live adapter testing waits on provider keys; later work can add a replay/saved-response mode
+if offline reproducibility of a specific LLM draft is needed.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

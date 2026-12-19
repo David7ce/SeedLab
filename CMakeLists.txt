@@ -53,6 +53,7 @@ add_library(seedlab_core STATIC
     src/synthesis/landscape.cpp
     src/synthesis/shallow.cpp
     src/synthesis/generate.cpp
+    src/synthesis/authoring.cpp
     src/synthesis/explore.cpp
     src/runtime/cpu_renderer.cpp
     src/optimization/metrics.cpp

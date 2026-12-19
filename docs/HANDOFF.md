@@ -10,10 +10,20 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Adaptadores LLM opcionales (2026-12-19)**: `seedlab generate --list-providers` y `--prompt TEXT --provider
+  deepseek|claude [--seed N] [--variants K] [--attempts N] [--output PATH]` (D31). `src/synthesis/authoring.*`
+  solo permite DeepSeek V4.1 Flash 1214 y Claude Sonnet 5.5; pide un seed JSON v12 estricto, extrae/desenvuelve el
+  objeto, valida con `loadSeedString` y reintenta con los errores de validación como feedback (default 3 intentos,
+  1..16); sin fallback silencioso. Transporte inyectable en tests; CLI usa `curl` externo opcional con la clave en
+  variable de entorno (`DEEPSEEK_API_KEY`/`ANTHROPIC_API_KEY`) pasada por config temporal (no argv/logs), `--motif`
+  y `--prompt` excluyentes. Escribe sidecar determinista `<seed>.provenance.json` (`seedlab.provenance` v1: prompt,
+  provider, model, api_model, seed, variant, attempts, repaired, seed_id). Seed format/hashes v1-v12 intactos;
+  `seed-tests` cubre proveedores, requests, parsing, reparación, provenance y clave ausente; 17/17 CTest. Smoke
+  offline con `curl` falso OK; sin llamada real a proveedor (sin clave). Runtime sin LLM ni cambios.
 - **Generador de motivos (2026-12-18)**: `seedlab generate --list-motifs` (volcanic-coast, rings-storm,
   undersea-cave), `--motif`, `--seed`, `--variants K`, `--output`; determinista (mismo seed/variante = mismo id),
   seeds v12 validados, variantes distintas; tests en seed-tests; paridad de `undersea-cave` generado 0.0326/255
-  63.01 dB. Adaptadores LLM (D28) siguen opcionales.
+  63.01 dB. Adaptadores LLM implementados en D31.
 - **Geometria animada v12 (2026-12-18)**: transformaciones por forma (`rotation`, `spin`, `orbit_center`,
   `orbit_radius`, `orbit_speed`, `orbit_phase`), `GeomShape` GPU a 96 B, bounds con orbita, `geometrySdf` CPU/GPU
   espejo; seed `seeds/rings_rain.seed.json` (6 toros orbitando/spin en lluvia, id `00973b92...`, hash t=2
@@ -51,7 +61,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   refracción/Beer-Lambert/Fresnel, operaciones de mundo v8 con terreno/hidrología/materiales/clima, geometría
   SDF/CSG v9 con 13 formas y combinaciones, slice 3 v10 con cueva 3D local, copa de bosque, lava emisiva y
   erupción, paletas de ecosistema, AA espacial R2).
-- **15/15 tests CTest pasan**:
+- **17/17 tests CTest pasan**:
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.

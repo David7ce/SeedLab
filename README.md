@@ -10,7 +10,7 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v11**; v1-v10 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v12**; v1-v11 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
@@ -31,7 +31,8 @@ measurable foundation, not an editor, game engine or content generator:
   every shader operation.
 - Clip export with `seedlab video` (deterministic frame sequence piped to `ffmpeg` → H.264 MP4) and a live,
   animated `preview` window (SDL3 + Vulkan swapchain).
-- A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, plus CTest unit tests,
+- A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
+  plus optional offline LLM authoring adapters, D28/D31), `video`, `preview`, plus CTest unit tests,
   including CPU-vs-GPU checks and an objective AA-quality check.
 - Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, and a
   deterministic experiment runner with Pareto frontier + best-candidate preservation.
@@ -126,6 +127,11 @@ build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --heigh
 # Generate procedural world variants (deterministic motifs -> strict v12 seeds)
 build\seedlab.exe generate --list-motifs
 build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output worlds
+
+# Optional offline LLM authoring (D28/D31; strict v12 seeds + provenance sidecar; never used at runtime).
+# Needs curl on PATH and DEEPSEEK_API_KEY or ANTHROPIC_API_KEY in the environment (approved models only).
+build\seedlab.exe generate --list-providers
+build\seedlab.exe generate --prompt "an icy fjord at dusk with aurora" --provider deepseek --seed 7 --variants 2 --output worlds
 
 # Benchmark
 build\seedlab.exe benchmark seeds\coast.seed.json
@@ -304,7 +310,8 @@ shaders/shallow.slang           shallow-water simulation compute pass (field for
 shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
 src/seed/                       seed structs, strict loader/validator (v1..v11), canonical JSON, seed id
-src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates
+src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates,
+                               motif generator + optional offline LLM authoring adapters
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
 src/optimization/               image metrics, benchmark statistics, experiment runner
@@ -348,6 +355,10 @@ experiments/run/                generated example experiment (ignored by git)
 - The seed format is readable JSON (v11); it is versioned and backward-compatible for v1-v10 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
+- Optional offline LLM authoring (D31) requires an external `curl` and a provider API key, accepts only DeepSeek
+  V4.1 Flash 1214 and Claude Sonnet 5.5, and has been verified with injected/fake transports only (no live
+  provider call in CI). Authored drafts are validated/repaired into ordinary strict v12 seeds; their
+  `*.provenance.json` sidecar is not part of the seed id or execution.
 
 ## Licence
 

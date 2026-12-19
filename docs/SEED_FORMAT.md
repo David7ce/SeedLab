@@ -588,7 +588,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `10`; supported versions are `1`..`10`.
+- Current version is `12`; supported versions are `1`..`12`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -618,9 +618,23 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
   `weather.eruption` (only valid in v10; v1–v9 reject them as unknown world operations). v1–v9 seeds are
   unaffected (no new fields in canonical form, same bytes/ids/pixels) and v10 uses the `SEEDLAB_NEXT` shader
   variant (which also includes world and geometry variants).
+- **v10 → v11:** adds required `water.erosion` (`enabled`, `capacity`, `erode_rate`, `deposit_rate`, `max_delta`;
+  enabled requires shallow water; rejected in v1–v10) and grows `SimCell` to 32 B for `height`/`sediment`. v1–v10
+  seeds load with zero erosion fields and unchanged bytes/ids/pixels.
+- **v11 → v12:** adds optional per-shape `rotation`, `spin`, `orbit_center`, `orbit_radius`, `orbit_speed` and
+  `orbit_phase` (rejected in v1–v11). Legacy geometry seeds remain unchanged; v12 `rings_rain` exercise the
+  animated transforms.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.
+
+## Authoring provenance sidecar (optional, D28/D31)
+
+LLM-authored seeds are ordinary strict v12 seeds; their identifier remains the SHA-256 of canonical seed JSON. A
+deterministic sibling file `<name>.provenance.json` (`schema: "seedlab.provenance"`, `version: 1`) records the
+authoring prompt, `provider`, `model`, `api_model`, `seed`, `variant`, `attempts`, `repaired` and `seed_id`. It is
+optional offline tooling metadata: the runtime never loads it and it does not affect seed ids, rendering or
+reproducibility. Prompts and provenance are strict JSON produced locally; no API key is ever written to it.
 
 ## Extensibility notes
 

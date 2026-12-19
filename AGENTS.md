@@ -17,7 +17,9 @@ seed/executable size, fidelity, determinism, portability) and exposing trade-off
 LLM at runtime, microservices/background daemons. The CLI is the primary interface.
 Authoring-layer policy (D28): generated worlds separate prompt/intent (offline, may use an LLM) from execution
 (deterministic, never calls an LLM). Approved authoring LLMs for now: DeepSeek V4.1 Flash 1214 and Claude Sonnet 5.5
-only; concrete seeds are saved with optional provenance.
+only; concrete seeds are saved with optional provenance. The optional adapters live in
+`src/synthesis/authoring.{hpp,cpp}` (`generate --prompt`, external `curl` + env key, strict v12 validation/repair and
+`*.provenance.json` sidecar); never call them from the runtime/shader path.
 
 This repository is at the **initial bootstrap (v0.1.0, milestone M0)**. Preserve its small, measurable foundation
 rather than rewriting it into a larger framework.
@@ -215,7 +217,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), shallow-water/erosion solver, candidate generation |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), shallow-water/erosion solver, `generate` motif/authoring adapters |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
@@ -315,6 +317,10 @@ state to `floor(time/dt)` on every call (reference; slower).
 - No Linux/AMD/Intel verification yet; no code signing/installers; no CPU SIMD path yet.
 - `experiments/run/`, `landscape.png`, `coast.png`, `coast.mp4` are generated artifacts (png/mp4 ignored); regenerate
   them rather than depending on them. Process VRAM readings vary between runs with system/GPU activity.
+
+- Optional LLM authoring (D31) needs external `curl` + a provider API key and is limited to DeepSeek V4.1 Flash
+  1214 / Claude Sonnet 5.5; verified with injected/fake transports only (no live provider call yet). Authored drafts
+  are strict v12 seeds with a `*.provenance.json` sidecar; runtime has zero LLM dependency.
 
 ## Definition of done for changes
 

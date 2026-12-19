@@ -9,6 +9,7 @@
 #include "optimization/experiment.hpp"
 #include "runtime/session.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/authoring.hpp"
 #include "synthesis/generate.hpp"
 #include "synthesis/landscape.hpp"
 
@@ -43,6 +44,7 @@ Usage:
   seedlab benchmark <seed.json> [options]
   seedlab experiment <seed.json> [options]
   seedlab generate --motif NAME --seed N [--variants K] [--output PATH]
+  seedlab generate --prompt TEXT --provider deepseek|claude [--seed N] [--variants K] [--attempts N] [--output PATH]
   seedlab video <seed.json> [options]
   seedlab preview|play <seed.json> [options]
   seedlab version
@@ -75,9 +77,13 @@ Experiment options:
 
 Generate options (deterministic procedural motifs -> strict v12 seeds):
   --list-motifs         list available motifs and exit
+  --list-providers      list approved optional LLM authoring providers and exit
   --motif NAME          motif to generate (default volcanic-coast)
+  --prompt TEXT         author a seed from TEXT with an optional LLM adapter (offline authoring only)
+  --provider NAME       deepseek (DeepSeek V4.1 Flash 1214) or claude (Claude Sonnet 5.5)
   --seed N              base seed number (default 1)
   --variants K          number of similar-but-different variants (default 1)
+  --attempts N          max LLM authoring/repair attempts, 1..16 (default 3)
   --output PATH         output .json (single) or directory (variants); default seed.json
 
 Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
@@ -1176,8 +1182,25 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
 
 } // namespace
 
+std::filesystem::path provenancePathFor(const std::filesystem::path& seedFile) {
+    std::string name = seedFile.filename().string();
+    if (name.ends_with(".seed.json"))
+        name = name.substr(0, name.size() - std::string_view(".seed.json").size()) + ".provenance.json";
+    else if (name.ends_with(".json"))
+        name = name.substr(0, name.size() - std::string_view(".json").size()) + ".provenance.json";
+    else
+        name += ".provenance.json";
+    return seedFile.parent_path() / name;
+}
+
 int cmdGenerate(int argc, char** argv) {
     std::string motif = "volcanic-coast";
+    bool motifSpecified = false;
+    bool promptSpecified = false;
+    bool attemptsSpecified = false;
+    std::string prompt;
+    std::string provider;
+    std::uint32_t attempts = 3;
     std::string output = "seed.json";
     std::uint32_t seedNumber = 1;
     std::uint32_t variants = 1;
@@ -1192,43 +1215,120 @@ int cmdGenerate(int argc, char** argv) {
                 std::cout << "  " << m.name << " - " << m.description << "\n";
             return 0;
         }
+        if (arg == "--list-providers") {
+            for (const auto& p : synthesis::authoringProviders())
+                std::cout << "  " << p.id << " - " << p.model << " [model " << p.apiModel << "; env "
+                          << p.apiKeyEnv << "]\n";
+            return 0;
+        }
         auto value = [&]() -> std::string {
             if (i + 1 >= argc)
                 throw std::runtime_error(arg + " needs a value");
             return argv[++i];
         };
-        if (arg == "--motif") motif = value();
+        if (arg == "--motif") {
+            motif = value();
+            motifSpecified = true;
+        } else if (arg == "--prompt") {
+            prompt = value();
+            promptSpecified = true;
+        } else if (arg == "--provider") provider = value();
         else if (arg == "--output") output = value();
         else if (arg == "--seed") seedNumber = static_cast<std::uint32_t>(parseU32(value(), arg));
         else if (arg == "--variants") variants = static_cast<std::uint32_t>(parseU32(value(), arg));
-        else throw std::runtime_error("unknown option " + arg);
+        else if (arg == "--attempts") {
+            attempts = static_cast<std::uint32_t>(parseU32(value(), arg));
+            attemptsSpecified = true;
+            if (attempts < 1 || attempts > 16)
+                throw std::runtime_error("--attempts must be in [1, 16]");
+        } else throw std::runtime_error("unknown option " + arg);
     }
     if (variants < 1 || variants > 64)
         throw std::runtime_error("--variants must be in [1, 64]");
-    if (!synthesis::isMotif(motif))
-        throw std::runtime_error("unknown motif '" + motif + "' (use --list-motifs)");
+    if (promptSpecified && prompt.empty())
+        throw std::runtime_error("--prompt must not be empty");
+    if (promptSpecified && motifSpecified)
+        throw std::runtime_error("use --motif for procedural generation or --prompt for LLM authoring, not both");
+
+    if (!promptSpecified) {
+        if (!provider.empty())
+            throw std::runtime_error("--provider requires --prompt");
+        if (attemptsSpecified)
+            throw std::runtime_error("--attempts requires --prompt");
+        if (!provider.empty())
+            throw std::runtime_error("--provider requires --prompt");
+        if (!synthesis::isMotif(motif))
+            throw std::runtime_error("unknown motif '" + motif + "' (use --list-motifs)");
+        const bool singleFile = variants == 1 && output.size() >= 5 && output.substr(output.size() - 5) == ".json";
+        std::filesystem::path outBase(output);
+        if (!singleFile)
+            std::filesystem::create_directories(outBase);
+        for (std::uint32_t v = 0; v < variants; ++v) {
+            seed::Seed s = synthesis::generateSeed(motif, seedNumber, v);
+            const seed::ValidationResult valid = seed::validateSeed(s);
+            if (!valid.ok()) {
+                std::string msg = "generated seed failed validation:";
+                for (const auto& e : valid.errors) msg += " [" + e + "]";
+                throw std::runtime_error(msg);
+            }
+            std::filesystem::path file = singleFile
+                ? outBase
+                : outBase / (motif + "-" + std::to_string(seedNumber) + "-v" + std::to_string(v) + ".seed.json");
+            std::ofstream f(file, std::ios::binary);
+            if (!f) throw std::runtime_error("cannot write '" + file.string() + "'");
+            f << seed::prettyJson(s);
+            f.close();
+            const seed::LoadResult check = seed::loadSeedFile(file);
+            if (!check.ok()) throw std::runtime_error("written seed failed round-trip: " + file.string());
+            std::cout << "  " << file.string() << "  id=" << seed::seedId(s) << "\n";
+        }
+        return 0;
+    }
+
+    if (provider.empty())
+        throw std::runtime_error("--prompt requires --provider (use --list-providers)");
+    (void)synthesis::authoringProvider(provider);
     const bool singleFile = variants == 1 && output.size() >= 5 && output.substr(output.size() - 5) == ".json";
     std::filesystem::path outBase(output);
     if (!singleFile)
         std::filesystem::create_directories(outBase);
     for (std::uint32_t v = 0; v < variants; ++v) {
-        seed::Seed s = synthesis::generateSeed(motif, seedNumber, v);
-        const seed::ValidationResult valid = seed::validateSeed(s);
+        synthesis::AuthoringRequest request;
+        request.prompt = prompt;
+        request.provider = provider;
+        request.seedNumber = seedNumber;
+        request.variant = v;
+        request.maxAttempts = attempts;
+        const synthesis::AuthoringResult result = synthesis::authorSeed(request, synthesis::curlTransport);
+        const seed::ValidationResult valid = seed::validateSeed(result.seed);
         if (!valid.ok()) {
-            std::string msg = "generated seed failed validation:";
+            std::string msg = "authored seed failed validation:";
             for (const auto& e : valid.errors) msg += " [" + e + "]";
             throw std::runtime_error(msg);
         }
         std::filesystem::path file = singleFile
             ? outBase
-            : outBase / (motif + "-" + std::to_string(seedNumber) + "-v" + std::to_string(v) + ".seed.json");
-        std::ofstream f(file, std::ios::binary);
-        if (!f) throw std::runtime_error("cannot write '" + file.string() + "'");
-        f << seed::prettyJson(s);
-        f.close();
+            : outBase / (provider + "-" + std::to_string(seedNumber) + "-v" + std::to_string(v) + ".seed.json");
+        {
+            std::ofstream f(file, std::ios::binary);
+            if (!f) throw std::runtime_error("cannot write '" + file.string() + "'");
+            f << seed::prettyJson(result.seed);
+            f.close();
+        }
         const seed::LoadResult check = seed::loadSeedFile(file);
         if (!check.ok()) throw std::runtime_error("written seed failed round-trip: " + file.string());
-        std::cout << "  " << file.string() << "  id=" << seed::seedId(s) << "\n";
+        const std::filesystem::path provenanceFile = provenancePathFor(file);
+        {
+            std::ofstream f(provenanceFile, std::ios::binary);
+            if (!f) throw std::runtime_error("cannot write '" + provenanceFile.string() + "'");
+            f << synthesis::provenanceJson(result.provenance);
+            f.close();
+        }
+        std::cout << "  " << file.string() << "  id=" << seed::seedId(result.seed)
+                  << "  provider=" << result.provenance.provider << "  model=" << result.provenance.model
+                  << "  attempts=" << result.provenance.attempts
+                  << (result.provenance.repaired ? " (repaired)" : "") << "\n";
+        std::cout << "    provenance: " << provenanceFile.string() << "\n";
     }
     return 0;
 }

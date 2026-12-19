@@ -1,6 +1,6 @@
 # SeedLab Roadmap
 
-Actualizado: 2026-12-18. Estado público: <https://github.com/David7ce/SeedLab> — release `v0.1.2`.
+Actualizado: 2026-12-19. Estado público: <https://github.com/David7ce/SeedLab> — release `v0.1.2`.
 Cada slice debe entrar con seed versionada, CPU de referencia + GPU Slang con paridad, tests de invariantes,
 benchmark de tiempo y energía, docs actualizadas y hashes legacy intactos.
 
@@ -40,6 +40,10 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       seabed march de la óptica (CPU+GPU).
 - [x] Generador procedural `seedlab generate` (`volcanic-coast`, `rings-storm`, `undersea-cave`; `--seed`,
       `--variants`, `--output`, `--list-motifs`); determinista, seeds v12 validados, variantes similares distintas.
+- [x] Adaptadores LLM opcionales de autoría (`generate --prompt --provider deepseek|claude`, D31): solo DeepSeek
+      V4.1 Flash 1214 y Claude Sonnet 5.5, request/response de proveedor, extracción y reparación con errores de
+      validación hasta `--attempts`, `curl` externo opcional con clave por entorno (nunca en argv/logs),
+      provenance `<seed>.provenance.json` determinista; nunca en runtime.
 - [x] Preview UX: ayuda multilínea `F1`/`?`, órbita con ratón, zoom rueda, scrub temporal `,`/`.`, velocidad,
       fullscreen, toggle `E` de erosión en el mismo instante, HUD, captura PNG y `.cmd` de lanzamiento.
 
@@ -58,8 +62,6 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ## Siguiente (orden recomendado)
 
 ### P1 — Autoría y catálogo de mundos
-- [ ] Adaptadores LLM opcionales para `seedlab generate` (DeepSeek V4.1 Flash 1214 / Claude Sonnet 5.5):
-      prompt→seed con validación/reparación y provenance (prompt, proveedor, modelo, variante); nunca en runtime.
 - [ ] Semillas de galería dedicadas: `undersea_cave.seed.json`, más motivos (`archipelago`, `glacier`, `canyon`…).
 - [ ] Galería/selector de seeds en preview y `generate --sheet` (contact sheet).
 

@@ -1,4 +1,6 @@
+#include "core/json.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/authoring.hpp"
 #include "synthesis/generate.hpp"
 
 #include <cstdio>
@@ -799,6 +801,184 @@ int main() {
         CHECK(round.ok());
         if (round.ok())
             CHECK(seed::seedId(*round.seed) == seed::seedId(a));
+    }
+
+    // Optional LLM authoring adapters (D28): approved providers only, request/response shaping, extraction,
+    // validation/reply-repair loop and provenance record.
+    {
+        const auto& providers = synthesis::authoringProviders();
+        CHECK(providers.size() == 2);
+        CHECK(providers[0].id == "deepseek");
+        CHECK(providers[0].model == "DeepSeek V4.1 Flash 1214");
+        CHECK(providers[1].id == "claude");
+        CHECK(providers[1].model == "Claude Sonnet 5.5");
+        bool unknownProvider = false;
+        try {
+            (void)synthesis::authoringProvider("openai");
+        } catch (const std::invalid_argument&) {
+            unknownProvider = true;
+        }
+        CHECK(unknownProvider);
+
+        const std::vector<synthesis::ChatMessage> chat{{"system", "system prompt"}, {"user", "make a fjord"}};
+        const synthesis::HttpRequest deepseekReq = synthesis::buildAuthoringRequest("deepseek", chat);
+        CHECK(deepseekReq.url == "https://api.deepseek.com/chat/completions");
+        CHECK(deepseekReq.apiKeyEnv == "DEEPSEEK_API_KEY");
+        CHECK(deepseekReq.authHeader == "Authorization");
+        CHECK(deepseekReq.authScheme == "Bearer ");
+        CHECK(!contains(deepseekReq.body, "Bearer"));
+        const auto deepseekBody = core::parseJson(deepseekReq.body);
+        CHECK(deepseekBody.value.has_value());
+        if (deepseekBody.value) {
+            const core::Json* model = deepseekBody.value->find("model");
+            const core::Json* messages = deepseekBody.value->find("messages");
+            CHECK(model && model->isString() && model->asString() == "deepseek-v4.1-flash-1214");
+            CHECK(messages && messages->isArray() && messages->asArray().size() == 2);
+            if (messages && messages->isArray() && messages->asArray().size() == 2) {
+                const core::Json* content = messages->asArray()[1].find("content");
+                CHECK(content && content->isString() && content->asString() == "make a fjord");
+            }
+        }
+
+        const synthesis::HttpRequest claudeReq = synthesis::buildAuthoringRequest("claude", chat);
+        CHECK(claudeReq.url == "https://api.anthropic.com/v1/messages");
+        CHECK(claudeReq.apiKeyEnv == "ANTHROPIC_API_KEY");
+        CHECK(claudeReq.authHeader == "x-api-key");
+        CHECK(claudeReq.authScheme.empty());
+        bool hasAnthropicVersion = false;
+        for (const auto& [name, value] : claudeReq.headers)
+            hasAnthropicVersion = hasAnthropicVersion || (name == "anthropic-version" && value == "2023-06-01");
+        CHECK(hasAnthropicVersion);
+        const auto claudeBody = core::parseJson(claudeReq.body);
+        CHECK(claudeBody.value.has_value());
+        if (claudeBody.value) {
+            const core::Json* model = claudeBody.value->find("model");
+            const core::Json* system = claudeBody.value->find("system");
+            const core::Json* messages = claudeBody.value->find("messages");
+            CHECK(model && model->isString() && model->asString() == "claude-sonnet-5.5");
+            CHECK(system && system->isString() && system->asString() == "system prompt");
+            CHECK(messages && messages->isArray() && messages->asArray().size() == 1);
+        }
+
+        CHECK(synthesis::parseAuthoringResponse(
+                  "deepseek", R"({"choices":[{"message":{"role":"assistant","content":"{\"a\":1}"}}]})") ==
+              R"({"a":1})");
+        CHECK(synthesis::parseAuthoringResponse(
+                  "claude", R"({"content":[{"type":"text","text":"{\"b\":2}"}]})") == R"({"b":2})");
+        bool badResponseThrew = false;
+        try {
+            (void)synthesis::parseAuthoringResponse("deepseek", R"({"error":{"message":"bad key"}})");
+        } catch (const std::runtime_error&) {
+            badResponseThrew = true;
+        }
+        CHECK(badResponseThrew);
+
+        CHECK(synthesis::extractJsonObject("```json\n{\"a\":{\"b\":1}}\n```") == "{\"a\":{\"b\":1}}");
+        CHECK(synthesis::extractJsonObject("no json here").empty());
+        CHECK(synthesis::extractJsonObject("preface {\"s\":\"}\"} trailing") == "{\"s\":\"}\"}");
+
+        const seed::Seed authoredBase = synthesis::generateSeed("undersea-cave", 3, 0);
+        const std::string authoredCanonical = seed::canonicalJson(authoredBase);
+        const std::string wrapped = "{\"seed\":" + authoredCanonical + ",\"provenance\":{\"provider\":\"x\"}}";
+        const std::string normalized = synthesis::normalizeSeedCandidate(wrapped);
+        const seed::LoadResult normalizedLoad = seed::loadSeedString(normalized);
+        CHECK(normalizedLoad.ok());
+        if (normalizedLoad.ok())
+            CHECK(seed::seedId(*normalizedLoad.seed) == seed::seedId(authoredBase));
+
+        std::vector<synthesis::HttpRequest> seen;
+        const std::string validText = seed::prettyJson(authoredBase);
+        auto fakeResponse = [](const std::string& content) {
+            core::Json choice = core::Json::object();
+            core::Json message = core::Json::object();
+            message.asObject()["content"] = core::Json(content);
+            choice.asObject()["message"] = std::move(message);
+            core::Json choices = core::Json::array();
+            choices.asArray().push_back(std::move(choice));
+            core::Json body = core::Json::object();
+            body.asObject()["choices"] = std::move(choices);
+            return synthesis::HttpResponse{200, core::dumpJson(body, false)};
+        };
+        const synthesis::HttpTransport fakeTransport = [&](const synthesis::HttpRequest& request) {
+            seen.push_back(request);
+            if (seen.size() == 1)
+                return fakeResponse("sorry, this is not valid JSON");
+            if (seen.size() == 2)
+                return fakeResponse("```json\n" + validText + "\n```");
+            return fakeResponse(validText);
+        };
+        synthesis::AuthoringRequest authoringRequest;
+        authoringRequest.prompt = "an underwater cave with rain";
+        authoringRequest.provider = "deepseek";
+        authoringRequest.seedNumber = 3;
+        authoringRequest.variant = 0;
+        authoringRequest.maxAttempts = 3;
+        const synthesis::AuthoringResult result = synthesis::authorSeed(authoringRequest, fakeTransport);
+        CHECK(result.provenance.attempts == 2);
+        CHECK(result.provenance.repaired);
+        CHECK(result.provenance.provider == "deepseek");
+        CHECK(result.provenance.model == "DeepSeek V4.1 Flash 1214");
+        CHECK(result.provenance.apiModel == "deepseek-v4.1-flash-1214");
+        CHECK(result.provenance.prompt == authoringRequest.prompt);
+        CHECK(seed::seedId(result.seed) == seed::seedId(authoredBase));
+        CHECK(seen.size() == 2);
+        if (seen.size() == 2) {
+            CHECK(contains(seen[1].body, "Validation errors"));
+            CHECK(contains(seen[1].body, "corrected complete JSON"));
+        }
+
+        const std::string provenanceText = synthesis::provenanceJson(result.provenance);
+        const auto provenanceParsed = core::parseJson(provenanceText);
+        CHECK(provenanceParsed.value.has_value());
+        if (provenanceParsed.value) {
+            const core::Json* schema = provenanceParsed.value->find("schema");
+            const core::Json* provider = provenanceParsed.value->find("provider");
+            const core::Json* model = provenanceParsed.value->find("model");
+            const core::Json* prompt = provenanceParsed.value->find("prompt");
+            const core::Json* seedIdField = provenanceParsed.value->find("seed_id");
+            CHECK(schema && schema->isString() && schema->asString() == "seedlab.provenance");
+            CHECK(provider && provider->isString() && provider->asString() == "deepseek");
+            CHECK(model && model->isString() && model->asString() == "DeepSeek V4.1 Flash 1214");
+            CHECK(prompt && prompt->isString() && prompt->asString() == authoringRequest.prompt);
+            CHECK(seedIdField && seedIdField->isString() && seedIdField->asString() == seed::seedId(authoredBase));
+        }
+
+        // A legacy v11 seed from the model is rejected (generated seeds are v12) and can be repaired.
+        seed::Seed legacy = authoredBase;
+        legacy.version = 11;
+        const std::string legacyText = seed::prettyJson(legacy);
+        int legacyCalls = 0;
+        const synthesis::HttpTransport legacyThenFixed = [&](const synthesis::HttpRequest&) {
+            ++legacyCalls;
+            return fakeResponse(legacyCalls == 1 ? legacyText : validText);
+        };
+        const synthesis::AuthoringResult repairedVersion = synthesis::authorSeed(authoringRequest, legacyThenFixed);
+        CHECK(repairedVersion.provenance.attempts == 2);
+        CHECK(seed::seedId(repairedVersion.seed) == seed::seedId(authoredBase));
+
+        int badCalls = 0;
+        const synthesis::HttpTransport alwaysInvalid = [&](const synthesis::HttpRequest&) {
+            ++badCalls;
+            return fakeResponse("{}");
+        };
+        bool exhausted = false;
+        try {
+            (void)synthesis::authorSeed(authoringRequest, alwaysInvalid);
+        } catch (const std::runtime_error& error) {
+            exhausted = contains(error.what(), "failed after 3 attempt(s)");
+        }
+        CHECK(exhausted);
+        CHECK(badCalls == 3);
+
+        synthesis::HttpRequest missingKeyRequest = synthesis::buildAuthoringRequest("deepseek", chat);
+        missingKeyRequest.apiKeyEnv = "SEEDLAB_TEST_MISSING_API_KEY";
+        bool missingKeyThrew = false;
+        try {
+            (void)synthesis::curlTransport(missingKeyRequest);
+        } catch (const std::runtime_error& error) {
+            missingKeyThrew = contains(error.what(), "SEEDLAB_TEST_MISSING_API_KEY");
+        }
+        CHECK(missingKeyThrew);
     }
 
     if (failures != 0) {

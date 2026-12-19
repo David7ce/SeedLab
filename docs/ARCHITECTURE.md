@@ -373,6 +373,21 @@ as unmeasured.
   candidate seed/image and writes `experiment.json`, `best.seed.json`, `best.png` into the output directory.
 - No LLM or external service is involved anywhere at runtime.
 
+## Offline authoring layer (optional, D28/D31)
+
+- `synthesis::generateSeed(motif, seed, variant)` (CLI `generate --motif`) deterministically explores PCG32
+  parameters of procedural motifs into strict v12 seeds.
+- `synthesis::authorSeed(request, transport)` (CLI `generate --prompt`) is the optional LLM authoring layer:
+  allowlisted providers DeepSeek V4.1 Flash 1214 (`deepseek`) and Claude Sonnet 5.5 (`claude`), strict JSON seed
+  extraction from model text, deterministic wrapper cleanup, `seed::loadSeedString` validation and an explicit
+  repair loop (assistant reply + validation errors re-sent, default 3 attempts, 1..16). The transport is injected
+  for tests; the CLI transport runs an optional external `curl` with the API key read from the environment and
+  passed via a temporary config file (never argv/logs), removed on exit. Execution (`render`, `benchmark`, `video`,
+  `preview`) never links or calls the authoring path.
+- LLM-authored seeds are ordinary strict v12 seeds; a deterministic `<name>.provenance.json` sidecar
+  (`seedlab.provenance` v1: prompt, provider, model, api_model, seed, variant, attempts, repaired, seed_id) is
+  written next to them and is not part of the seed id.
+
 ## Tests
 
 | CTest name | Source | What it covers |
