@@ -10,6 +10,15 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Contact sheet y selector de seeds (2026-12-19)**: `seedlab generate --sheet FILE.png` renderiza las variantes
+  generadas (procedurales o LLM) en una rejilla PNG (`src/cli/sheet.hpp`, tiles 320x180, 4 px de separación, barra
+  de etiqueta con la fuente HUD, default 3 columnas, `--sheet-columns 1..16`, `--time` default 3.0 s, `--backend
+  gpu|cpu`, `--shaders`, `--validate`; con `--sheet` y sin `--output` los seeds van a `generated/`). `seedlab
+  preview`/`play` acepta uno o varios ficheros y/o directorios de `*.seed.json` (orden alfabético), arranca en el
+  primero y `PGUP/PGDN` o `B/N` cambian de seed (reinicia tiempo/play; `R` resetea la seed cargada actual; HUD/título
+  muestran `i/N fichero` y la ayuda F1/? se actualiza). `hud-tests` cubre rejilla/huecos/copiado/etiquetas/truncado
+  y clamping de columnas; 21/21 CTest; smoke: sheet GPU 6 tiles 968x364 en 688.5 ms, CPU 1 tile 223.0 ms, preview
+  con 3 seeds y con `seeds/` (15 cargadas). Sin cambios de seed format, shaders ni runtime.
 - **Galería y motivos nuevos (2026-12-19)**: `seedlab generate` añade `archipelago`, `glacier`, `canyon` y
   reelabora `undersea-cave` (cueva más baja/grande visible bajo óptica clara); seeds de galería dedicadas
   `seeds/undersea_cave.seed.json` (`45d4cfdd…`), `seeds/archipelago.seed.json` (`c6d7e96e…`),

@@ -816,6 +816,41 @@ geometry (no bobbing); canyon uses a low water plane rather than a flow solver; 
 snapshots (generator output for other seed numbers/variants will vary parametrically). Next catalog work remains
 the preview seed selector and `generate --sheet` contact sheet.
 
+### D33. Contact sheet `generate --sheet` and multi-seed preview selector (2026-12-19)
+
+**Context.** D32 completed dedicated gallery seeds; the remaining authoring/catalog slice is browsing generated
+variants and checked-in seeds without opening individual files or launching one render per seed.
+
+**Decision.** Two CLI features, both frontend-only (no seed format, shader or runtime changes):
+- **`seedlab generate --sheet FILE.png`:** after generating the requested variants (procedural or LLM), renders them
+  into one grid PNG via `runtime::Session` + `cli::composeContactSheet`. Options: `--sheet-columns N` (1..16,
+  default 3), `--time S` (default 3.0 s), `--backend gpu|cpu` (default gpu), `--shaders DIR`, `--validate`. Tiles
+  are fixed 320x180 rendered at the seed's AA samples; 4 px dark gaps; a 20 px dark label bar overlays each tile
+  bottom using the dependency-free 3x5 HUD font (`<motif|provider> <seed> v<variant> | <seedid8>`, truncated with
+  `...`). When `--sheet` is given without `--output`, seeds default to the `generated/` directory. The sheet options
+  require `--sheet` (otherwise rejected). Composition lives in header-only `src/cli/sheet.hpp`
+  (`composeContactSheet`, `truncateSheetLabel`).
+- **Preview gallery selector:** `seedlab preview` (alias `play`) now accepts one or more seed files and/or
+  directories containing `*.seed.json` (directory entries sorted by filename). It loads all seeds, starts at the
+  first, and `PageUp`/`PageDown` or `B`/`N` cycle (wrapping; switching resets time to 0, unpauses and re-renders).
+  `R` resets to the loaded current seed, HUD/title show `index/total filename` and erosion hints adapt to the
+  current seed's version/model. The `F1`/`?` help overlay now lists seed switching and v12 wording. Single-seed
+  invocation behaves as before.
+
+**Measured/verified.** `hud-tests` now checks contact-sheet grid dimensions, gap background, tile copy, label bar
+glyph pixels, column clamping (0 -> 1, > count -> one row), empty input and label truncation (`...` to width);
+21/21 CTest pass (all parity/hashes unchanged). CLI smoke: `generate --motif archipelago --seed 7 --variants 6
+--sheet-columns 3 --time 3 --output build/sheet-smoke/seeds --sheet build/sheet-smoke/sheet.png` produced six seeds
+and a 968x364 PNG in 688.5 ms GPU (labels and variants visible, including the rain variant); `--backend cpu` single
+canyon tile 320x180 took 223.0 ms; missing `--sheet` guards (`--sheet-columns requires --sheet`) verified. Preview
+smoke loaded 3 explicit seeds and the `seeds/` directory (15 loaded, sorted with `archipelago.seed.json` first);
+no-arg/nonexistent-seed errors verified.
+
+**Consequences.** Browsing generated variants and seeds is fast and dependency-free; contact-sheet tiles are small
+320x180 and the PNG writer is uncompressed (about 1 MiB for six tiles), intended for local preview/docs rather than
+print quality. Preview edits and selected seed remain session-local and are not persisted; generated seeds still
+write individually next to the sheet. Next roadmap work is the demoscene/energy and world-improvement tracks.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

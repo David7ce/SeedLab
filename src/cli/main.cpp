@@ -1,4 +1,5 @@
 #include "cli/hud.hpp"
+#include "cli/sheet.hpp"
 #include "core/hash.hpp"
 #include "core/json.hpp"
 #include "core/math.hpp"
@@ -84,7 +85,13 @@ Generate options (deterministic procedural motifs -> strict v12 seeds):
   --seed N              base seed number (default 1)
   --variants K          number of similar-but-different variants (default 1)
   --attempts N          max LLM authoring/repair attempts, 1..16 (default 3)
-  --output PATH         output .json (single) or directory (variants); default seed.json
+  --output PATH         output .json (single) or directory (variants); default generated/ with --sheet
+  --sheet FILE.png      render a contact sheet of the generated variants (with labels)
+  --sheet-columns N     contact-sheet columns, 1..16 (default 3)
+  --time S              simulation time for contact-sheet tiles in seconds (default 3)
+  --backend gpu|cpu     contact-sheet render backend (default gpu)
+  --shaders DIR         shaders directory for contact-sheet rendering
+  --validate            enable Vulkan validation layers for contact-sheet rendering
 
 Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
   --output FILE.mp4     video output path (default seedlab.mp4)
@@ -804,24 +811,50 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
         if (!arg.empty() && arg[0] == '-') throw std::runtime_error("unknown option " + arg);
         positional.push_back(arg);
     }
-    if (positional.size() != 1)
-        throw std::runtime_error("preview expects exactly one seed file");
+    if (positional.empty())
+        throw std::runtime_error("preview expects one or more seed files or a directory of *.seed.json files");
     windowWidth = common.width;
     windowHeight = common.height;
 
-    const seed::Seed initialSeed = loadSeedOrThrow(positional[0]);
+    std::vector<std::filesystem::path> seedPaths;
+    for (const std::string& entry : positional) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(entry, ec)) {
+            std::vector<std::filesystem::path> found;
+            for (const auto& item : std::filesystem::directory_iterator(entry, ec)) {
+                if (item.is_regular_file(ec) && item.path().filename().string().ends_with(".seed.json"))
+                    found.push_back(item.path());
+            }
+            std::sort(found.begin(), found.end());
+            if (found.empty())
+                throw std::runtime_error("no *.seed.json files in directory '" + entry + "'");
+            seedPaths.insert(seedPaths.end(), found.begin(), found.end());
+        } else {
+            seedPaths.emplace_back(entry);
+        }
+    }
+    std::vector<seed::Seed> gallery;
+    std::vector<std::string> seedNames;
+    gallery.reserve(seedPaths.size());
+    seedNames.reserve(seedPaths.size());
+    for (const auto& seedPath : seedPaths) {
+        gallery.push_back(loadSeedOrThrow(seedPath.string()));
+        seedNames.push_back(seedPath.filename().string());
+    }
     const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
-    seed::Seed current = initialSeed;
+    std::size_t selectedSeed = 0;
+    seed::Seed current = gallery[0];
 
     if (!SDL_Init(SDL_INIT_VIDEO))
         throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
 
     PreviewContext ctx;
-    const std::uint32_t w = windowWidth != 0 ? windowWidth : std::min<std::uint32_t>(initialSeed.resolution.width, 1600);
+    const seed::Seed& firstSeed = gallery[0];
+    const std::uint32_t w = windowWidth != 0 ? windowWidth : std::min<std::uint32_t>(firstSeed.resolution.width, 1600);
     const std::uint32_t h = windowHeight != 0 ? windowHeight : (windowWidth != 0
-        ? static_cast<std::uint32_t>(std::max(16.0, static_cast<double>(windowWidth) * initialSeed.resolution.height /
-                                                        initialSeed.resolution.width))
-        : std::min<std::uint32_t>(initialSeed.resolution.height, 900));
+        ? static_cast<std::uint32_t>(std::max(16.0, static_cast<double>(windowWidth) * firstSeed.resolution.height /
+                                                        firstSeed.resolution.width))
+        : std::min<std::uint32_t>(firstSeed.resolution.height, 900));
     ctx.window = SDL_CreateWindow("SeedLab preview", static_cast<int>(w), static_cast<int>(h),
                                   SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!ctx.window) {
@@ -861,19 +894,24 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
 
         runtime::RenderOptions startupOptions;
         startupOptions.samples = common.samples;
+        const auto erosionSupported = [](const seed::Seed& seed) {
+            return seed.version >= 11 && seed.water.model == "shallow";
+        };
         std::cout << "SeedLab preview\n"
-                  << "  seed: " << positional[0] << " (id " << seed::seedId(initialSeed).substr(0, 16) << "...)\n"
+                  << "  seed: " << seedNames[0] << " (id " << seed::seedId(gallery[0]).substr(0, 16) << "...)\n"
+                  << "  seeds: " << gallery.size() << " loaded"
+                  << (gallery.size() > 1 ? " (PGUP/PGDN or B/N switches)\n" : " (single)\n")
                   << "  gpu: " << ctx.device.properties.deviceName << "\n"
                   << "  window: " << ctx.swapchain.extent.width << "x" << ctx.swapchain.extent.height
-                  << " | samples: " << runtime::resolveSamples(initialSeed, startupOptions)
+                  << " | samples: " << runtime::resolveSamples(firstSeed, startupOptions)
                   << " | HUD: " << (hudEnabled ? "on (H toggles)" : "off (H toggles)")
                   << " | vsync: " << (previewVsync ? "on" : "off") << "\n"
-                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed | , . time | DRAG orbit | WHEEL zoom |"
-                  << (initialSeed.version >= 11 && initialSeed.water.model == "shallow" ? " E erosion |" : "")
+                  << "  keys: SPACE pause | ARROWS sun | +/- exp | [ ] speed | , . time | PGUP/PGDN seed | DRAG orbit |"
+                  << " WHEEL zoom |"
+                  << (erosionSupported(firstSeed) ? " E erosion |" : "")
                   << " F fullscreen | R reset | S PNG | H HUD | F1/? help | ESC quit\n"
                   << std::flush;
 
-        const bool erosionSupported = initialSeed.version >= 11 && initialSeed.water.model == "shallow";
         bool running = true;
         bool dirty = true;
         bool paused = false;
@@ -940,11 +978,25 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                         case SDLK_LEFTBRACKET: speedIndex = std::max(0, speedIndex - 1); dirty = true; break;
                         case SDLK_RIGHTBRACKET: speedIndex = std::min(4, speedIndex + 1); dirty = true; break;
                         case SDLK_E:
-                            if (erosionSupported) {
+                            if (erosionSupported(current)) {
                                 current.water.erosion.enabled = !current.water.erosion.enabled;
                                 dirty = true;
                             }
                             break;
+                        case SDLK_PAGEUP: case SDLK_PAGEDOWN: case SDLK_B: case SDLK_N: {
+                            if (gallery.size() > 1) {
+                                const bool forward = event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_N;
+                                if (forward)
+                                    selectedSeed = (selectedSeed + 1) % gallery.size();
+                                else
+                                    selectedSeed = (selectedSeed + gallery.size() - 1) % gallery.size();
+                                current = gallery[selectedSeed];
+                                previewTime = 0.0f;
+                                paused = false;
+                                dirty = true;
+                            }
+                            break;
+                        }
                         case SDLK_F1: case SDLK_SLASH:
                             showHelp = !showHelp;
                             showHud = showHelp ? true : showHud;
@@ -970,7 +1022,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                             break;
                         case SDLK_SPACE: paused = !paused; dirty = true; break;
                         case SDLK_R:
-                            current = initialSeed;
+                            current = gallery[selectedSeed];
                             previewTime = 0.0f;
                             paused = false;
                             dirty = true;
@@ -1038,22 +1090,24 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                 renderer.render(current, ctx.swapchain.extent.width, ctx.swapchain.extent.height, previewTime,
                                 runtime::resolveSamples(current, previewOptions), nullptr);
                 const char* erosionTag =
-                    erosionSupported ? (current.water.erosion.enabled ? " | EROSION ON" : " | EROSION OFF") : "";
-                char title[160]{};
-                std::snprintf(title, sizeof title, "SeedLab preview - t=%.1f s%s%s", previewTime,
+                    erosionSupported(current) ? (current.water.erosion.enabled ? " | EROSION ON" : " | EROSION OFF") : "";
+                char title[240]{};
+                std::snprintf(title, sizeof title, "SeedLab preview - %zu/%zu %s - t=%.1f s%s%s", selectedSeed + 1,
+                              gallery.size(), seedNames[selectedSeed].c_str(), previewTime,
                               paused ? " [paused]" : (animated ? "" : " [static]"), erosionTag);
                 SDL_SetWindowTitle(ctx.window, title);
 
                 if (showHud || showHelp) {
                     const int hudWidth = static_cast<int>(ctx.swapchain.extent.width);
-                    static constexpr std::array<std::string_view, 7> HELP_LINES{{
+                    static constexpr std::array<std::string_view, 8> HELP_LINES{{
                         "SPACE PAUSE/PLAY   R RESET TO T=0   H/TAB HUD   ESC QUIT",
-                        "DRAG LEFT MOUSE ORBIT CAMERA   WHEEL ZOOM   [ ] PLAYBACK SPEED",
-                        ", / . STEP TIME -/+0.5S (PAUSES)   LEFT/RIGHT SUN AZIMUTH",
-                        "UP/DOWN SUN ELEVATION   +/- EXPOSURE   F FULLSCREEN",
-                        "E EROSION ON/OFF (V11 SHALLOW SEEDS, SAME INSTANT)",
+                        "PGUP/PGDN OR B/N PREV/NEXT SEED   DRAG LEFT MOUSE ORBIT",
+                        "WHEEL ZOOM   [ ] PLAYBACK SPEED   , / . STEP TIME -/+0.5S",
+                        "LEFT/RIGHT SUN AZIMUTH   UP/DOWN SUN ELEVATION",
+                        "+/- EXPOSURE   F FULLSCREEN   E EROSION ON/OFF (V11 SHALLOW)",
                         "S SAVE PREVIEW.PNG   F1 OR ? TOGGLE THIS HELP",
-                        "EDIT SEED JSON IN SEEDS/ (STRICT V11) AND RELAUNCH",
+                        "EDIT A SEED JSON IN SEEDS/ (STRICT V12) AND RELAUNCH",
+                        "PREVIEW ACCEPTS MULTIPLE SEED FILES OR A SEEDS/ DIRECTORY",
                     }};
                     const int hudHeight = showHelp
                         ? cli::HUD_HEIGHT + 8 + static_cast<int>(HELP_LINES.size()) * cli::HUD_HELP_LINE_HEIGHT + 6
@@ -1072,15 +1126,15 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                         }
                         char left[256]{};
                         const float speed = SPEEDS[static_cast<std::size_t>(speedIndex)];
-                        std::snprintf(left, sizeof left, "SEEDLAB | %s | T %.1fS | %.0f FPS | %gX | %s%s",
-                                      initialSeed.id.c_str(), previewTime, smoothedFps, speed,
-                                      paused ? "PAUSE" : "PLAY",
-                                      erosionSupported ? (current.water.erosion.enabled ? " | EROSION ON"
-                                                                                         : " | EROSION OFF")
-                                                       : "");
+                        std::snprintf(left, sizeof left, "SEEDLAB | %zu/%zu %s | T %.1fS | %.0f FPS | %gX | %s%s",
+                                      selectedSeed + 1, gallery.size(), seedNames[selectedSeed].c_str(), previewTime,
+                                      smoothedFps, speed, paused ? "PAUSE" : "PLAY",
+                                      erosionSupported(current) ? (current.water.erosion.enabled ? " | EROSION ON"
+                                                                                                : " | EROSION OFF")
+                                                                 : "");
                         const std::string right =
-                            std::string("SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | , . TIME | DRAG ORBIT | WHEEL ZOOM | F FULL | R RESET | S PNG | H HUD | F1/? HELP | ESC QUIT") +
-                            (erosionSupported ? " | E EROSION" : "");
+                            std::string("SPACE PAUSE | ARROWS SUN | +/- EXP | [ ] SPEED | , . TIME | PGUP/DN SEED | DRAG ORBIT | WHEEL ZOOM | F FULL | R RESET | S PNG | H HUD | F1/? HELP | ESC QUIT") +
+                            (erosionSupported(current) ? " | E EROSION" : "");
                         const bool bgra = ctx.swapchain.format == VK_FORMAT_B8G8R8A8_UNORM;
                         if (showHelp)
                             cli::renderHudPanel(static_cast<std::uint8_t*>(ctx.hudBuffer.mapped), ctx.hudWidth,
@@ -1180,6 +1234,29 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
     return 0;
 }
 
+core::Image renderSeedContactSheet(const std::vector<seed::Seed>& seeds, const std::vector<std::string>& labels,
+                                   runtime::Backend backend, const std::string& shaderDir, bool validate, float time,
+                                   std::uint32_t columns) {
+    constexpr std::uint32_t TILE_WIDTH = 320;
+    constexpr std::uint32_t TILE_HEIGHT = 180;
+    runtime::Session session(backend, shaderDir, validate);
+    std::vector<core::Image> images;
+    images.reserve(seeds.size());
+    for (const seed::Seed& seed : seeds) {
+        runtime::RenderOptions options;
+        options.width = TILE_WIDTH;
+        options.height = TILE_HEIGHT;
+        options.time = time;
+        runtime::RenderOutcome outcome = session.render(seed, options, true);
+        images.push_back(std::move(outcome.image));
+    }
+    std::vector<cli::SheetTile> tiles;
+    tiles.reserve(images.size());
+    for (std::size_t i = 0; i < images.size(); ++i)
+        tiles.push_back(cli::SheetTile{&images[i], i < labels.size() ? labels[i] : std::string()});
+    return cli::composeContactSheet(tiles, columns);
+}
+
 } // namespace
 
 std::filesystem::path provenancePathFor(const std::filesystem::path& seedFile) {
@@ -1193,7 +1270,7 @@ std::filesystem::path provenancePathFor(const std::filesystem::path& seedFile) {
     return seedFile.parent_path() / name;
 }
 
-int cmdGenerate(int argc, char** argv) {
+int cmdGenerate(int argc, char** argv, const char* argv0) {
     std::string motif = "volcanic-coast";
     bool motifSpecified = false;
     bool promptSpecified = false;
@@ -1202,8 +1279,20 @@ int cmdGenerate(int argc, char** argv) {
     std::string provider;
     std::uint32_t attempts = 3;
     std::string output = "seed.json";
+    bool outputSpecified = false;
     std::uint32_t seedNumber = 1;
     std::uint32_t variants = 1;
+    std::string sheetPath;
+    bool sheetSpecified = false;
+    std::uint32_t sheetColumns = cli::SHEET_DEFAULT_COLUMNS;
+    bool sheetColumnsSpecified = false;
+    float sheetTime = 3.0f;
+    bool sheetTimeSpecified = false;
+    std::string backendName;
+    bool backendSpecified = false;
+    std::string shadersOverride;
+    bool shadersSpecified = false;
+    bool validate = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--help" || arg == "-h") {
@@ -1221,6 +1310,10 @@ int cmdGenerate(int argc, char** argv) {
                           << p.apiKeyEnv << "]\n";
             return 0;
         }
+        if (arg == "--validate") {
+            validate = true;
+            continue;
+        }
         auto value = [&]() -> std::string {
             if (i + 1 >= argc)
                 throw std::runtime_error(arg + " needs a value");
@@ -1233,8 +1326,29 @@ int cmdGenerate(int argc, char** argv) {
             prompt = value();
             promptSpecified = true;
         } else if (arg == "--provider") provider = value();
-        else if (arg == "--output") output = value();
-        else if (arg == "--seed") seedNumber = static_cast<std::uint32_t>(parseU32(value(), arg));
+        else if (arg == "--output") {
+            output = value();
+            outputSpecified = true;
+        } else if (arg == "--sheet") {
+            sheetPath = value();
+            sheetSpecified = true;
+        } else if (arg == "--sheet-columns") {
+            sheetColumns = static_cast<std::uint32_t>(parseU32(value(), arg));
+            sheetColumnsSpecified = true;
+            if (sheetColumns < 1 || sheetColumns > 16)
+                throw std::runtime_error("--sheet-columns must be in [1, 16]");
+        } else if (arg == "--time") {
+            sheetTime = parseFloat(value(), "--time");
+            sheetTimeSpecified = true;
+            if (sheetTime < 0.0f || sheetTime > 1000000.0f)
+                throw std::runtime_error("--time must be in [0, 1000000]");
+        } else if (arg == "--backend") {
+            backendName = value();
+            backendSpecified = true;
+        } else if (arg == "--shaders") {
+            shadersOverride = value();
+            shadersSpecified = true;
+        } else if (arg == "--seed") seedNumber = static_cast<std::uint32_t>(parseU32(value(), arg));
         else if (arg == "--variants") variants = static_cast<std::uint32_t>(parseU32(value(), arg));
         else if (arg == "--attempts") {
             attempts = static_cast<std::uint32_t>(parseU32(value(), arg));
@@ -1249,14 +1363,58 @@ int cmdGenerate(int argc, char** argv) {
         throw std::runtime_error("--prompt must not be empty");
     if (promptSpecified && motifSpecified)
         throw std::runtime_error("use --motif for procedural generation or --prompt for LLM authoring, not both");
+    if (sheetSpecified && sheetPath.empty())
+        throw std::runtime_error("--sheet must not be empty");
+    if (!sheetSpecified && sheetColumnsSpecified)
+        throw std::runtime_error("--sheet-columns requires --sheet");
+    if (!sheetSpecified && sheetTimeSpecified)
+        throw std::runtime_error("--time requires --sheet");
+    if (!sheetSpecified && (backendSpecified || shadersSpecified || validate))
+        throw std::runtime_error("--backend/--shaders/--validate require --sheet");
+    if (sheetSpecified && !outputSpecified)
+        output = "generated";
+
+    std::vector<seed::Seed> generatedSeeds;
+    std::vector<std::string> generatedLabels;
+    generatedSeeds.reserve(variants);
+    generatedLabels.reserve(variants);
+
+    const auto writeSheetIfRequested = [&]() {
+        if (!sheetSpecified)
+            return;
+        runtime::Backend backend = runtime::Backend::Gpu;
+        if (!backendName.empty()) {
+            const auto parsed = runtime::parseBackend(backendName);
+            if (!parsed)
+                throw std::runtime_error("unknown backend '" + backendName + "' (expected gpu or cpu)");
+            backend = *parsed;
+        }
+        const std::string shaderDir = resolveShaderDir(argv0, shadersOverride);
+        const auto started = std::chrono::steady_clock::now();
+        const core::Image sheet =
+            renderSeedContactSheet(generatedSeeds, generatedLabels, backend, shaderDir, validate, sheetTime, sheetColumns);
+        if (sheet.empty())
+            throw std::runtime_error("contact sheet has no tiles");
+        const std::filesystem::path sheetFile(sheetPath);
+        std::error_code ec;
+        if (sheetFile.has_parent_path())
+            std::filesystem::create_directories(sheetFile.parent_path(), ec);
+        if (!graphics::writePng(sheetFile.string().c_str(), sheet.rgba.data(), sheet.width, sheet.height))
+            throw std::runtime_error("cannot write contact sheet '" + sheetPath + "'");
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        std::cout << "  sheet: " << sheetPath << "  " << sheet.width << "x" << sheet.height << "  "
+                  << generatedSeeds.size() << " tiles  "
+                  << std::min<std::uint32_t>(sheetColumns, static_cast<std::uint32_t>(generatedSeeds.size()))
+                  << " columns  " << formatMetric(ms, 1) << " ms  backend=" << runtime::backendName(backend)
+                  << "  t=" << formatMetric(sheetTime, 2) << " s\n";
+    };
 
     if (!promptSpecified) {
         if (!provider.empty())
             throw std::runtime_error("--provider requires --prompt");
         if (attemptsSpecified)
             throw std::runtime_error("--attempts requires --prompt");
-        if (!provider.empty())
-            throw std::runtime_error("--provider requires --prompt");
         if (!synthesis::isMotif(motif))
             throw std::runtime_error("unknown motif '" + motif + "' (use --list-motifs)");
         const bool singleFile = variants == 1 && output.size() >= 5 && output.substr(output.size() - 5) == ".json";
@@ -1280,8 +1438,13 @@ int cmdGenerate(int argc, char** argv) {
             f.close();
             const seed::LoadResult check = seed::loadSeedFile(file);
             if (!check.ok()) throw std::runtime_error("written seed failed round-trip: " + file.string());
-            std::cout << "  " << file.string() << "  id=" << seed::seedId(s) << "\n";
+            const std::string seedId = seed::seedId(s);
+            std::cout << "  " << file.string() << "  id=" << seedId << "\n";
+            generatedSeeds.push_back(std::move(s));
+            generatedLabels.push_back(motif + " " + std::to_string(seedNumber) + " v" + std::to_string(v) + " | " +
+                                      seedId.substr(0, 8));
         }
+        writeSheetIfRequested();
         return 0;
     }
 
@@ -1329,7 +1492,11 @@ int cmdGenerate(int argc, char** argv) {
                   << "  attempts=" << result.provenance.attempts
                   << (result.provenance.repaired ? " (repaired)" : "") << "\n";
         std::cout << "    provenance: " << provenanceFile.string() << "\n";
+        generatedSeeds.push_back(result.seed);
+        generatedLabels.push_back(provider + " " + std::to_string(seedNumber) + " v" + std::to_string(v) + " | " +
+                                  seed::seedId(result.seed).substr(0, 8));
     }
+    writeSheetIfRequested();
     return 0;
 }
 
@@ -1350,7 +1517,7 @@ int main(int argc, char** argv) {
         if (command == "render") return cmdRender(argc, argv, argv[0]);
         if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
         if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
-        if (command == "generate") return cmdGenerate(argc, argv);
+        if (command == "generate") return cmdGenerate(argc, argv, argv[0]);
         if (command == "video") return cmdVideo(argc, argv, argv[0]);
         if (command == "preview" || command == "play") return cmdPreview(argc, argv, argv[0]);
         std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());

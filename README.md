@@ -133,6 +133,9 @@ build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --heigh
 build\seedlab.exe generate --list-motifs
 build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output worlds
 
+# Contact sheet of generated variants (labeled PNG grid; 3 columns, 320x180 tiles, t=3 by default)
+build\seedlab.exe generate --motif archipelago --seed 7 --variants 6 --output worlds --sheet worlds\sheet.png
+
 # Optional offline LLM authoring (D28/D31; strict v12 seeds + provenance sidecar; never used at runtime).
 # Needs curl on PATH and DEEPSEEK_API_KEY or ANTHROPIC_API_KEY in the environment (approved models only).
 build\seedlab.exe generate --list-providers
@@ -157,9 +160,11 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
 build\seedlab.exe video seeds\coast.seed.json --output coast_1080.mp4 --width 1920 --height 1080 --seconds 12 --fps 30 --samples 2
 
-# Live animated preview (Space pause/play)
+# Live animated preview (Space pause/play; accepts multiple seeds or a directory)
 build\seedlab.exe preview seeds\coast.seed.json
 build\seedlab.exe play seeds\shallow.seed.json
+build\seedlab.exe preview seeds
+build\seedlab.exe preview seeds\coast.seed.json seeds\volcano.seed.json seeds\archipelago.seed.json
 ```
 
 Run `build\seedlab.exe help` for all options. Common options: `--backend gpu|cpu`, `--width/--height`,
@@ -244,11 +249,14 @@ Ecosystems: `"alpine"`, `"tropical"`, `"temperate"`, `"volcanic"`, or `"auto"` (
 ### Preview controls
 
 `preview` (alias `play`) opens a window (SDL3 + Vulkan swapchain) rendering the seed with the GPU backend and
-animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It shows a
-slim English single-line HUD bar (no external font or GUI library): left-aligned status (seed name, time, FPS,
+animating deterministically when the seed has clouds/camera sway/water motion/shallow-water simulation. It accepts
+one or more seed files and/or directories of `*.seed.json` (directory entries sorted by name); `PageUp`/`PageDown`
+or `B`/`N` cycle through the loaded gallery (wrapping, resetting time to 0 and unpausing). It shows a
+slim English single-line HUD bar (no external font or GUI library): left-aligned status (seed index/name, time, FPS,
 speed, PLAY/PAUSE, EROSION ON/OFF) and right-aligned key hints. No last-key echo. Keys: `Space` pause/play,
 mouse drag orbit camera, mouse wheel zoom, `,`/`.` step time -/+0.5 s (pauses), `←`/`→` sun azimuth,
-`↑`/`↓` sun elevation, `+`/`-` exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `R` reset (time 0),
+`↑`/`↓` sun elevation, `+`/`-` exposure, `[`/`]` playback speed (0.25×–4×), `PageUp`/`PageDown` or `B`/`N`
+previous/next seed, `F` fullscreen, `R` reset (current seed, time 0),
 `S` save `preview.png` at the current time, `H`/`Tab` show/hide HUD, `F1`/`?` toggle the multi-line help overlay,
 `E` toggles erosion on/off for v11 shallow seeds at the same time (replays the simulation deterministically), `Esc`
 quit. `pwsh scripts/package.ps1` builds a portable `dist/SeedLab-win64.zip` with the executable, shaders, seeds,
@@ -341,7 +349,9 @@ src/synthesis/                  procedural landscape operations (CPU reference),
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
 src/optimization/               image metrics, benchmark statistics, experiment runner
-src/cli/main.cpp                CLI + video export + live preview
+src/cli/main.cpp                CLI + video export + live preview + generate contact sheet
+src/cli/hud.hpp                 tiny dependency-free HUD bitmap font/bar/help panel
+src/cli/sheet.hpp               header-only contact-sheet grid composition and label truncation
 tests/                          unit tests, CPU/GPU checks, AA quality check
 docs/                           architecture, roadmap, decisions, benchmarks, seed format, experiments
 scripts/bootstrap.ps1           pinned tool download (Slang, optional Vulkan validation)
@@ -385,6 +395,9 @@ experiments/run/                generated example experiment (ignored by git)
   V4.1 Flash 1214 and Claude Sonnet 5.5, and has been verified with injected/fake transports only (no live
   provider call in CI). Authored drafts are validated/repaired into ordinary strict v12 seeds; their
   `*.provenance.json` sidecar is not part of the seed id or execution.
+- Contact sheets (`generate --sheet`) use fixed 320x180 tiles with 2 AA samples from the seed, 20 px label bars and
+  the uncompressed PNG writer (~1 MiB for six tiles); columns, simulation time and backend are configurable.
+  Preview gallery selection is session-local and does not persist edits or selection.
 
 ## Licence
 

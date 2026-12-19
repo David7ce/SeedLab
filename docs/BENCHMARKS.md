@@ -560,6 +560,7 @@ all deterministic, same strict schema v12; no schema change). Each has CPU/GPU p
 | Unrolled 6-octave world terrain noise | 30 frames, volcano/geometry/world | Reverted: ~46-48 ms and 5.7-6.1 J/frame at ~120 W (register spills/stalls); energy metric exposed the regression despite lower watts |
 | Optional offline LLM authoring adapters (D31) | 17/17 CTest (including all CPU/GPU parity checks) + offline CLI smoke with fake `curl` | No runtime/render path changed; seed format/hashes unchanged; no LLM in runtime; authoring is offline tooling only |
 | New gallery motifs/seeds (D32): undersea cave, archipelago, glacier, canyon | 21/21 CTest; 4 new parity checks MAE 0.0305–0.0337/255, PSNR 62.86–63.29 dB; benchmarks 26.6–35.7 ms, 3.50–4.72 J/frame | Four dedicated strict v12 gallery seeds + generator motifs; no schema/shader change; legacy hashes intact |
+| Contact sheet `generate --sheet` + multi-seed preview selector (D33) | `generate --motif archipelago --seed 7 --variants 6 --sheet-columns 3 --time 3`: 968x364 PNG, 6 tiles, 688.5 ms GPU; CPU single canyon tile 223.0 ms; `hud-tests` sheet layout checks pass | Frontend-only (`src/cli/sheet.hpp`, preview gallery); no seed format/shader/runtime change; preview smoke loaded 3 explicit seeds and 15 from `seeds/` |
 
 ## Known measurement limitations
 

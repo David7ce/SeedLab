@@ -222,7 +222,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
-| `src/cli/` | command parsing, reports, optional `preview` loop |
+| `src/cli/` | command parsing, reports, HUD + `sheet.hpp` contact-sheet composition, optional multi-seed `preview` loop |
 | `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `landscape_next.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
@@ -246,7 +246,12 @@ play/pause) and right-aligned key hints; no last-key echo. `H`/`Tab` shows/hides
 hidden. Preview also supports `[`/`]` playback speed (0.25×–4×), `F` fullscreen, `--fullscreen`, `--no-vsync`,
 and `E` toggles `water.erosion.enabled` for v11 shallow seeds at the current time (deterministic replay; HUD/title
 show `EROSION ON/OFF`). Preview also supports left-drag orbit, wheel zoom, `,`/`.` time steps (-/+0.5 s, pauses),
-and `F1`/`?` multi-line help overlay (`cli::renderHudPanel` in `src/cli/hud.hpp`). `scripts/package.ps1` builds the
+multiple seed files and/or `*.seed.json` directories with `PageUp`/`PageDown` or `B`/`N` gallery switching
+(wrapping; resets time/pause; HUD/title show `i/N filename`), and `F1`/`?` multi-line help overlay
+(`cli::renderHudPanel` in `src/cli/hud.hpp`). `generate --sheet FILE.png` renders generated variants into a labeled
+contact-sheet PNG via `runtime::Session` + `cli::composeContactSheet` (`src/cli/sheet.hpp`, 320x180 tiles, default
+3 columns, `--sheet-columns`, `--time`, `--backend`, `--shaders`, `--validate`; default seed output `generated/` when
+`--sheet` is set without `--output`). `scripts/package.ps1` builds the
 portable `dist/SeedLab-win64.zip` (exe, shaders, seeds, docs, gallery, demo video, .cmd launchers).
 Keep the HUD dependency-free and tiny (~5 KiB). For shallow-water seeds (v5 and v6), `GpuRenderer` keeps
 ping-pong state buffers and object buffers (`shallow.simulate.spv` and `objects.simulate.spv` passes with a float

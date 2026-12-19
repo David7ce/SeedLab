@@ -390,6 +390,11 @@ as unmeasured.
 - LLM-authored seeds are ordinary strict v12 seeds; a deterministic `<name>.provenance.json` sidecar
   (`seedlab.provenance` v1: prompt, provider, model, api_model, seed, variant, attempts, repaired, seed_id) is
   written next to them and is not part of the seed id.
+- `generate --sheet FILE.png` renders the generated variants through `runtime::Session` into 320x180 tiles (seed's
+  AA samples, `--time` default 3 s, `--backend gpu|cpu`, `--shaders`, `--validate`) and composes them with
+  header-only `cli::composeContactSheet` (`src/cli/sheet.hpp`): `--sheet-columns` 1..16 (default 3), 4 px dark gaps,
+  bottom 20 px label bar drawn with the HUD font (`<motif|provider> <seed> v<variant> | <seedid8>`, truncated with
+  `...`). `--sheet` without `--output` writes seeds to `generated/`; sheet-only options require `--sheet`.
 
 ## Tests
 
@@ -409,7 +414,7 @@ as unmeasured.
 | `backend-cpu-gpu-geometry` | `tests/backend_check.cpp` | same check on geometry v9 at t = 3 s (90 steps: earth ops, optics, 10 SDF/CSG shapes including subtraction; MAE ~0.032/255, PSNR ~63.0 dB) |
 | `backend-cpu-gpu-volcano` | `tests/backend_check.cpp` | same check on volcano v10 at t = 3 s (90 steps: cave, forest canopy, lava, eruption plume + world/optics; MAE ~0.032/255, PSNR ~63.1 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
-| `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping |
+| `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
 
 ### Video and live preview frontends
 
@@ -418,17 +423,21 @@ as unmeasured.
   each frame at `t = start + frame/fps` with readback, writes raw RGBA frames to `ffmpeg`'s stdin pipe
   (`libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart`, no audio), waits for close, and
   reports elapsed/average frame time. Requires an external `ffmpeg` (`--ffmpeg PATH` overrides).
-- **Preview (`seedlab preview`, alias `play`):** opens an SDL3 Vulkan window/swapchain, creates `Device` +
-  `GpuRenderer`, and renders the current seed. For seeds with clouds/camera sway/water speed/shallow-or-spectral
-  water it advances `previewTime` from the SDL performance counter (clamped dt, looped by
-  `animation.duration_seconds`) and re-renders each frame; Space toggles pause, R resets time/seed, S saves
-  `preview.png`, arrows change sun, +/- exposure, `[`/`]` playback speed (0.25×–4×), `F` fullscreen, H/Tab
+- **Preview (`seedlab preview`, alias `play`):** accepts one or more seed files and/or directories of
+  `*.seed.json` (directory entries sorted by filename), loads them into a gallery, opens an SDL3 Vulkan
+  window/swapchain, creates `Device` + `GpuRenderer`, and renders the selected seed. For seeds with clouds/camera
+  sway/water speed/shallow-or-spectral water it advances `previewTime` from the SDL performance counter (clamped dt,
+  looped by `animation.duration_seconds`) and re-renders each frame; Space toggles pause, R resets the loaded
+  current seed/time, S saves `preview.png`, arrows change sun, +/- exposure, `[`/`]` playback speed (0.25×–4×),
+  PageUp/PageDown or B/N cycles the gallery (wrapping, resetting time to 0 and unpausing), `F` fullscreen, H/Tab
   shows/hides the HUD (`--no-hud` starts hidden; `--fullscreen` and `--no-vsync` are preview options), Esc quits.
-  Static v2 seeds render only on edits/resize. The HUD (`src/cli/hud.hpp`) is a header-only 3×5 bitmap font (2×
-  scale) drawn into a host-visible bar (full window width × 20 px, English text): left-aligned status (seed, time,
-  FPS, speed, play/pause) and right-aligned key hints; if they would overlap on a narrow window the right hints
-  clip from the left. The bar is copied to the top of the swapchain image with `vkCmdCopyBufferToImage` after the
-  blit; no extra font/GUI dependency, no last-key echo. Preview is never part of benchmark timings.
+  Static v2 seeds render only on edits/resize, and erosion support (E) follows the selected seed's version/model.
+  The HUD (`src/cli/hud.hpp`) is a header-only 3×5 bitmap font (2× scale) drawn into a host-visible bar (full window
+  width × 20 px, English text): left-aligned status (gallery index/total, seed name, time, FPS, speed, play/pause)
+  and right-aligned key hints; if they would overlap on a narrow window the right hints clip from the left. The bar
+  is copied to the top of the swapchain image with `vkCmdCopyBufferToImage` after the blit; no extra font/GUI
+  dependency, no last-key echo. The F1/? overlay includes gallery switching and v12 wording. Preview is never part
+  of benchmark timings.
 
 ## Deliberately absent
 
