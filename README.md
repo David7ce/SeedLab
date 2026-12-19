@@ -120,11 +120,16 @@ build\seedlab.exe render seeds\optics.seed.json --time 3 --output optics.png
 build\seedlab.exe render seeds\world.seed.json --time 3 --output world.png
 build\seedlab.exe render seeds\geometry.seed.json --time 3 --output geometry.png
 build\seedlab.exe render seeds\volcano.seed.json --time 3 --output volcano.png
+build\seedlab.exe render seeds\undersea_cave.seed.json --time 3 --output undersea_cave.png
+build\seedlab.exe render seeds\archipelago.seed.json --time 3 --output archipelago.png
+build\seedlab.exe render seeds\glacier.seed.json --time 3 --output glacier.png
+build\seedlab.exe render seeds\canyon.seed.json --time 3 --output canyon.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
 
 # Generate procedural world variants (deterministic motifs -> strict v12 seeds)
+# Motifs: volcanic-coast, rings-storm, undersea-cave, archipelago, glacier, canyon
 build\seedlab.exe generate --list-motifs
 build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output worlds
 
@@ -167,6 +172,23 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
+- [`seeds/undersea_cave.seed.json`](seeds/undersea_cave.seed.json) — **v12 gallery (D32)**: tropical shallow sea
+  with a large submerged ellipsoidal cave visible through low-absorption water optics, river-carved seabed, three
+  charged objects and soft clouds. Seed id
+  `45d4cfdde0dd6729d30f1d6d05871e3e267c7f5a20eccb27847b7bb986399524`; rendered still `undersea_cave.png` at
+  `t=3 s` hash `ca87e8664885ae90090d31533ab7ef3ddebc56dea055db6f1761aec750e00856`.
+- [`seeds/archipelago.seed.json`](seeds/archipelago.seed.json) — **v12 gallery (D32)**: tropical archipelago of four
+  volcanic forested islands over turquoise shallow water with erosion and soft clouds. Seed id
+  `c6d7e96e3ff3a65162189ef8fa50d68080ece9753a3b4a1e30ba5d175adc4c64`; rendered still `archipelago.png` at
+  `t=3 s` hash `be479437df45f9346135b99d79708e43084ad505d688feaba26de265105bd37d`.
+- [`seeds/glacier.seed.json`](seeds/glacier.seed.json) — **v12 gallery (D32)**: alpine glacial fjord with
+  snow/glacier caps, river valley, dark forest slopes, snowfall, and three rotated geometry icebergs. Seed id
+  `229e5e39b00ed10efed43e35fb229417a8330b06c9462a2a01bfaea99625b139`; rendered still `glacier.png` at `t=3 s`
+  hash `cb50773879f5547e4073bca3cc71b177cb3c7b028e68a41ec190423183249ca4`.
+- [`seeds/canyon.seed.json`](seeds/canyon.seed.json) — **v12 gallery (D32)**: volcanic-palette river canyon at
+  sunset with confluent main/tributary valleys, rim forest, wet river beds and low water level inside the gorge.
+  Seed id `57d56cdab9186b2a29105037737d7ff08f4f6766a5909095c17e8b0fd8b7add5`; rendered still `canyon.png` at
+  `t=3 s` hash `08affe429ff839f4cf80c4527c4cdd38b849ed7e4b046dec99fe489d505c7a96`.
 - [`seeds/volcano.seed.json`](seeds/volcano.seed.json) — **v10 slice 3**: volcanic coast with local 3D cave
   cavity (`terrain.cave`), forest canopy (`flora.forest`), emissive animated lava (`material.lava`), eruption
   plume (`weather.eruption`), valley/river, volcano, snow/glacier, dark clouds, charged objects and water optics.
@@ -295,7 +317,11 @@ Full methodology, memory figures, backend agreement, experiment results and opti
 ## Project layout
 
 ```
-seeds/volcano.seed.json        v10 sample: slice 3 (cave, forest, lava, eruption) + world/optics
+seeds/undersea_cave.seed.json   v12 gallery: tropical sea + submerged cave visible through water optics
+seeds/archipelago.seed.json     v12 gallery: tropical volcanic islands over shallow water with forests
+seeds/glacier.seed.json         v12 gallery: alpine glacial fjord, snow, snowfall, rotated iceberg geometry
+seeds/canyon.seed.json          v12 gallery: volcanic-palette sunset river canyon with tributary
+seeds/volcano.seed.json         v10 sample: slice 3 (cave, forest, lava, eruption) + world/optics
 seeds/geometry.seed.json       v9 sample: world scene + SDF/CSG geometry primitives (10 shapes)
 seeds/world.seed.json          v8 sample: currents + world operations (valley/river, volcano, snow/glacier, clouds, rain)
 seeds/optics.seed.json         v7 sample: currents + water optics (Beer-Lambert, Snell refraction, Fresnel)
@@ -309,7 +335,7 @@ shaders/landscape.slang         GPU compute shader (legacy, SEEDLAB_WORLD, SEEDL
 shaders/shallow.slang           shallow-water simulation compute pass (field forcing + splash + rain source)
 shaders/objects.slang           charged-object simulation compute pass (gravity, drag, Lorentz, Coulomb, impact)
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
-src/seed/                       seed structs, strict loader/validator (v1..v11), canonical JSON, seed id
+src/seed/                       seed structs, strict loader/validator (v1..v12), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates,
                                motif generator + optional offline LLM authoring adapters
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules

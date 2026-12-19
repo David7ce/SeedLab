@@ -376,7 +376,10 @@ as unmeasured.
 ## Offline authoring layer (optional, D28/D31)
 
 - `synthesis::generateSeed(motif, seed, variant)` (CLI `generate --motif`) deterministically explores PCG32
-  parameters of procedural motifs into strict v12 seeds.
+  parameters of procedural motifs into strict v12 seeds: `volcanic-coast`, `rings-storm`, `undersea-cave`,
+  `archipelago`, `glacier`, `canyon`. Dedicated gallery samples live in `seeds/undersea_cave.seed.json`,
+  `seeds/archipelago.seed.json`, `seeds/glacier.seed.json` and `seeds/canyon.seed.json` (curated strict v12 seeds,
+  no schema/shader change).
 - `synthesis::authorSeed(request, transport)` (CLI `generate --prompt`) is the optional LLM authoring layer:
   allowlisted providers DeepSeek V4.1 Flash 1214 (`deepseek`) and Claude Sonnet 5.5 (`claude`), strict JSON seed
   extraction from model text, deterministic wrapper cleanup, `seed::loadSeedString` validation and an explicit

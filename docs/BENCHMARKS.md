@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`); `seeds/volcano.seed.json` (v10 slice 3, `984cab1e…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`); `seeds/volcano.seed.json` (v10 slice 3, `984cab1e…`); `seeds/undersea_cave.seed.json` (v12 gallery, `45d4cfdd…`); `seeds/archipelago.seed.json` (v12 gallery, `c6d7e96e…`); `seeds/glacier.seed.json` (v12 gallery, `229e5e39…`); `seeds/canyon.seed.json` (v12 gallery, `57d56cda…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -522,6 +522,31 @@ session, absolute times are higher than the isolated section above; only the pai
 - Next energy wins require changing the algorithm/output (new seed version or new shader variant), not just inlining:
   e.g. fewer march/refine iterations, caching heights/normals, or decoupling expensive features behind seed flags.
 
+### New gallery motifs: undersea cave, archipelago, glacier, canyon (2026-12-19)
+
+Four new checked-in v12 gallery seeds exercise the extended `seedlab generate` motif set (dedicated curated seeds,
+all deterministic, same strict schema v12; no schema change). Each has CPU/GPU parity and benchmark entries
+(1280x720, 2 AA samples from seed execution, t=0 benchmark, `--warmup 10 --frames 30`):
+
+| Gallery seed | Seed id | t=3s still hash | Parity MAE/255 (PSNR) | Wall mean | GPU mean | Throughput | Energy |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `seeds/undersea_cave.seed.json` (tropical sea, underwater ellipsoidal cave + clear optics) | `45d4cfdde0dd6729d30f1d6d05871e3e267c7f5a20eccb27847b7bb986399524` | `ca87e8664885ae90090d31533ab7ef3ddebc56dea055db6f1761aec750e00856` | 0.0329 (62.96 dB) | 35.700 ms | 35.442 ms | 25.82 MPix/s | 132.3 W / 4.724 J/frame |
+| `seeds/archipelago.seed.json` (tropical forested island chain, shallow water) | `c6d7e96e3ff3a65162189ef8fa50d68080ece9753a3b4a1e30ba5d175adc4c64` | `be479437df45f9346135b99d79708e43084ad505d688feaba26de265105bd37d` | 0.0305 (63.29 dB) | 29.569 ms | 29.328 ms | 31.17 MPix/s | 145.4 W / 4.302 J/frame |
+| `seeds/glacier.seed.json` (alpine glacial fjord, snow, icebergs) | `229e5e39b00ed10efed43e35fb229417a8330b06c9462a2a01bfaea99625b139` | `cb50773879f5547e4073bca3cc71b177cb3c7b028e68a41ec190423183249ca4` | 0.0314 (63.06 dB) | 28.896 ms | 28.659 ms | 31.89 MPix/s | 133.8 W / 3.866 J/frame |
+| `seeds/canyon.seed.json` (volcanic-palette river canyon at sunset) | `57d56cdab9186b2a29105037737d7ff08f4f6766a5909095c17e8b0fd8b7add5` | `08affe429ff839f4cf80c4527c4cdd38b849ed7e4b046dec99fe489d505c7a96` | 0.0337 (62.86 dB) | 26.563 ms | 26.302 ms | 34.70 MPix/s | 131.8 W / 3.503 J/frame |
+
+- Parity tests pass at 128x72, t=3.0 s (90 shallow-water steps): `backend-cpu-gpu-undersea-cave` (RMSE
+  0.1813/255), `backend-cpu-gpu-archipelago` (0.1746/255), `backend-cpu-gpu-glacier` (0.1793/255),
+  `backend-cpu-gpu-canyon` (0.1835/255); all GPU deterministic; 21/21 CTest pass. Legacy v1-v12 hashes unchanged.
+- Throughput uses wall mean (921600 pixels / wall mean); energy is optional NVML board-power over the timed loop
+  including idle/desktop draw, measured in one session on the RTX 2060 SUPER (thermal/background state varies;
+  compare within this run). All use 2 AA samples and shallow water simulation state (128x128 x 32 B cells
+  ping-pong); process VRAM was not separately recorded for these four runs.
+- `seedlab generate` motif validation now covers six motifs (`volcanic-coast`, `rings-storm`, `undersea-cave`,
+  `archipelago`, `glacier`, `canyon`); same seed/variant is byte-identical and variants differ; gallery seed tests
+  also check motif features (cave op, >=4 islands/>=3 forests, snow/glacier/snow pkind + >=3 icebergs, >=2
+  valleys/rivers) and canonical round-trips.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -534,6 +559,7 @@ session, absolute times are higher than the isolated section above; only the pai
 | Bit-exact noise/shadow/Gaussian-cutoff pass | Alternating A/B, 4 runs x 30 frames, 5 seeds | -0.2% to -3.8% wall/GPU time, -0.4% to -2.3% J/frame; all hashes unchanged |
 | Unrolled 6-octave world terrain noise | 30 frames, volcano/geometry/world | Reverted: ~46-48 ms and 5.7-6.1 J/frame at ~120 W (register spills/stalls); energy metric exposed the regression despite lower watts |
 | Optional offline LLM authoring adapters (D31) | 17/17 CTest (including all CPU/GPU parity checks) + offline CLI smoke with fake `curl` | No runtime/render path changed; seed format/hashes unchanged; no LLM in runtime; authoring is offline tooling only |
+| New gallery motifs/seeds (D32): undersea cave, archipelago, glacier, canyon | 21/21 CTest; 4 new parity checks MAE 0.0305–0.0337/255, PSNR 62.86–63.29 dB; benchmarks 26.6–35.7 ms, 3.50–4.72 J/frame | Four dedicated strict v12 gallery seeds + generator motifs; no schema/shader change; legacy hashes intact |
 
 ## Known measurement limitations
 

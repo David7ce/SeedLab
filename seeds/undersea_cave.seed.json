@@ -1,0 +1,237 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.2456748,
+    "exposure": 1.0662729,
+    "fog_density": 0.003408073,
+    "fog_height_falloff": 0.04,
+    "sky_horizon": [
+      0.5,
+      0.62,
+      0.76
+    ],
+    "sky_zenith": [
+      0.03,
+      0.12,
+      0.48
+    ]
+  },
+  "camera": {
+    "fov_degrees": 57.20622,
+    "position": [
+      60,
+      31.480429,
+      93.99663
+    ],
+    "target": [
+      60,
+      7.828874,
+      19.153
+    ]
+  },
+  "clouds": {
+    "coverage": 0.5284416,
+    "enabled": true,
+    "height": 76,
+    "opacity": 0.86,
+    "scale": 0.0075,
+    "speed": 0.11
+  },
+  "description": "Tropical shallow sea with a large submerged ellipsoidal cave visible through clear water optics, river-carved seabed, charged objects and splashes.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "tropical"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 10
+  },
+  "fields": {
+    "electric": [
+      0.4,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0.35
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0.015,
+    "water_wind_coupling": 0.05,
+    "wind": [
+      3.928301,
+      0,
+      -2
+    ],
+    "wind_gust": 0.65,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "undersea-cave",
+  "objects": [
+    {
+      "charge": 1.5417287,
+      "mass": 1.420495,
+      "position": [
+        79.26761,
+        47.701473,
+        1.4551573
+      ],
+      "radius": 1.4104816,
+      "velocity": [
+        0.5549077,
+        0,
+        0
+      ]
+    },
+    {
+      "charge": -1.6324339,
+      "mass": 1.485017,
+      "position": [
+        57.284904,
+        47.91931,
+        8.9063425
+      ],
+      "radius": 1.828114,
+      "velocity": [
+        -0.3882656,
+        0,
+        0
+      ]
+    },
+    {
+      "charge": 1.0799989,
+      "mass": 1.357784,
+      "position": [
+        73.34363,
+        37.603558,
+        6.9790764
+      ],
+      "radius": 1.9160876,
+      "velocity": [
+        -0.325112,
+        0,
+        0
+      ]
+    }
+  ],
+  "resolution": {
+    "height": 720,
+    "width": 1280
+  },
+  "seed": 20,
+  "sun": {
+    "azimuth_degrees": 205.81152,
+    "color": [
+      1,
+      0.77917737,
+      0.48628718
+    ],
+    "elevation_degrees": 21.890495,
+    "intensity": 1.2762198
+  },
+  "terrain": {
+    "amplitude": 37.941936,
+    "base_frequency": 0.0116725415,
+    "gain": 0.5,
+    "lacunarity": 2.03,
+    "octaves": 6,
+    "ridge_mix": 0.71533364,
+    "warp": 0.4
+  },
+  "version": 12,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.082122214,
+      "deposit_rate": 0.5161509,
+      "enabled": true,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.9356828
+    },
+    "level": 15.5,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.11356746,
+        0.036995787,
+        0.017704513
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "geometry": [],
+    "operations": [
+      {
+        "center_x": 32.392193,
+        "depth": 12,
+        "meander": 12,
+        "op": "terrain.valley",
+        "wavelength": 180,
+        "width": 24
+      },
+      {
+        "center_x": 32.392193,
+        "depth": 8,
+        "meander": 12,
+        "op": "hydrology.river",
+        "wavelength": 180,
+        "wetness": 0.7,
+        "width": 12
+      },
+      {
+        "center_x": 69.44158,
+        "center_y": 6.5219584,
+        "center_z": 33.71164,
+        "op": "terrain.cave",
+        "radius_x": 18.177475,
+        "radius_y": 8.736812,
+        "radius_z": 15.198451
+      },
+      {
+        "coverage": 0.5022485,
+        "darkness": 0.09604891,
+        "height": 76,
+        "op": "weather.clouds",
+        "opacity": 0.86,
+        "scale": 0.0075,
+        "speed": 0.11
+      }
+    ]
+  }
+}

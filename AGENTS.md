@@ -204,7 +204,8 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run 
 Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`,
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
 `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
-`backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `backend-cpu-gpu-rings`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+`backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `backend-cpu-gpu-rings`, `backend-cpu-gpu-undersea-cave`,
+`backend-cpu-gpu-archipelago`, `backend-cpu-gpu-glacier`, `backend-cpu-gpu-canyon`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
 Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
 equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
 `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/

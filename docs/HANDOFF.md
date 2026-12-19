@@ -10,6 +10,13 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Galería y motivos nuevos (2026-12-19)**: `seedlab generate` añade `archipelago`, `glacier`, `canyon` y
+  reelabora `undersea-cave` (cueva más baja/grande visible bajo óptica clara); seeds de galería dedicadas
+  `seeds/undersea_cave.seed.json` (`45d4cfdd…`), `seeds/archipelago.seed.json` (`c6d7e96e…`),
+  `seeds/glacier.seed.json` (`229e5e39…`), `seeds/canyon.seed.json` (`57d56cda…`), v12 estrictas con hashes t=3 en
+  README/BENCHMARKS; `package.ps1` las renderiza a t=3; tests `backend-cpu-gpu-undersea-cave/archipelago/glacier/
+  canyon` (MAE 0.0305–0.0337/255, PSNR 62.86–63.29 dB), `seed-tests` sobre 6 motivos y features de galería;
+  21/21 CTest; benchmarks 26.6–35.7 ms / 3.50–4.72 J/frame; hashes legacy v1–v12 intactos.
 - **Adaptadores LLM opcionales (2026-12-19)**: `seedlab generate --list-providers` y `--prompt TEXT --provider
   deepseek|claude [--seed N] [--variants K] [--attempts N] [--output PATH]` (D31). `src/synthesis/authoring.*`
   solo permite DeepSeek V4.1 Flash 1214 y Claude Sonnet 5.5; pide un seed JSON v12 estricto, extrae/desenvuelve el
@@ -61,7 +68,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   refracción/Beer-Lambert/Fresnel, operaciones de mundo v8 con terreno/hidrología/materiales/clima, geometría
   SDF/CSG v9 con 13 formas y combinaciones, slice 3 v10 con cueva 3D local, copa de bosque, lava emisiva y
   erupción, paletas de ecosistema, AA espacial R2).
-- **17/17 tests CTest pasan**:
+- **21/21 tests CTest pasan**:
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.

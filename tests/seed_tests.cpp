@@ -788,6 +788,54 @@ int main() {
         }
     }
 
+    // Dedicated gallery seeds for the new motifs: strict v12, canonical round-trip and motif features.
+    {
+        const std::filesystem::path seedsDir = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+        const char* const galleryFiles[] = {"undersea_cave.seed.json", "archipelago.seed.json",
+                                            "glacier.seed.json", "canyon.seed.json"};
+        for (const char* name : galleryFiles) {
+            const seed::LoadResult loaded = seed::loadSeedFile(seedsDir / name);
+            CHECK(loaded.ok());
+            if (!loaded.ok())
+                continue;
+            const seed::Seed& g = *loaded.seed;
+            CHECK(g.version == seed::VERSION);
+            const seed::LoadResult round = seed::loadSeedString(seed::canonicalJson(g));
+            CHECK(round.ok());
+            if (round.ok())
+                CHECK(seed::seedId(*round.seed) == seed::seedId(g));
+            if (std::string(name) == "undersea_cave.seed.json") {
+                CHECK(seed::lastOperation(g, seed::WorldOpKind::TerrainCave) != nullptr);
+                CHECK(g.water.optics.enabled);
+            } else if (std::string(name) == "archipelago.seed.json") {
+                int volcanoes = 0, forests = 0;
+                for (const auto& op : g.world.operations) {
+                    volcanoes += op.kind == seed::WorldOpKind::TerrainVolcano ? 1 : 0;
+                    forests += op.kind == seed::WorldOpKind::FloraForest ? 1 : 0;
+                }
+                CHECK(volcanoes >= 4);
+                CHECK(forests >= 3);
+                CHECK(g.ecosystem.type == "tropical");
+            } else if (std::string(name) == "glacier.seed.json") {
+                CHECK(seed::lastOperation(g, seed::WorldOpKind::MaterialSnow) != nullptr);
+                CHECK(seed::lastOperation(g, seed::WorldOpKind::MaterialGlacier) != nullptr);
+                const seed::WorldOp* precip = seed::lastOperation(g, seed::WorldOpKind::WeatherPrecipitation);
+                CHECK(precip && precip->precipKind == 3);
+                CHECK(g.world.geometry.size() >= 3);
+            } else if (std::string(name) == "canyon.seed.json") {
+                int valleys = 0, rivers = 0;
+                for (const auto& op : g.world.operations) {
+                    valleys += op.kind == seed::WorldOpKind::TerrainValley ? 1 : 0;
+                    rivers += op.kind == seed::WorldOpKind::HydrologyRiver ? 1 : 0;
+                }
+                CHECK(valleys >= 2);
+                CHECK(rivers >= 2);
+                CHECK(g.ecosystem.type == "volcanic");
+                CHECK(g.water.level < 5.0f);
+            }
+        }
+    }
+
     // Procedural motif generator: every motif yields valid deterministic v12 seeds, variants differ.
     for (const auto& motif : synthesis::motifs()) {
         const seed::Seed a = synthesis::generateSeed(motif.name, 7, 0);

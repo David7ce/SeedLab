@@ -1,0 +1,234 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.2456748,
+    "exposure": 1.0662729,
+    "fog_density": 0.003,
+    "fog_height_falloff": 0.04,
+    "sky_horizon": [
+      0.5,
+      0.62,
+      0.76
+    ],
+    "sky_zenith": [
+      0.03,
+      0.12,
+      0.48
+    ]
+  },
+  "camera": {
+    "fov_degrees": 58.13748,
+    "position": [
+      60,
+      26.610321,
+      102.66441
+    ],
+    "target": [
+      60,
+      13.828875,
+      -27.847
+    ]
+  },
+  "clouds": {
+    "coverage": 0.5271365,
+    "enabled": true,
+    "height": 76,
+    "opacity": 0.86,
+    "scale": 0.007,
+    "speed": 0.1
+  },
+  "description": "Tropical volcanic archipelago: forested islands over turquoise shallow water with hydraulic erosion, clear water optics and soft clouds.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "tropical"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 10
+  },
+  "fields": {
+    "electric": [
+      0.4,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0.35
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0.02,
+    "water_wind_coupling": 0.06,
+    "wind": [
+      3.928301,
+      0,
+      -2
+    ],
+    "wind_gust": 0.65,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "archipelago",
+  "objects": [],
+  "resolution": {
+    "height": 720,
+    "width": 1280
+  },
+  "seed": 20,
+  "sun": {
+    "azimuth_degrees": 206.9813,
+    "color": [
+      1,
+      0.788766,
+      0.47257435
+    ],
+    "elevation_degrees": 22.890495,
+    "intensity": 1.2814637
+  },
+  "terrain": {
+    "amplitude": 41.43226,
+    "base_frequency": 0.012345083,
+    "gain": 0.5,
+    "lacunarity": 2.03,
+    "octaves": 6,
+    "ridge_mix": 0.67466706,
+    "warp": 0.4
+  },
+  "version": 12,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.07159077,
+      "deposit_rate": 0.5161509,
+      "enabled": true,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.8848886
+    },
+    "level": 15.5,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.13632292,
+        0.040087797,
+        0.01569705
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "geometry": [],
+    "operations": [
+      {
+        "center_x": 23.075327,
+        "center_z": 0.6406406,
+        "crater_depth": 3.4523473,
+        "crater_radius": 3.1478956,
+        "height": 14.384781,
+        "op": "terrain.volcano",
+        "radius": 28.496126
+      },
+      {
+        "center_x": 57.564377,
+        "center_z": -23.186943,
+        "crater_depth": 4.9682837,
+        "crater_radius": 3.5015285,
+        "height": 20.701183,
+        "op": "terrain.volcano",
+        "radius": 40.801975
+      },
+      {
+        "center_x": 100.83725,
+        "center_z": -6.6418047,
+        "crater_depth": 4.1996503,
+        "crater_radius": 3.3945773,
+        "height": 17.498543,
+        "op": "terrain.volcano",
+        "radius": 28.719824
+      },
+      {
+        "center_x": 126.20495,
+        "center_z": 24.417288,
+        "crater_depth": 4.2794895,
+        "crater_radius": 4.1360774,
+        "height": 17.831207,
+        "op": "terrain.volcano",
+        "radius": 29.845125
+      },
+      {
+        "blend": 0.87835205,
+        "center_x": 23.075327,
+        "center_z": 0.6406406,
+        "density": 0.76562715,
+        "max_height": 25.28165,
+        "min_height": 15.8,
+        "op": "flora.forest",
+        "radius": 22.226978,
+        "scale": 0.4003559
+      },
+      {
+        "blend": 0.89794606,
+        "center_x": 57.564377,
+        "center_z": -23.186943,
+        "density": 0.691454,
+        "max_height": 29.576805,
+        "min_height": 15.8,
+        "op": "flora.forest",
+        "radius": 31.825539,
+        "scale": 0.40520805
+      },
+      {
+        "blend": 0.8824477,
+        "center_x": 100.83725,
+        "center_z": -6.6418047,
+        "density": 0.7680125,
+        "max_height": 27.39901,
+        "min_height": 15.8,
+        "op": "flora.forest",
+        "radius": 22.401463,
+        "scale": 0.3669955
+      },
+      {
+        "coverage": 0.4479999,
+        "darkness": 0.14747897,
+        "height": 76,
+        "op": "weather.clouds",
+        "opacity": 0.86788917,
+        "scale": 0.007,
+        "speed": 0.1
+      }
+    ]
+  }
+}

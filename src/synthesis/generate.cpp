@@ -174,6 +174,68 @@ seed::WorldOp eruptionOp(float centerX, float centerZ, float baseY, float radius
     return op;
 }
 
+seed::WorldOp forestOp(float centerX, float centerZ, float radius, float density, float minHeight, float maxHeight,
+                       float scale, float blend = 0.85f) {
+    seed::WorldOp op;
+    op.kind = seed::WorldOpKind::FloraForest;
+    op.centerX = centerX;
+    op.centerZ = centerZ;
+    op.radius = radius;
+    op.density = density;
+    op.minHeight = minHeight;
+    op.maxHeight = maxHeight;
+    op.canopyScale = scale;
+    op.blend = blend;
+    return op;
+}
+
+seed::WorldOp caveOp(float centerX, float centerY, float centerZ, float radiusX, float radiusY, float radiusZ) {
+    seed::WorldOp op;
+    op.kind = seed::WorldOpKind::TerrainCave;
+    op.centerX = centerX;
+    op.centerY = centerY;
+    op.centerZ = centerZ;
+    op.radiusX = radiusX;
+    op.radiusY = radiusY;
+    op.radiusZ = radiusZ;
+    return op;
+}
+
+seed::WorldOp snowfallOp(core::Rng& rng) {
+    seed::WorldOp op;
+    op.kind = seed::WorldOpKind::WeatherPrecipitation;
+    op.precipKind = 3u;
+    op.intensity = 0.45f + rng.nextFloat() * 0.2f;
+    op.rate = 0.0022f + rng.nextFloat() * 0.0018f;
+    op.slant = 0.2f + rng.nextFloat() * 0.12f;
+    op.fallSpeed = 220.0f + rng.nextFloat() * 40.0f;
+    return op;
+}
+
+seed::WorldOp softCloudsOp(core::Rng& rng, float coverageLow, float coverageSpan, float darknessLow,
+                           float darknessSpan, float opacity, float scale, float speed, float height) {
+    seed::WorldOp op;
+    op.kind = seed::WorldOpKind::WeatherClouds;
+    op.coverage = coverageLow + rng.nextFloat() * coverageSpan;
+    op.opacity = opacity;
+    op.darkness = darknessLow + rng.nextFloat() * darknessSpan;
+    op.scale = scale;
+    op.speed = speed;
+    op.cloudHeight = height;
+    return op;
+}
+
+seed::WorldOp lightRainOp(core::Rng& rng) {
+    seed::WorldOp op;
+    op.kind = seed::WorldOpKind::WeatherPrecipitation;
+    op.precipKind = 1u;
+    op.intensity = 0.3f + rng.nextFloat() * 0.15f;
+    op.rate = 0.004f + rng.nextFloat() * 0.003f;
+    op.slant = 0.28f + rng.nextFloat() * 0.12f;
+    op.fallSpeed = 600.0f;
+    return op;
+}
+
 seed::GeomShape ringShape(float centerX, float y, float centerZ, std::uint32_t index, core::Rng& rng) {
     seed::GeomShape shape;
     shape.kind = seed::GeomKind::Torus;
@@ -235,7 +297,10 @@ const std::vector<MotifInfo>& motifs() {
     static const std::vector<MotifInfo> list{
         {"volcanic-coast", "Coastal volcano, lava and eruption, carved river, snow/glacier, dark clouds and rain."},
         {"rings-storm", "Volcanic coast with animated rings orbiting and spinning through heavy rain."},
-        {"undersea-cave", "Shallow coast with rain, water optics and an ellipsoidal cave carved under the sea floor."},
+        {"undersea-cave", "Tropical shallow sea with a large submerged cave, clear water optics, a carved river bed and splashing objects."},
+        {"archipelago", "Tropical chain of forested volcanic islands over turquoise shallow water."},
+        {"glacier", "Cold alpine fjord with snow/glacier caps, falling snow and floating icebergs."},
+        {"canyon", "Volcanic-palette river canyon at sunset with deep meandering cliffs and rim forest."},
     };
     return list;
 }
@@ -285,32 +350,287 @@ seed::Seed generateSeed(std::string_view motif, std::uint32_t seedNumber, std::u
         s.clouds.opacity = 0.96f;
         return s;
     }
-    // undersea-cave
-    {
+    if (motif == "undersea-cave") {
         seed::Seed s = baseSeed(id, desc, seedNumber, rng);
-        s.water.erosion.enabled = true;
-        s.fields.waterWindCoupling = 0.05f;
-        s.fields.waterElectricCoupling = 0.015f;
+        s.ecosystem.type = "tropical";
+        s.terrain.amplitude = 35.0f + rng.nextFloat() * 6.0f;
+        s.terrain.baseFrequency = 0.0115f + rng.nextFloat() * 0.001f;
+        s.terrain.ridgeMix = 0.65f + rng.nextFloat() * 0.07f;
+        s.camera.position = {60.0f, 28.0f + rng.nextFloat() * 4.0f, 93.0f + rng.nextFloat() * 6.0f};
+        s.camera.target = {60.0f, 6.5f + rng.nextFloat() * 1.5f, 19.0f + rng.nextFloat() * 4.0f};
+        s.camera.fovDegrees = 57.0f + rng.nextFloat() * 3.0f;
+        s.sun.azimuthDegrees = 200.0f + rng.nextFloat() * 14.0f;
+        s.sun.elevationDegrees = 20.0f + rng.nextFloat() * 5.0f;
+        s.sun.intensity = 1.25f + rng.nextFloat() * 0.10f;
+        s.sun.color = {1.0f, 0.76f + rng.nextFloat() * 0.04f, 0.48f + rng.nextFloat() * 0.04f};
+        s.atmosphere.ambient = 0.23f + rng.nextFloat() * 0.02f;
+        s.atmosphere.exposure = 1.06f + rng.nextFloat() * 0.04f;
+        s.atmosphere.fogDensity = 0.0025f + rng.nextFloat() * 0.001f;
+        s.water.optics.absorption = {0.10f + rng.nextFloat() * 0.04f, 0.036f + rng.nextFloat() * 0.01f,
+                                     0.015f + rng.nextFloat() * 0.007f};
+        s.water.erosion.capacity = 0.07f + rng.nextFloat() * 0.02f;
+        s.water.erosion.maxDelta = 2.5f + rng.nextFloat() * 0.5f;
         s.execution.maxSteps = 128;
         s.execution.shadowSteps = 10;
         s.execution.samples = 2;
-        s.terrain.amplitude = 34.0f + rng.nextFloat() * 8.0f;
-        s.world.operations.push_back(valleyOp(32.0f, 24.0f, 12.0f, 12.0f));
-        s.world.operations.push_back(riverOp(32.0f, 12.0f, 8.0f, 12.0f));
-        seed::WorldOp cave;
-        cave.kind = seed::WorldOpKind::TerrainCave;
-        cave.centerX = 58.0f + rng.nextFloat() * 16.0f;
-        cave.centerY = 5.0f + rng.nextFloat() * 4.0f;
-        cave.centerZ = 30.0f + rng.nextFloat() * 14.0f;
-        cave.radiusX = 11.0f + rng.nextFloat() * 4.0f;
-        cave.radiusY = 5.5f + rng.nextFloat() * 2.0f;
-        cave.radiusZ = 11.0f + rng.nextFloat() * 4.0f;
-        s.world.operations.push_back(cave);
-        s.world.operations.push_back(cloudsOp(rng));
-        s.world.operations.push_back(rainOp(rng));
+        s.fields.waterWindCoupling = 0.05f;
+        s.fields.waterElectricCoupling = 0.015f;
+        s.clouds.coverage = 0.44f + rng.nextFloat() * 0.10f;
+        s.clouds.opacity = 0.86f;
+        s.clouds.scale = 0.0075f;
+        s.clouds.speed = 0.11f;
+        s.clouds.height = 76.0f;
+        const float riverX = 31.0f + rng.nextFloat() * 3.0f;
+        s.world.operations.push_back(valleyOp(riverX, 24.0f, 12.0f, 12.0f));
+        s.world.operations.push_back(riverOp(riverX, 12.0f, 8.0f, 12.0f));
+        s.world.operations.push_back(caveOp(68.0f + rng.nextFloat() * 4.0f, 5.2f + rng.nextFloat() * 1.5f,
+                                            32.0f + rng.nextFloat() * 3.0f, 18.0f + rng.nextFloat() * 3.0f,
+                                            8.6f + rng.nextFloat() * 1.6f, 15.0f + rng.nextFloat() * 2.0f));
+        s.world.operations.push_back(
+            softCloudsOp(rng, 0.42f, 0.10f, 0.08f, 0.08f, 0.86f, 0.0075f, 0.11f, 76.0f));
+        if (variant % 3 != 0)
+            s.world.operations.push_back(lightRainOp(rng));
         addObjects(s, rng);
         return s;
     }
+
+    if (motif == "archipelago") {
+        seed::Seed s = baseSeed(id, desc, seedNumber, rng);
+        s.ecosystem.type = "tropical";
+        s.terrain.amplitude = 38.0f + rng.nextFloat() * 7.0f;
+        s.terrain.baseFrequency = 0.012f + rng.nextFloat() * 0.002f;
+        s.terrain.ridgeMix = 0.60f + rng.nextFloat() * 0.08f;
+        s.camera.position = {60.0f, 24.0f + rng.nextFloat() * 3.0f, 102.0f + rng.nextFloat() * 4.0f};
+        s.camera.target = {60.0f, 12.5f + rng.nextFloat() * 1.5f, -28.0f + rng.nextFloat() * 4.0f};
+        s.camera.fovDegrees = 58.0f + rng.nextFloat() * 2.0f;
+        s.sun.azimuthDegrees = 202.0f + rng.nextFloat() * 12.0f;
+        s.sun.elevationDegrees = 21.0f + rng.nextFloat() * 5.0f;
+        s.sun.intensity = 1.25f + rng.nextFloat() * 0.12f;
+        s.sun.color = {1.0f, 0.76f + rng.nextFloat() * 0.06f, 0.46f + rng.nextFloat() * 0.08f};
+        s.atmosphere.ambient = 0.23f + rng.nextFloat() * 0.02f;
+        s.atmosphere.exposure = 1.06f + rng.nextFloat() * 0.04f;
+        s.water.optics.absorption = {0.10f + rng.nextFloat() * 0.04f, 0.035f + rng.nextFloat() * 0.015f,
+                                     0.015f + rng.nextFloat() * 0.007f};
+        s.water.erosion.capacity = 0.06f + rng.nextFloat() * 0.03f;
+        s.water.erosion.maxDelta = 2.4f + rng.nextFloat() * 0.8f;
+        s.execution.maxSteps = 128;
+        s.execution.shadowSteps = 10;
+        s.execution.samples = 2;
+        s.fields.waterWindCoupling = 0.06f;
+        s.fields.waterElectricCoupling = 0.02f;
+        s.clouds.coverage = 0.44f + rng.nextFloat() * 0.10f;
+        s.clouds.opacity = 0.86f;
+        s.clouds.scale = 0.007f;
+        s.clouds.speed = 0.10f;
+        s.clouds.height = 76.0f;
+
+        const float baseX[4] = {20.0f, 57.0f, 97.0f, 124.0f};
+        const float baseZ[4] = {1.0f, -27.0f, -10.0f, 24.0f};
+        float centerX[4];
+        float centerZ[4];
+        float radius[4];
+        float height[4];
+        for (int i = 0; i < 4; ++i) {
+            centerX[i] = baseX[i] + (rng.nextFloat() * 2.0f - 1.0f) * 4.0f;
+            centerZ[i] = baseZ[i] + (rng.nextFloat() * 2.0f - 1.0f) * 5.0f;
+            radius[i] = (i == 1 ? 39.0f : 28.0f) + rng.nextFloat() * 5.0f;
+            height[i] = (i == 1 ? 17.0f : 14.0f) + rng.nextFloat() * 4.5f;
+            s.world.operations.push_back(
+                volcanoOp(centerX[i], centerZ[i], height[i], radius[i], 3.0f + rng.nextFloat() * 2.5f));
+        }
+        for (int i = 0; i < 3; ++i) {
+            s.world.operations.push_back(forestOp(centerX[i], centerZ[i], radius[i] * 0.78f,
+                                                  0.68f + rng.nextFloat() * 0.10f, 15.8f,
+                                                  15.5f + height[i] * 0.68f, 0.34f + rng.nextFloat() * 0.08f,
+                                                  0.86f + rng.nextFloat() * 0.06f));
+        }
+        s.world.operations.push_back(
+            softCloudsOp(rng, 0.44f, 0.10f, 0.10f, 0.08f, 0.84f + rng.nextFloat() * 0.04f, 0.007f, 0.10f, 76.0f));
+        if (variant % 5 == 4) {
+            seed::WorldOp rain = rainOp(rng);
+            s.world.operations.push_back(rain);
+        }
+        return s;
+    }
+
+    if (motif == "glacier") {
+        seed::Seed s = baseSeed(id, desc, seedNumber, rng);
+        s.ecosystem.type = "alpine";
+        s.terrain.amplitude = 80.0f + rng.nextFloat() * 14.0f;
+        s.terrain.baseFrequency = 0.0088f + rng.nextFloat() * 0.0014f;
+        s.terrain.ridgeMix = 0.78f + rng.nextFloat() * 0.10f;
+        s.terrain.warp = 0.40f + rng.nextFloat() * 0.10f;
+        s.terrain.lacunarity = 2.03f + rng.nextFloat() * 0.05f;
+        s.camera.position = {60.0f, 24.0f + rng.nextFloat() * 4.0f, 104.0f + rng.nextFloat() * 8.0f};
+        s.camera.target = {60.0f, 17.0f + rng.nextFloat() * 3.0f, -46.0f + rng.nextFloat() * 6.0f};
+        s.camera.fovDegrees = 57.0f + rng.nextFloat() * 3.0f;
+        s.sun.azimuthDegrees = 208.0f + rng.nextFloat() * 14.0f;
+        s.sun.elevationDegrees = 14.0f + rng.nextFloat() * 7.0f;
+        s.sun.intensity = 1.06f + rng.nextFloat() * 0.12f;
+        s.sun.color = {0.93f, 0.86f + rng.nextFloat() * 0.03f, 0.78f + rng.nextFloat() * 0.04f};
+        s.atmosphere.ambient = 0.23f + rng.nextFloat() * 0.04f;
+        s.atmosphere.exposure = 1.04f + rng.nextFloat() * 0.08f;
+        s.atmosphere.fogDensity = 0.003f + rng.nextFloat() * 0.0018f;
+        s.atmosphere.fogHeightFalloff = 0.04f + rng.nextFloat() * 0.01f;
+        s.atmosphere.skyZenith = {0.05f, 0.14f + rng.nextFloat() * 0.03f, 0.33f + rng.nextFloat() * 0.04f};
+        s.atmosphere.skyHorizon = {0.60f + rng.nextFloat() * 0.04f, 0.68f + rng.nextFloat() * 0.03f,
+                                   0.79f + rng.nextFloat() * 0.03f};
+        s.water.optics.absorption = {0.16f + rng.nextFloat() * 0.06f, 0.06f + rng.nextFloat() * 0.02f,
+                                     0.024f + rng.nextFloat() * 0.01f};
+        s.water.erosion.capacity = 0.06f + rng.nextFloat() * 0.02f;
+        s.water.erosion.maxDelta = 2.4f + rng.nextFloat() * 0.6f;
+        s.execution.maxSteps = 128;
+        s.execution.shadowSteps = 12;
+        s.execution.samples = 2;
+        s.fields.waterWindCoupling = 0.05f;
+        s.fields.waterElectricCoupling = 0.02f;
+        s.clouds.coverage = 0.72f + rng.nextFloat() * 0.14f;
+        s.clouds.opacity = 0.92f;
+        s.clouds.scale = 0.007f;
+        s.clouds.speed = 0.14f;
+        s.clouds.height = 70.0f;
+
+        const float riverX = 57.0f + rng.nextFloat() * 5.0f;
+        const float meander = 10.0f + rng.nextFloat() * 4.0f;
+        const float wavelength = 170.0f + rng.nextFloat() * 20.0f;
+        seed::WorldOp valley = valleyOp(riverX, 28.0f + rng.nextFloat() * 6.0f, 20.0f + rng.nextFloat() * 5.0f, meander);
+        valley.wavelength = wavelength;
+        s.world.operations.push_back(valley);
+        seed::WorldOp river = riverOp(riverX, 11.0f + rng.nextFloat() * 3.0f, 10.0f + rng.nextFloat() * 3.0f, meander);
+        river.wavelength = wavelength;
+        river.wetness = 0.62f + rng.nextFloat() * 0.08f;
+        s.world.operations.push_back(river);
+        const float volcanoX = 100.0f + rng.nextFloat() * 8.0f;
+        const float volcanoZ = -30.0f + rng.nextFloat() * 6.0f;
+        const float volcanoHeight = 44.0f + rng.nextFloat() * 8.0f;
+        s.world.operations.push_back(
+            volcanoOp(volcanoX, volcanoZ, volcanoHeight, 38.0f + rng.nextFloat() * 6.0f, 7.0f + rng.nextFloat() * 2.0f));
+        seed::WorldOp snow = snowOp(32.0f + rng.nextFloat() * 5.0f, 140.0f);
+        snow.slopeMax = 0.55f + rng.nextFloat() * 0.08f;
+        snow.blend = 0.86f + rng.nextFloat() * 0.06f;
+        s.world.operations.push_back(snow);
+        seed::WorldOp glacier = glacierOp(13.0f + rng.nextFloat() * 3.0f, 44.0f + rng.nextFloat() * 6.0f);
+        glacier.slopeMax = 0.36f + rng.nextFloat() * 0.08f;
+        glacier.blend = 0.80f + rng.nextFloat() * 0.08f;
+        s.world.operations.push_back(glacier);
+        s.world.operations.push_back(forestOp(38.0f + rng.nextFloat() * 6.0f, 18.0f + rng.nextFloat() * 6.0f,
+                                              36.0f + rng.nextFloat() * 8.0f, 0.50f + rng.nextFloat() * 0.12f, 16.0f,
+                                              28.0f + rng.nextFloat() * 4.0f, 0.36f + rng.nextFloat() * 0.05f,
+                                              0.78f + rng.nextFloat() * 0.08f));
+        s.world.operations.push_back(softCloudsOp(
+            rng, 0.72f, 0.14f, 0.28f, 0.12f, 0.90f + rng.nextFloat() * 0.04f,
+            0.0066f + rng.nextFloat() * 0.0008f, 0.12f + rng.nextFloat() * 0.05f, 68.0f + rng.nextFloat() * 5.0f));
+        s.world.operations.push_back(snowfallOp(rng));
+
+        seed::GeomShape iceCube;
+        iceCube.kind = seed::GeomKind::Icosahedron;
+        iceCube.combine = seed::GeomCombine::Union;
+        iceCube.center = {44.0f + rng.nextFloat() * 5.0f, 15.9f + rng.nextFloat() * 0.7f,
+                          58.0f + rng.nextFloat() * 4.0f};
+        iceCube.radius = 2.6f + rng.nextFloat() * 0.8f;
+        iceCube.rotation = {(rng.nextFloat() * 2.0f - 1.0f) * 8.0f, rng.nextFloat() * 360.0f,
+                            (rng.nextFloat() * 2.0f - 1.0f) * 8.0f};
+        s.world.geometry.push_back(iceCube);
+        seed::GeomShape iceShelf;
+        iceShelf.kind = seed::GeomKind::Ellipsoid;
+        iceShelf.combine = seed::GeomCombine::Union;
+        iceShelf.center = {76.0f + rng.nextFloat() * 4.0f, 15.8f + rng.nextFloat() * 0.6f,
+                           48.0f + rng.nextFloat() * 4.0f};
+        iceShelf.radii = {3.4f + rng.nextFloat() * 0.8f, 1.5f + rng.nextFloat() * 0.4f,
+                          2.4f + rng.nextFloat() * 0.6f};
+        iceShelf.rotation = {(rng.nextFloat() * 2.0f - 1.0f) * 6.0f, rng.nextFloat() * 360.0f,
+                             (rng.nextFloat() * 2.0f - 1.0f) * 6.0f};
+        s.world.geometry.push_back(iceShelf);
+        seed::GeomShape iceCrystal;
+        iceCrystal.kind = seed::GeomKind::Octahedron;
+        iceCrystal.combine = seed::GeomCombine::Union;
+        iceCrystal.center = {66.0f + rng.nextFloat() * 4.0f, 16.0f + rng.nextFloat() * 0.6f,
+                             68.0f + rng.nextFloat() * 3.0f - 2.0f};
+        iceCrystal.radius = 1.7f + rng.nextFloat() * 0.6f;
+        iceCrystal.rotation = {(rng.nextFloat() * 2.0f - 1.0f) * 10.0f, rng.nextFloat() * 360.0f,
+                               (rng.nextFloat() * 2.0f - 1.0f) * 10.0f};
+        s.world.geometry.push_back(iceCrystal);
+        return s;
+    }
+
+    if (motif == "canyon") {
+        seed::Seed s = baseSeed(id, desc, seedNumber, rng);
+        s.ecosystem.type = "volcanic";
+        s.terrain.amplitude = 80.0f + rng.nextFloat() * 12.0f;
+        s.terrain.baseFrequency = 0.0100f + rng.nextFloat() * 0.0012f;
+        s.terrain.ridgeMix = 0.82f + rng.nextFloat() * 0.08f;
+        s.terrain.warp = 0.45f + rng.nextFloat() * 0.10f;
+        s.terrain.lacunarity = 2.05f + rng.nextFloat() * 0.04f;
+        s.camera.position = {58.0f, 40.0f + rng.nextFloat() * 4.0f, 104.0f + rng.nextFloat() * 4.0f};
+        s.camera.target = {58.0f, 11.0f + rng.nextFloat() * 3.0f, -8.0f + rng.nextFloat() * 5.0f};
+        s.camera.fovDegrees = 59.0f + rng.nextFloat() * 3.0f;
+        s.sun.azimuthDegrees = 192.0f + rng.nextFloat() * 16.0f;
+        s.sun.elevationDegrees = 14.0f + rng.nextFloat() * 6.0f;
+        s.sun.intensity = 1.28f + rng.nextFloat() * 0.10f;
+        s.sun.color = {1.0f, 0.54f + rng.nextFloat() * 0.06f, 0.29f + rng.nextFloat() * 0.05f};
+        s.atmosphere.ambient = 0.17f + rng.nextFloat() * 0.03f;
+        s.atmosphere.exposure = 1.08f + rng.nextFloat() * 0.07f;
+        s.atmosphere.fogDensity = 0.0025f + rng.nextFloat() * 0.0014f;
+        s.atmosphere.fogHeightFalloff = 0.04f + rng.nextFloat() * 0.012f;
+        s.atmosphere.skyZenith = {0.09f + rng.nextFloat() * 0.02f, 0.11f + rng.nextFloat() * 0.02f,
+                                  0.28f + rng.nextFloat() * 0.04f};
+        s.atmosphere.skyHorizon = {0.97f + rng.nextFloat() * 0.03f, 0.54f + rng.nextFloat() * 0.06f,
+                                   0.32f + rng.nextFloat() * 0.04f};
+        s.water.level = 0.8f + rng.nextFloat() * 1.4f;
+        s.water.optics.absorption = {0.20f + rng.nextFloat() * 0.06f, 0.075f + rng.nextFloat() * 0.02f,
+                                     0.03f + rng.nextFloat() * 0.012f};
+        s.water.erosion.capacity = 0.08f + rng.nextFloat() * 0.02f;
+        s.water.erosion.maxDelta = 2.8f + rng.nextFloat() * 0.5f;
+        s.execution.maxSteps = 128;
+        s.execution.shadowSteps = 12;
+        s.execution.samples = 2;
+        s.fields.waterWindCoupling = 0.04f;
+        s.fields.waterElectricCoupling = 0.015f;
+        s.clouds.coverage = 0.28f + rng.nextFloat() * 0.10f;
+        s.clouds.opacity = 0.80f;
+        s.clouds.scale = 0.006f;
+        s.clouds.speed = 0.09f;
+        s.clouds.height = 65.0f;
+
+        const float canyonX = 55.0f + rng.nextFloat() * 2.0f;
+        const float meander = 16.0f + rng.nextFloat() * 4.0f;
+        const float wavelength = 140.0f + rng.nextFloat() * 20.0f;
+        seed::WorldOp valley = valleyOp(canyonX, 17.0f + rng.nextFloat() * 3.0f, 30.0f + rng.nextFloat() * 4.0f, meander);
+        valley.wavelength = wavelength;
+        s.world.operations.push_back(valley);
+        seed::WorldOp river = riverOp(canyonX, 10.0f + rng.nextFloat() * 1.5f, 16.0f + rng.nextFloat() * 2.0f, meander);
+        river.wavelength = wavelength;
+        river.wetness = 0.75f + rng.nextFloat() * 0.10f;
+        s.world.operations.push_back(river);
+        const float tributaryX = 82.0f + rng.nextFloat() * 4.0f;
+        const float tributaryMeander = 10.0f + rng.nextFloat() * 3.0f;
+        const float tributaryWavelength = 95.0f + rng.nextFloat() * 10.0f;
+        seed::WorldOp tributary =
+            valleyOp(tributaryX, 9.0f + rng.nextFloat() * 2.0f, 20.0f + rng.nextFloat() * 3.0f, tributaryMeander);
+        tributary.wavelength = tributaryWavelength;
+        s.world.operations.push_back(tributary);
+        seed::WorldOp tributaryRiver =
+            riverOp(tributaryX, 5.0f + rng.nextFloat() * 1.0f, 8.0f + rng.nextFloat() * 1.5f, tributaryMeander);
+        tributaryRiver.wavelength = tributaryWavelength;
+        tributaryRiver.wetness = 0.60f + rng.nextFloat() * 0.10f;
+        s.world.operations.push_back(tributaryRiver);
+        s.world.operations.push_back(forestOp(22.0f + rng.nextFloat() * 4.0f, 16.0f + rng.nextFloat() * 4.0f,
+                                              38.0f + rng.nextFloat() * 6.0f, 0.40f + rng.nextFloat() * 0.10f,
+                                              21.0f + rng.nextFloat() * 3.0f, 44.0f + rng.nextFloat() * 4.0f,
+                                              0.32f + rng.nextFloat() * 0.04f, 0.65f + rng.nextFloat() * 0.10f));
+        if (variant % 2 == 1) {
+            seed::WorldOp lava = lavaOp(96.0f + rng.nextFloat() * 8.0f, 34.0f + rng.nextFloat() * 8.0f,
+                                        6.0f + rng.nextFloat() * 2.0f);
+            lava.innerRadius = lava.radius * 0.35f;
+            lava.intensity = 1.0f + rng.nextFloat() * 0.4f;
+            s.world.operations.push_back(lava);
+        }
+        s.world.operations.push_back(softCloudsOp(
+            rng, 0.28f, 0.10f, 0.24f, 0.08f, 0.78f + rng.nextFloat() * 0.06f, 0.0058f + rng.nextFloat() * 0.0008f,
+            0.08f + rng.nextFloat() * 0.03f, 64.0f + rng.nextFloat() * 4.0f));
+        return s;
+    }
+    throw std::invalid_argument("unimplemented motif '" + std::string(motif) + "'");
 }
 
 } // namespace seedlab::synthesis

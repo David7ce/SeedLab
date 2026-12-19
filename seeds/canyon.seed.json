@@ -1,0 +1,210 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.19724219,
+    "exposure": 1.1037431,
+    "fog_density": 0.0026394103,
+    "fog_height_falloff": 0.044636305,
+    "sky_horizon": [
+      0.98392195,
+      0.5459536,
+      0.32342026
+    ],
+    "sky_zenith": [
+      0.10212222,
+      0.12742731,
+      0.31537664
+    ]
+  },
+  "camera": {
+    "fov_degrees": 60.134296,
+    "position": [
+      58,
+      43.543663,
+      104.153
+    ],
+    "target": [
+      58,
+      11.206221,
+      -5.924458
+    ]
+  },
+  "clouds": {
+    "coverage": 0.3779656,
+    "enabled": true,
+    "height": 65,
+    "opacity": 0.8,
+    "scale": 0.006,
+    "speed": 0.09
+  },
+  "description": "Volcanic-palette river canyon at sunset: deep meandering canyon and tributary, rim forest, wet river bed, water optics and hazy warm sky.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "volcanic"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 12
+  },
+  "fields": {
+    "electric": [
+      0.4,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0.35
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0.015,
+    "water_wind_coupling": 0.04,
+    "wind": [
+      3.928301,
+      0,
+      -2
+    ],
+    "wind_gust": 0.65,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "canyon-sunset",
+  "objects": [],
+  "resolution": {
+    "height": 720,
+    "width": 1280
+  },
+  "seed": 20,
+  "sun": {
+    "azimuth_degrees": 196.19518,
+    "color": [
+      1,
+      0.58702445,
+      0.29784116
+    ],
+    "elevation_degrees": 16.876604,
+    "intensity": 1.295718
+  },
+  "terrain": {
+    "amplitude": 85.88387,
+    "base_frequency": 0.01020705,
+    "gain": 0.5,
+    "lacunarity": 2.0566442,
+    "octaves": 6,
+    "ridge_mix": 0.894667,
+    "warp": 0.5370107
+  },
+  "version": 12,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.0964497,
+      "deposit_rate": 0.5161509,
+      "enabled": true,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.9003057
+    },
+    "level": 0.8828215,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.23423281,
+        0.09262612,
+        0.034324743
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "geometry": [],
+    "operations": [
+      {
+        "center_x": 56.67164,
+        "depth": 30.631323,
+        "meander": 16.57586,
+        "op": "terrain.valley",
+        "wavelength": 155.54907,
+        "width": 19.326857
+      },
+      {
+        "center_x": 56.67164,
+        "depth": 17.083458,
+        "meander": 16.57586,
+        "op": "hydrology.river",
+        "wavelength": 155.54907,
+        "wetness": 0.83513796,
+        "width": 10.553537
+      },
+      {
+        "center_x": 83.817726,
+        "depth": 22.568813,
+        "meander": 10.917602,
+        "op": "terrain.valley",
+        "wavelength": 102.54449,
+        "width": 10.264868
+      },
+      {
+        "center_x": 83.817726,
+        "depth": 9.222651,
+        "meander": 10.917602,
+        "op": "hydrology.river",
+        "wavelength": 102.54449,
+        "wetness": 0.63741285,
+        "width": 5.11454
+      },
+      {
+        "blend": 0.6837444,
+        "center_x": 22.772156,
+        "center_z": 18.259377,
+        "density": 0.4593487,
+        "max_height": 46.78892,
+        "min_height": 21.239996,
+        "op": "flora.forest",
+        "radius": 42.616177,
+        "scale": 0.355205
+      },
+      {
+        "coverage": 0.3298164,
+        "darkness": 0.31483063,
+        "height": 65.054924,
+        "op": "weather.clouds",
+        "opacity": 0.82879025,
+        "scale": 0.0058753253,
+        "speed": 0.09476997
+      }
+    ]
+  }
+}

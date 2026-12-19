@@ -1,0 +1,313 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.2663229,
+    "exposure": 1.0671349,
+    "fog_density": 0.003179242,
+    "fog_height_falloff": 0.043863587,
+    "sky_horizon": [
+      0.63537663,
+      0.6939219,
+      0.7929768
+    ],
+    "sky_zenith": [
+      0.05,
+      0.15818332,
+      0.36485463
+    ]
+  },
+  "camera": {
+    "fov_degrees": 58.134296,
+    "position": [
+      60,
+      27.543665,
+      104.306
+    ],
+    "target": [
+      60,
+      17.20622,
+      -43.50935
+    ]
+  },
+  "clouds": {
+    "coverage": 0.835148,
+    "enabled": true,
+    "height": 70,
+    "opacity": 0.92,
+    "scale": 0.007,
+    "speed": 0.14
+  },
+  "description": "Alpine glacial fjord: snow and glacier-capped mountains, river valley, dark forest slopes, falling snow and floating icebergs under cold sky.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "alpine"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 12
+  },
+  "fields": {
+    "electric": [
+      0.4,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0.35
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0.02,
+    "water_wind_coupling": 0.05,
+    "wind": [
+      3.928301,
+      0,
+      -2
+    ],
+    "wind_gust": 0.65,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "glacier-fjord",
+  "objects": [],
+  "resolution": {
+    "height": 720,
+    "width": 1280
+  },
+  "seed": 20,
+  "sun": {
+    "azimuth_degrees": 211.67078,
+    "color": [
+      0.93,
+      0.8835122,
+      0.7862729
+    ],
+    "elevation_degrees": 17.35604,
+    "intensity": 1.0788615
+  },
+  "terrain": {
+    "amplitude": 86.86452,
+    "base_frequency": 0.009041558,
+    "gain": 0.5,
+    "lacunarity": 2.0383053,
+    "octaves": 6,
+    "ridge_mix": 0.8733338,
+    "warp": 0.48701075
+  },
+  "version": 12,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.07762611,
+      "deposit_rate": 0.5161509,
+      "enabled": true,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.6162372
+    },
+    "level": 15.5,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.1651304,
+        0.061183162,
+        0.029705469
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "geometry": [
+      {
+        "center": [
+          44.030693,
+          16.172857,
+          60.501965
+        ],
+        "combine": "union",
+        "op": "geom.icosahedron",
+        "orbit_center": [
+          0,
+          0,
+          0
+        ],
+        "orbit_phase": 0,
+        "orbit_radius": 0,
+        "orbit_speed": 0,
+        "radius": 3.1466727,
+        "rotation": [
+          3.4228716,
+          146.72527,
+          6.280676
+        ],
+        "spin": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "center": [
+          76.517525,
+          15.929687,
+          50.39309
+        ],
+        "combine": "union",
+        "op": "geom.ellipsoid",
+        "orbit_center": [
+          0,
+          0,
+          0
+        ],
+        "orbit_phase": 0,
+        "orbit_radius": 0,
+        "orbit_speed": 0,
+        "radii": [
+          3.4664366,
+          1.7149708,
+          2.488443
+        ],
+        "rotation": [
+          4.621215,
+          132.46774,
+          -3.420099
+        ],
+        "spin": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "center": [
+          69.505394,
+          16.585348,
+          68.38433
+        ],
+        "combine": "union",
+        "op": "geom.octahedron",
+        "orbit_center": [
+          0,
+          0,
+          0
+        ],
+        "orbit_phase": 0,
+        "orbit_radius": 0,
+        "orbit_speed": 0,
+        "radius": 1.7385861,
+        "rotation": [
+          -7.272464,
+          67.65788,
+          2.0422566
+        ],
+        "spin": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "operations": [
+      {
+        "center_x": 58.003056,
+        "depth": 20.719824,
+        "meander": 13.918624,
+        "op": "terrain.valley",
+        "wavelength": 186.71638,
+        "width": 32.664722
+      },
+      {
+        "center_x": 58.003056,
+        "depth": 10.473493,
+        "meander": 13.918624,
+        "op": "hydrology.river",
+        "wavelength": 186.71638,
+        "wetness": 0.6633383,
+        "width": 13.326857
+      },
+      {
+        "center_x": 102.9522,
+        "center_z": -24.891724,
+        "crater_depth": 11.4325075,
+        "crater_radius": 7.6117344,
+        "height": 47.63545,
+        "op": "terrain.volcano",
+        "radius": 42.52669
+      },
+      {
+        "blend": 0.90890604,
+        "max_height": 140,
+        "min_height": 36.281357,
+        "op": "material.snow",
+        "slope_max": 0.6005947
+      },
+      {
+        "blend": 0.87041,
+        "max_height": 44.68724,
+        "min_height": 14.122385,
+        "op": "material.glacier",
+        "slope_max": 0.38699552
+      },
+      {
+        "blend": 0.83577836,
+        "center_x": 39.582386,
+        "center_z": 19.158234,
+        "density": 0.59232354,
+        "max_height": 30.37395,
+        "min_height": 16,
+        "op": "flora.forest",
+        "radius": 40.518753,
+        "scale": 0.36399996
+      },
+      {
+        "coverage": 0.85095364,
+        "darkness": 0.34505823,
+        "height": 70.46166,
+        "op": "weather.clouds",
+        "opacity": 0.9199265,
+        "scale": 0.0072505367,
+        "speed": 0.124707825
+      },
+      {
+        "intensity": 0.45426607,
+        "kind": "snow",
+        "op": "weather.precipitation",
+        "rate": 0.0026034273,
+        "slant": 0.31029934,
+        "speed": 254.52145
+      }
+    ]
+  }
+}

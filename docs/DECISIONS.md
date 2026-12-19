@@ -773,6 +773,49 @@ approved models are accepted. Failed model output never renders silently: it mus
 as hand-written seeds. Live adapter testing waits on provider keys; later work can add a replay/saved-response mode
 if offline reproducibility of a specific LLM draft is needed.
 
+### D32. Dedicated gallery motifs and seeds: undersea cave, archipelago, glacier, canyon (2026-12-19)
+
+**Context.** D30 introduced the procedural motif generator with three motifs but no dedicated gallery seed for
+the submerged cave (and no other biome examples beyond the original coast/volcano family). The next catalog slice
+needs broader world examples while preserving v12 schema, determinism and CPU/GPU parity.
+
+**Decision.** Extend `synthesis::generateSeed` with three motifs and retune `undersea-cave`:
+- `undersea-cave`: tropical shallow sea with clear optics (absorption ~[0.10–0.14, 0.036–0.046, 0.015–0.022]) and
+  a larger, lower submerged cave ellipsoid (centerY ~5.2–6.7, radiusY ~8.6–10.2) that intersects the seabed so the
+  dark cave wall reads through the refracted-water march; river bed, three charged objects, light rain on variants
+  not divisible by 3. Camera looks down into the cove.
+- `archipelago`: four randomized volcanic islands over tropical shallow water, three forest-canopy regions
+  (`flora.forest`), clear optics, soft clouds, optional rain variant (variant 5 mod).
+- `glacier`: high-relief alpine fjord with valley/river, a volcano peak, snow and glacier material bands, forest
+  lower slopes, snowfall precipitation (`kind: "snow"`) and three rotated v12 geometry icebergs (icosahedron,
+  ellipsoid shelf, octahedron); world stays shallow-water with cold optics.
+- `canyon`: volcanic-palette sunset canyon with a deep meandering main valley/river plus tributary valley/river,
+  rim forest, low water level (`0.8–2.2`) so canyon walls/floor are visible, warm sky/fog, optional lava pool on a
+  rim for odd variants.
+
+Add four dedicated strict v12 gallery seeds next to the existing samples, each a curated seed-20 variant-0 output
+with bespoke id/description: `seeds/undersea_cave.seed.json` (`undersea-cave`), `seeds/archipelago.seed.json`
+(`archipelago`), `seeds/glacier.seed.json` (`glacier-fjord`), `seeds/canyon.seed.json` (`canyon-sunset`). They are
+ordinary v12 seeds (canonical ids and t=3 still hashes recorded in `docs/BENCHMARKS.md` and README) and need no
+format/shader change. `scripts/package.ps1` renders all four at t=3 in the portable gallery.
+
+**Measured/verified.** `seed-tests` iterates all six motifs (same seed/variant byte-identical, variants differ,
+strict validation round-trip) and checks the four gallery seeds' version/round-trip plus motif features (cave op
+and optics; >=4 volcanoes/>=3 forests; snow+glacier+kind-3 precipitation+>=3 geometry shapes; >=2 valleys/>=2
+rivers+volcanic ecosystem+water level <5). Four new parity tests pass at 128x72, t=3 s (90 steps):
+`backend-cpu-gpu-undersea-cave` MAE 0.0329/255, PSNR 62.96 dB; `backend-cpu-gpu-archipelago` 0.0305, 63.29 dB;
+`backend-cpu-gpu-glacier` 0.0314, 63.06 dB; `backend-cpu-gpu-canyon` 0.0337, 62.86 dB; all GPU deterministic.
+21/21 CTest pass; all legacy/v12 hashes remain unchanged. Benchmarks (1280x720, 2 AA, t=0, 10 warmup/30 frames):
+undersea_cave 35.70 ms / 4.724 J/frame; archipelago 29.57 ms / 4.302 J/frame; glacier 28.90 ms / 3.866 J/frame;
+canyon 26.56 ms / 3.503 J/frame (RTX 2060 SUPER, NVML board power including idle; thermal state varies). Visuals
+inspected at 1280x720 t=3 (cave cavity, island chain, iceberg fjord, canyon river all visible).
+
+**Consequences.** Catalog now has 15 checked-in seeds across 12 features and 6 generator motifs; the generator
+remains deterministic PCG32 parameter exploration with no format/runtime dependency. Icebergs are static rotated
+geometry (no bobbing); canyon uses a low water plane rather than a flow solver; the curated gallery seeds are
+snapshots (generator output for other seed numbers/variants will vary parametrically). Next catalog work remains
+the preview seed selector and `generate --sheet` contact sheet.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

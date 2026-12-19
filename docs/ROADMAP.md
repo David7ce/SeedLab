@@ -40,6 +40,9 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       seabed march de la óptica (CPU+GPU).
 - [x] Generador procedural `seedlab generate` (`volcanic-coast`, `rings-storm`, `undersea-cave`; `--seed`,
       `--variants`, `--output`, `--list-motifs`); determinista, seeds v12 validados, variantes similares distintas.
+- [x] Galería dedicada y motivos nuevos (D32): motivos `archipelago`, `glacier`, `canyon` y `undersea-cave`
+      reelaborado; seeds `undersea_cave.seed.json`, `archipelago.seed.json`, `glacier.seed.json`,
+      `canyon.seed.json` (v12 estrictos, paridad CPU/GPU y benchmark); 15 seeds en `seeds/`.
 - [x] Adaptadores LLM opcionales de autoría (`generate --prompt --provider deepseek|claude`, D31): solo DeepSeek
       V4.1 Flash 1214 y Claude Sonnet 5.5, request/response de proveedor, extracción y reparación con errores de
       validación hasta `--attempts`, `curl` externo opcional con clave por entorno (nunca en argv/logs),
@@ -48,10 +51,11 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       fullscreen, toggle `E` de erosión en el mismo instante, HUD, captura PNG y `.cmd` de lanzamiento.
 
 ### Medición y calidad
-- [x] 17/17 CTest: core, seeds, síntesis, optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/
-      optics/world/geometry/volcano/erosion/rings (MAE ~0.03/255, PSNR ~63 dB; no se rebajan umbrales).
+- [x] 21/21 CTest: core, seeds, síntesis, optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/
+      optics/world/geometry/volcano/erosion/rings/undersea-cave/archipelago/glacier/canyon (MAE ~0.03/255,
+      PSNR ~63 dB; no se rebajan umbrales).
 - [x] Hashes legacy v1–v11 recheckeados tras cada slice; v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
-- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D30 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D32 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
 - [x] Política LLM D28: autoría offline (prompt→seed) separada de ejecución determinista; aprobados por ahora
       **DeepSeek V4.1 Flash 1214** y **Claude Sonnet 5.5**.
 
@@ -62,7 +66,6 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ## Siguiente (orden recomendado)
 
 ### P1 — Autoría y catálogo de mundos
-- [ ] Semillas de galería dedicadas: `undersea_cave.seed.json`, más motivos (`archipelago`, `glacier`, `canyon`…).
 - [ ] Galería/selector de seeds en preview y `generate --sheet` (contact sheet).
 
 ### P1 — Demoscene / energía
