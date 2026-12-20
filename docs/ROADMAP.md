@@ -93,8 +93,12 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       opcional renderizada, feedback de 2ª ronda registrado, archivo autocontenido (`candidate_*.seed.json/.png/
       .provenance.json`, `reference.*`, `sheet.png`, `synthesis.json`) sin tocar `seeds/`; `synthesis-engine-tests`
       (CPU, transporte falso); `docs/SYNTHESIS_ENGINE.md`; 25/25 CTest Windows, smoke CPU y GPU (RTX 2060 SUPER).
-- [ ] Fase 2: búsqueda guiada/mutaciones deterministas (`explore`-style) como proposer offline junto al LLM,
-      manteniendo intacta la fórmula/semántica de `experiment` y midiendo la frontera observada.
+- [x] Fase 2a (D39): proposer offline determinista de mutaciones (`--proposer mutations --base-seed`) usando
+      `explore::generateCandidates` (4 knobs de ejecución), base v13 archivada `base.seed.json` (no referencia
+      implícita), provenance/mutación y evaluación con constraints/objetivos/Pareto de D38 sin tocar `experiment`;
+      tests ampliados y smoke CPU 64×36 (Pareto candidate-00/01) y GPU RTX 2060 SUPER 320×180 (Pareto candidate-01).
+- [ ] Fase 2b: búsqueda guiada real (selección/mutaciones condicionadas por constraints/objetivos, espacio de
+      parámetros visuales/ops) manteniendo intacta la fórmula/semántica de `experiment` y midiendo la frontera.
 - [ ] Fase 3: operadores/algoritmos propuestos por IA con compilación/validación aislada y baseline (solo tras
       evidencia de límite real; nunca ejecutar código libre del modelo en el proceso principal).
 

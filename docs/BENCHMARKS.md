@@ -646,6 +646,23 @@ No renderer/shader/seed-format change; measurements below are small CLI smoke ch
 - Live LLM calls are not benchmarked (no API keys); LLM paths are covered by fake-transport tests. The
   existing `experiment` score/formula and all renderer benchmarks are unchanged.
 
+### Synthesis Loop v0.5: mutation proposer (D39, 2026-12-20)
+
+No renderer/shader/seed-format change; small CLI smoke checks, not performance claims:
+- `pwsh build.ps1`: **25/25 CTest on Windows**; extended `synthesis-engine-tests` ~2.27 s (proposer/base
+  validation, base archive, deterministic mutation strings/seed ids/images, single-objective Pareto, base not
+  implicit reference). Linux CI pending push (D38 was green 24/24).
+- CPU mutation smoke (`--proposer mutations --base-seed <ref> --reference-seed <ref> --seed 123 --variants 3
+  --backend cpu --width 64 --height 36 --warmup 0 --frames 1 --objectives wall_ms,mae --max-wall-ms 100000`):
+  candidate-00 27.219 ms wall / MAE 0.00346 / SSIM 0.9847 / edge 0.00304; candidate-01 27.949 ms / 0.00283 /
+  0.9850 / 0.00246; candidate-02 28.454 ms / 0.00907 / 0.9528 / 0.00764; all feasible; Pareto candidate-00/01;
+  `sheet.png` 200×36; `base.seed.json` archived.
+- GPU mutation smoke (RTX 2060 SUPER, 320×180, warmup 1 / frames 3, objectives `wall_ms,gpu_ms,mae`, constraints
+  1000 ms each): candidate-00 3.233 ms wall / 2.578 ms GPU / MAE 0.00344 / SSIM 0.9760 / edge 0.00225;
+  candidate-01 2.550 / 2.170 ms / 0.00270 / 0.9810 / 0.00200; candidate-02 7.711 / 6.882 ms / 0.00463 / 0.9720 /
+  0.00352; all feasible; Pareto candidate-01; `sheet.png` 968×180.
+- No live LLM calls (no API keys); existing `experiment` score/formula and renderer benchmarks are unchanged.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -664,6 +681,8 @@ No renderer/shader/seed-format change; measurements below are small CLI smoke ch
 | Perceptual/structural metrics (D35): SSIM 8×8 + central-gradient edge_mae in `compareImages`, experiment JSON/CLI and `aa-quality-check` | `aa-quality-check`: SSIM 0.9466→0.9960 and edge_mae 2.64→0.62/255 across samples 1→8 (monotonic); experiment 8 candidates at 1280×720 total wall 2.65–2.80 s → 3.23–3.43 s | CPU-only tooling cost ~70–80 ms per 1280×720 pair; raw metrics preserved in `experiment.json`; score/frontier unchanged; no GPU/render/energy change |
 | 64K Intro target `seedlab64k.exe` (D36): standalone shader/runtime, deflate-packed SPIR-V, `intro64k-size` CTest | **39,936 / 65,536 bytes** (26,683 packed SPIR-V + 13,253 runtime/PE); 960×540 window smoke + screenshot; 24/24 Windows CTest (23 Linux) | Owner chose **64K Intro** over PC Demo; no changes to main engine/seeds/hashes; 25,600 bytes budget free for future polish |
 | 64K Intro polish (D37): reflective water/foam, layered clouds, tighter lava, volumetric plume, neon halo, `[noinline]` shader helpers + synthesized 8 s audio loop | **36,352 / 65,536 bytes** (20,696 packed SPIR-V + 15,656 runtime/PE/audio; raw SPIR-V 65,144); 24/24 Windows CTest; submit-to-idle 2.70 ms/frame (uncapped, temporary instrumentation); audio open ok, synth 32 ms, position advancing; 12 s smoke alive | -3,584 bytes vs D36 (-9.0%) while adding effects and audio; 29,184 bytes free; no main-engine/hash changes; second GPU not verified |
+
+| Synthesis Loop v0.5 mutation proposer (D39): `explore::generateCandidates` offline parent mutations + base archive | CPU 64×36 3 variants: 27.219/27.949/28.454 ms, MAE 0.00346/0.00283/0.00907, Pareto candidate-00/01; GPU RTX 2060 SUPER 320×180: wall 3.233/2.550/7.711 ms, GPU 2.578/2.170/6.882 ms, MAE 0.00344/0.00270/0.00463, Pareto candidate-01; 25/25 Windows CTest | Small smoke checks; no renderer/experiment formula/seed changes; base not implicit reference; 4 execution knobs only; 25/25 Windows |
 
 ## Known measurement limitations
 

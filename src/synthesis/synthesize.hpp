@@ -41,8 +41,10 @@ inline constexpr std::uint32_t GOAL_SPEC_VERSION = 1;
 struct GoalSpec {
     std::uint32_t version = GOAL_SPEC_VERSION;
     std::string prompt;
-    std::string provider;               // empty = deterministic procedural candidates, never calls an LLM
-    std::string motif = "volcanic-coast"; // procedural motif when provider is empty
+    std::string provider;               // empty = no LLM; deterministic procedural/mutation candidates
+    std::string proposer = "procedural"; // procedural | mutations (offline deterministic)
+    std::string motif = "volcanic-coast"; // procedural motif when proposer is procedural and provider is empty
+    std::filesystem::path baseSeedPath; // parent v13 seed required by proposer mutations (archived, not auto-reference)
     std::uint32_t seedNumber = 1;
     std::uint32_t variants = 2;         // candidates per round, 1..8
     std::uint32_t rounds = 1;           // 1..2; rounds > 1 require a provider for feedback
@@ -75,7 +77,7 @@ struct CandidateRecord {
     std::string error;
 
     // Authoring/provenance (LLM provider or deterministic procedural generator).
-    std::string authoring;     // llm | procedural
+    std::string authoring;     // llm | procedural | mutation
     std::string provider;
     std::string model;
     std::string apiModel;
@@ -84,6 +86,7 @@ struct CandidateRecord {
     std::uint32_t attempts = 0;
     bool repaired = false;
     std::string motif;
+    std::string mutation;      // explore::generateCandidates mutation description for mutations proposer
 
     seed::Seed seed;
     bool hasSeed = false;
@@ -143,6 +146,8 @@ struct SynthesisResult {
     int warmup = 0;
     int frames = 0;
     SynthesisReference reference;
+    std::string baseSeedId;    // archived parent seed for proposer mutations (not an implicit reference)
+    std::string baseSeedFile;
     std::vector<SynthesisRoundRecord> rounds;
     std::vector<CandidateRecord> candidates;
     std::string sheetFile;

@@ -2,6 +2,7 @@
 #include "runtime/session.hpp"
 #include "seed/seed.hpp"
 #include "synthesis/authoring.hpp"
+#include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 #include "synthesis/synthesize.hpp"
 
@@ -274,6 +275,41 @@ void testObjectiveAndValidation() {
         GoalSpec bad = goal;
         bad.referenceSeedPath = temp.path / "missing.seed.json";
         EXPECT_THROW(runSynthesis(session, bad, options, {}), "invalid reference seed");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.proposer = "random";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "proposer");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.proposer = "mutations";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "requires a base seed");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.baseSeedPath = temp.path / "unused.seed.json";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "base seed requires proposer 'mutations'");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.proposer = "mutations";
+        bad.baseSeedPath = temp.path / "missing-base.seed.json";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "invalid base seed");
+    }
+    {
+        writeFile(temp.path / "broken-base.seed.json", "{}");
+        GoalSpec bad = goal;
+        bad.proposer = "mutations";
+        bad.baseSeedPath = temp.path / "broken-base.seed.json";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "invalid base seed");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.provider = "deepseek";
+        bad.proposer = "mutations";
+        bad.baseSeedPath = temp.path / "unused.seed.json";
+        EXPECT_THROW(runSynthesis(session, bad, options, dummy), "cannot be combined");
     }
     {
         writeFile(temp.path / "broken.seed.json", "{}");
@@ -677,6 +713,142 @@ void testAuthoringFeedbackAndFailures() {
     }
 }
 
+void testMutationProposer() {
+    using namespace synthesis;
+    runtime::Session session(runtime::Backend::Cpu, "", false);
+    TempDir root = makeTempDir("mutations");
+    const seed::Seed base = generateSeed("volcanic-coast", 11, 0);
+    const std::filesystem::path baseInput = root.path / "base-input.seed.json";
+    writeFile(baseInput, seed::prettyJson(base));
+
+    GoalSpec goal;
+    goal.prompt = "tune this volcanic coast under explicit objectives";
+    goal.proposer = "mutations";
+    goal.baseSeedPath = baseInput;
+    goal.seedNumber = 123;
+    goal.variants = 3;
+    goal.rounds = 1;
+    goal.objectives = {GoalObjective::MeanAbsError};
+    goal.referenceSeedPath = baseInput; // explicit comparison parent; never implicit
+    synthesis::SynthesisOptions options;
+    options.outputDir = root.path / "run1";
+    options.render = lowResOptions();
+    options.warmup = 0;
+    options.frames = 1;
+
+    const std::vector<Candidate> expected = generateCandidates(base, 3, 123);
+    CHECK(expected.size() == 3);
+
+    const SynthesisResult result = runSynthesis(session, goal, options, {});
+    CHECK(result.baseSeedId == seed::seedId(base));
+    CHECK(result.baseSeedFile == "base.seed.json");
+    CHECK(std::filesystem::exists(options.outputDir / "base.seed.json"));
+    CHECK(readFile(options.outputDir / "base.seed.json") == seed::prettyJson(base));
+    CHECK(result.reference.available);
+    CHECK(result.reference.seedId == seed::seedId(base));
+    CHECK(result.candidates.size() == 3);
+    CHECK(result.rounds.size() == 1);
+
+    double minMae = 1e9;
+    for (const CandidateRecord& c : result.candidates) {
+        if (c.hasReferenceMetrics)
+            minMae = std::min(minMae, c.metrics.meanAbsError);
+    }
+    for (std::size_t i = 0; i < result.candidates.size() && i < expected.size(); ++i) {
+        const CandidateRecord& c = result.candidates[i];
+        CHECK(c.status == "rendered");
+        CHECK(c.authoring == "mutation");
+        CHECK(c.provider == "mutations");
+        CHECK(c.model == "generateCandidates");
+        CHECK(!c.mutation.empty());
+        CHECK(c.mutation == expected[i].mutation);
+        CHECK(c.seedId == seed::seedId(expected[i].seed));
+        CHECK(c.hasReferenceMetrics);
+        CHECK(c.feasibility == "feasible");
+        CHECK(c.feasible);
+        CHECK(c.deterministic);
+        CHECK(std::filesystem::exists(options.outputDir / c.seedFile));
+        CHECK(std::filesystem::exists(options.outputDir / c.provenanceFile));
+        CHECK(std::filesystem::exists(options.outputDir / c.imageFile));
+        CHECK(c.pareto == (c.metrics.meanAbsError == minMae));
+        const auto provenance = readJson(options.outputDir / c.provenanceFile);
+        CHECK(provenance.has_value());
+        if (provenance) {
+            CHECK(findPath(*provenance, {"authoring"}) &&
+                  findPath(*provenance, {"authoring"})->asString() == "mutation");
+            CHECK(findPath(*provenance, {"mutation"}) &&
+                  findPath(*provenance, {"mutation"})->asString() == c.mutation);
+            CHECK(findPath(*provenance, {"base_seed_id"}) &&
+                  findPath(*provenance, {"base_seed_id"})->asString() == seed::seedId(base));
+            CHECK(findPath(*provenance, {"seed_id"}) &&
+                  findPath(*provenance, {"seed_id"})->asString() == c.seedId);
+        }
+    }
+
+    const auto report = readJson(options.outputDir / "synthesis.json");
+    CHECK(report.has_value());
+    if (report) {
+        CHECK(findPath(*report, {"goal", "proposer"}) &&
+              findPath(*report, {"goal", "proposer"})->asString() == "mutations");
+        CHECK(findPath(*report, {"goal", "base_seed_file"}) &&
+              findPath(*report, {"goal", "base_seed_file"})->asString() == baseInput.string());
+        CHECK(findPath(*report, {"base", "seed_id"}) &&
+              findPath(*report, {"base", "seed_id"})->asString() == seed::seedId(base));
+        CHECK(findPath(*report, {"base", "seed_file"}) &&
+              findPath(*report, {"base", "seed_file"})->asString() == "base.seed.json");
+        CHECK(findPath(*report, {"reference", "seed_id"}) &&
+              findPath(*report, {"reference", "seed_id"})->asString() == seed::seedId(base));
+        const auto* candidates = report->find("candidates");
+        if (candidates && candidates->isArray() && !candidates->asArray().empty() && !expected.empty()) {
+            const auto& c0 = candidates->asArray()[0];
+            CHECK(findPath(c0, {"authoring", "kind"}) &&
+                  findPath(c0, {"authoring", "kind"})->asString() == "mutation");
+            CHECK(findPath(c0, {"authoring", "mutation"}) &&
+                  findPath(c0, {"authoring", "mutation"})->asString() == expected[0].mutation);
+        }
+    }
+
+    // Same base/goal/seed reproduces mutation strings, seeds and images.
+    synthesis::SynthesisOptions options2 = options;
+    options2.outputDir = root.path / "run2";
+    const SynthesisResult second = runSynthesis(session, goal, options2, {});
+    CHECK(second.candidates.size() == result.candidates.size());
+    for (std::size_t i = 0; i < result.candidates.size() && i < second.candidates.size(); ++i) {
+        CHECK(result.candidates[i].mutation == second.candidates[i].mutation);
+        CHECK(result.candidates[i].seedId == second.candidates[i].seedId);
+        CHECK(result.candidates[i].imageHash == second.candidates[i].imageHash);
+        CHECK(result.candidates[i].seedFile == second.candidates[i].seedFile);
+        const auto firstSeed = readFile(options.outputDir / result.candidates[i].seedFile);
+        const auto secondSeed = readFile(options2.outputDir / second.candidates[i].seedFile);
+        CHECK(firstSeed == secondSeed);
+    }
+
+    // The archived base seed is not an implicit reference: without --reference-seed metrics stay null.
+    GoalSpec noReference = goal;
+    noReference.referenceSeedPath.clear();
+    noReference.objectives.clear();
+    noReference.variants = 1;
+    synthesis::SynthesisOptions noRefOptions = options;
+    noRefOptions.outputDir = root.path / "no-reference";
+    const SynthesisResult noRef = runSynthesis(session, noReference, noRefOptions, {});
+    CHECK(!noRef.reference.available);
+    CHECK(noRef.baseSeedId == seed::seedId(base));
+    CHECK(noRef.candidates.size() == 1);
+    if (!noRef.candidates.empty()) {
+        CHECK(noRef.candidates[0].status == "rendered");
+        CHECK(noRef.candidates[0].authoring == "mutation");
+        CHECK(!noRef.candidates[0].mutation.empty());
+        CHECK(!noRef.candidates[0].hasReferenceMetrics);
+    }
+    const auto noRefReport = readJson(noRefOptions.outputDir / "synthesis.json");
+    CHECK(noRefReport.has_value());
+    if (noRefReport) {
+        CHECK(findPath(*noRefReport, {"reference"}) && findPath(*noRefReport, {"reference"})->isNull());
+        CHECK(findPath(*noRefReport, {"base", "seed_id"}) &&
+              findPath(*noRefReport, {"base", "seed_id"})->asString() == seed::seedId(base));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -684,6 +856,7 @@ int main() {
     testProceduralOfflineAndDeterminism();
     testReferenceAndPareto();
     testAuthoringFeedbackAndFailures();
+    testMutationProposer();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis engine test(s) failed\n", failures);
         return 1;

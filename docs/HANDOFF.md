@@ -14,6 +14,22 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Loop v0.5 / Fase 2a (2026-12-20, D39)**: `synthesize` añade proposer offline determinista de
+  mutaciones (`--proposer mutations --base-seed PATH`, usando `explore::generateCandidates` con 4 knobs de
+  ejecución; `--seed N` fija la secuencia). `GoalSpec` gana `proposer`/`baseSeedPath`; la seed base debe ser v13
+  estricta, se valida antes de crear salida, se archiva como `base.seed.json` y **no** es referencia visual
+  implícita (pasar también `--reference-seed`). Se rechaza combinar mutations con provider o rounds>1. Provenance
+  y `synthesis.json` registran `authoring=mutation`, provider `mutations`, model `generateCandidates`, la mutación
+  exacta y `base_seed_id`; top-level `goal.proposer`, `goal.base_seed_file` y `base {seed_id, seed_file}`. La
+  evaluación/constraints/Pareto siguen siendo D38; sin cambios en renderer, seeds, `experiment` ni fórmula.
+  `synthesis-engine-tests` ampliado (validación de proposer/base, archivo base, determinismo de mutaciones/seed
+  ids/imágenes, Pareto de un objetivo vs referencia, base no-referencia): **25/25 CTest Windows** (~2,27 s); CI
+  Linux de D38 quedó verde 24/24; nuevo CI pendiente. Smokes: CPU 64×36 base/ref generada `volcanic-coast` seed 3
+  (`3d41cb16…`), `--seed 123`, 3 variantes: mutaciones `96/16/5/2`, `96/6/7/2`, `48/16/6/8`, wall
+  27.219/27.949/28.454 ms, MAE 0.00346/0.00283/0.00907, SSIM 0.9847/0.9850/0.9528, Pareto candidate-00/01;
+  GPU RTX 2060 SUPER 320×180: wall/GPU 3.233/2.578, 2.550/2.170, 7.711/6.882 ms; MAE 0.00344/0.00270/0.00463;
+  SSIM 0.9760/0.9810/0.9720; Pareto candidate-01; sheet 200×36 / 968×180. Sin LLM real; límites: solo 4 knobs de
+  ejecución, sin selección guiada/parámetros visuales (Fase 2b) ni Fase 3; sin energía/juez de visión.
 - **Synthesis Loop v0 (2026-12-20, D38)**: guía de tareas en `docs/plans/synthesis-engine/` (`TASK_GUIDE.md`,
   `IMPLEMENTATION_PLAN.md`, `REPOSITORY_BASELINE.md`, `README.md`); nueva API `GoalSpec` v1 + `runSynthesis`
   (`src/synthesis/synthesize.{hpp,cpp}`, en `seedlab_gpu` porque usa `Session`) y CLI `seedlab synthesize`.

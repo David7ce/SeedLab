@@ -3,6 +3,7 @@
 #include "cli/sheet.hpp"
 #include "core/json.hpp"
 #include "graphics/png.hpp"
+#include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 
 #include <algorithm>
@@ -141,7 +142,8 @@ std::string feedbackSummary(const SynthesisResult& result, std::uint32_t complet
     return out;
 }
 
-std::string provenanceText(const CandidateRecord& record, const std::string& roundPrompt) {
+std::string provenanceText(const CandidateRecord& record, const std::string& roundPrompt,
+                           const std::string& baseSeedId) {
     Json root = Json::object();
     auto& object = root.asObject();
     object["schema"] = Json(std::string("seedlab.provenance"));
@@ -158,6 +160,10 @@ std::string provenanceText(const CandidateRecord& record, const std::string& rou
     object["seed_id"] = Json(record.seedId);
     if (record.authoring == "procedural")
         object["motif"] = Json(record.motif);
+    if (record.authoring == "mutation") {
+        object["mutation"] = Json(record.mutation);
+        object["base_seed_id"] = Json(baseSeedId);
+    }
     return core::dumpJson(root, true) + "\n";
 }
 
@@ -261,8 +267,19 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
             throw std::invalid_argument("objective 'gpu_ms' requires a GPU backend with Vulkan timestamp support");
         }
     }
+    if (goal.proposer != "procedural" && goal.proposer != "mutations")
+        throw std::invalid_argument("unknown synthesis proposer '" + goal.proposer +
+                                    "' (expected procedural or mutations)");
+    if (goal.proposer == "mutations") {
+        if (!goal.provider.empty())
+            throw std::invalid_argument("proposer 'mutations' cannot be combined with a provider");
+        if (goal.baseSeedPath.empty())
+            throw std::invalid_argument("proposer 'mutations' requires a base seed");
+    } else if (!goal.baseSeedPath.empty()) {
+        throw std::invalid_argument("base seed requires proposer 'mutations'");
+    }
     if (goal.provider.empty()) {
-        if (!isMotif(goal.motif))
+        if (goal.proposer == "procedural" && !isMotif(goal.motif))
             throw std::invalid_argument("unknown procedural motif '" + goal.motif + "'");
         if (goal.rounds > 1)
             throw std::invalid_argument("synthesis rounds > 1 requires a provider (feedback loop)");
@@ -361,6 +378,25 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         throw std::invalid_argument("provider synthesis requires an HTTP transport");
     const std::vector<GoalObjective> objectives = resolveObjectives(goal, hasReference);
 
+    seed::Seed baseSeed;
+    const bool hasBase = goal.proposer == "mutations";
+    if (hasBase) {
+        const seed::LoadResult loaded = seed::loadSeedFile(goal.baseSeedPath);
+        if (!loaded.ok())
+            throw std::runtime_error("invalid base seed '" + goal.baseSeedPath.string() + "': " +
+                                     joinErrors(loaded.errors));
+        const seed::ValidationResult valid = seed::validateSeed(*loaded.seed);
+        if (!valid.ok() || loaded.seed->version != seed::VERSION) {
+            std::vector<std::string> errors = valid.errors;
+            if (loaded.seed->version != seed::VERSION)
+                errors.push_back("seed version must be " + std::to_string(seed::VERSION) + " (got " +
+                                 std::to_string(loaded.seed->version) + ")");
+            throw std::runtime_error("invalid base seed '" + goal.baseSeedPath.string() + "': " +
+                                     joinErrors(errors));
+        }
+        baseSeed = *loaded.seed;
+    }
+
     seed::Seed referenceSeed;
     if (hasReference) {
         const seed::LoadResult loaded = seed::loadSeedFile(goal.referenceSeedPath);
@@ -399,6 +435,11 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
 
     runtime::RenderOptions fixedOptions = options.render;
     bool resolutionLocked = false;
+    if (hasBase) {
+        result.baseSeedId = seed::seedId(baseSeed);
+        result.baseSeedFile = "base.seed.json";
+        writeText(options.outputDir / result.baseSeedFile, seed::prettyJson(baseSeed));
+    }
     core::Image referenceImage;
     if (hasReference) {
         writeText(options.outputDir / "reference.seed.json", seed::prettyJson(referenceSeed));
@@ -417,6 +458,10 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         result.reference.imageFile = "reference.png";
         result.reference.imageHash = optimization::imageHash(referenceImage);
     }
+
+    std::vector<Candidate> mutations;
+    if (hasBase)
+        mutations = generateCandidates(baseSeed, goal.variants, goal.seedNumber);
 
     for (std::uint32_t round = 1; round <= goal.rounds; ++round) {
         std::string roundPrompt = goal.prompt;
@@ -444,7 +489,26 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
             record.seedNumber = goal.seedNumber;
             record.authoringVariant = variant;
 
-            if (goal.provider.empty()) {
+            if (hasBase) {
+                if (slot >= mutations.size()) {
+                    record.authoring = "mutation";
+                    record.provider = "mutations";
+                    record.model = "generateCandidates";
+                    record.status = "proposal_failed";
+                    record.error = "mutation proposer produced fewer unique candidates than requested";
+                    record.feasibility = "not_evaluated";
+                    roundRecord.candidateLabels.push_back(record.label);
+                    result.candidates.push_back(std::move(record));
+                    continue;
+                }
+                record.authoring = "mutation";
+                record.provider = "mutations";
+                record.model = "generateCandidates";
+                record.apiModel.clear();
+                record.mutation = mutations[slot].mutation;
+                record.seed = mutations[slot].seed;
+                record.hasSeed = true;
+            } else if (goal.provider.empty()) {
                 record.authoring = "procedural";
                 record.provider = "procedural";
                 record.model = "generateSeed";
@@ -514,7 +578,7 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
             record.provenanceFile = filePrefix + ".provenance.json";
             record.imageFile = filePrefix + ".png";
             writeText(options.outputDir / record.seedFile, seed::prettyJson(record.seed));
-            writeText(options.outputDir / record.provenanceFile, provenanceText(record, roundPrompt));
+            writeText(options.outputDir / record.provenanceFile, provenanceText(record, roundPrompt, result.baseSeedId));
 
             if (!resolutionLocked) {
                 const runtime::Resolution resolved = runtime::resolveResolution(record.seed, fixedOptions);
@@ -636,7 +700,9 @@ std::string synthesisJson(const SynthesisResult& result) {
     go["spec_version"] = Json(static_cast<double>(result.goal.version));
     go["prompt"] = Json(result.goal.prompt);
     go["provider"] = optionalString(result.goal.provider);
+    go["proposer"] = Json(result.goal.proposer);
     go["motif"] = Json(result.goal.motif);
+    go["base_seed_file"] = optionalString(result.goal.baseSeedPath.string());
     go["seed"] = Json(static_cast<double>(result.goal.seedNumber));
     go["variants"] = Json(static_cast<double>(result.goal.variants));
     go["rounds"] = Json(static_cast<double>(result.goal.rounds));
@@ -667,6 +733,15 @@ std::string synthesisJson(const SynthesisResult& result) {
     co["warmup"] = Json(static_cast<double>(result.warmup));
     co["frames"] = Json(static_cast<double>(result.frames));
     o["config"] = std::move(config);
+
+    if (!result.baseSeedId.empty()) {
+        Json base = Json::object();
+        base.asObject()["seed_id"] = Json(result.baseSeedId);
+        base.asObject()["seed_file"] = Json(result.baseSeedFile);
+        o["base"] = std::move(base);
+    } else {
+        o["base"] = Json();
+    }
 
     if (result.reference.available) {
         Json reference = Json::object();
@@ -716,6 +791,7 @@ std::string synthesisJson(const SynthesisResult& result) {
         authoring.asObject()["attempts"] = Json(static_cast<double>(c.attempts));
         authoring.asObject()["repaired"] = Json(c.repaired);
         authoring.asObject()["motif"] = optionalString(c.motif);
+        authoring.asObject()["mutation"] = optionalString(c.mutation);
         jo["authoring"] = std::move(authoring);
 
         jo["seed_id"] = optionalString(c.seedId);

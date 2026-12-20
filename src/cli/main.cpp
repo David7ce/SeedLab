@@ -97,8 +97,10 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
 
 Synthesize options (bounded loop: goal -> candidates -> validate -> render/measure -> archive; never writes seeds/):
   --prompt TEXT         goal intent (required; recorded as data, never executed as code)
-  --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic procedural candidates
-  --motif NAME          procedural motif when --provider is omitted (default volcanic-coast)
+  --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic candidates
+  --proposer NAME       offline proposer when no provider: procedural (default) or mutations (requires --base-seed)
+  --motif NAME          procedural motif for --proposer procedural (default volcanic-coast)
+  --base-seed PATH      strict v13 parent seed for --proposer mutations (archived as base.seed.json; not auto-reference)
   --variants N          candidates per round, 1..8 (default 2)
   --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
   --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
@@ -1568,9 +1570,11 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
     synthesis::SynthesisOptions options;
     bool promptSpecified = false;
     bool providerSpecified = false;
+    bool baseSeedSpecified = false;
     bool referenceSpecified = false;
     bool objectivesSpecified = false;
     std::string referencePath;
+    std::string baseSeedPath;
     std::string objectivesText;
     std::vector<std::string> positional;
 
@@ -1593,6 +1597,15 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
         if (arg == "--provider") {
             goal.provider = value();
             providerSpecified = true;
+            continue;
+        }
+        if (arg == "--proposer") {
+            goal.proposer = value();
+            continue;
+        }
+        if (arg == "--base-seed") {
+            baseSeedPath = value();
+            baseSeedSpecified = true;
             continue;
         }
         if (arg == "--motif") {
@@ -1683,6 +1696,11 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             throw std::runtime_error("--reference-seed must not be empty");
         goal.referenceSeedPath = referencePath;
     }
+    if (baseSeedSpecified) {
+        if (baseSeedPath.empty())
+            throw std::runtime_error("--base-seed must not be empty");
+        goal.baseSeedPath = baseSeedPath;
+    }
     if (objectivesSpecified)
         goal.objectives = parseSynthesisObjectives(objectivesText);
 
@@ -1709,9 +1727,13 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
 
     std::cout << "seedlab synthesize\n";
     std::cout << "  goal: " << result.goal.prompt << "\n";
-    std::cout << "  authoring: "
-              << (result.goal.provider.empty() ? "procedural motif=" + result.goal.motif : result.goal.provider)
-              << "\n";
+    std::cout << "  authoring: ";
+    if (!result.goal.provider.empty())
+        std::cout << result.goal.provider << "\n";
+    else if (result.goal.proposer == "mutations")
+        std::cout << "mutations base=" << result.baseSeedId.substr(0, 16) << "...\n";
+    else
+        std::cout << "procedural motif=" << result.goal.motif << "\n";
     std::cout << "  backend: " << runtime::backendName(result.backend) << " (" << result.deviceName << ")\n";
     std::cout << "  resolution: " << result.width << "x" << result.height << " | time: "
               << formatMetric(result.time, 2) << " s | warmup: " << result.warmup << " | frames: " << result.frames
@@ -1720,6 +1742,8 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
               << (result.reference.available ? result.reference.seedId.substr(0, 16) + "..." :
                                                "none (technical metrics only; visual review required)")
               << "\n";
+    if (!result.baseSeedId.empty())
+        std::cout << "  base seed: " << result.baseSeedId.substr(0, 16) << "... (archived, not implicit reference)\n";
     std::cout << "  objectives: ";
     for (std::size_t i = 0; i < result.objectives.size(); ++i) {
         if (i != 0)
@@ -1774,6 +1798,8 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
         std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
                     c.status.c_str(), c.feasibility.c_str(), wall.c_str(), gpu.c_str(), mae.c_str(), ssim.c_str(),
                     edge.c_str(), c.pareto ? "yes" : "no", seedShort.c_str());
+        if (!c.mutation.empty())
+            std::cout << "      mutation: " << c.mutation << "\n";
     }
     std::cout << "\n  summary: rendered " << rendered << "/" << result.candidates.size() << " | feasible " << feasible
               << " | unverified " << unverified << " | infeasible " << infeasible << "\n";

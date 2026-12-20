@@ -1083,6 +1083,54 @@ keeping deterministic runtime/render paths and existing `experiment` behavior un
 judge/semantic score, no energy constraint, no auto-accepted winner, max 16 candidates/2 rounds, no arbitrary code
 generation; live provider quality and Phase 2 guided mutations/operator discovery remain future work.
 
+### D39. Phase 2a: deterministic mutation proposer in `seedlab synthesize` (2026-12-20)
+
+**Context.** D38 delivered the bounded Synthesis Loop v0 (procedural/LLM proposers, optional v13 reference,
+constraints, explicit objectives/Pareto, self-contained archive). The task guide and roadmap next step is
+Phase 2: bring `explore`-style deterministic parameter mutations into the loop as an offline proposer alongside
+the LLM, using explicit objectives/constraints instead of the old scalar experiment score, without changing
+`experiment` semantics. `explore::generateCandidates` already tests deterministic mutation of four execution knobs
+(`max_steps`, `shadow_steps`, `terrain.octaves`, `execution.samples`).
+
+**Decision.** Extend `GoalSpec`/CLI with an offline mutation proposer:
+- `GoalSpec` adds `proposer` (`procedural` default | `mutations`) and `baseSeedPath`; validation rejects unknown
+  proposers, `mutations` without a base seed, `base-seed` outside `mutations`, and `mutations` combined with a
+  provider or multiple rounds. `--proposer mutations --base-seed PATH` uses strict v13 parent seeds; the parent is
+  validated before any output is created, archived as `base.seed.json`, and is **not** an implicit visual reference.
+  Users pass the parent also as `--reference-seed` if fidelity against it is wanted.
+- `--seed N` is the deterministic experiment seed for `generateCandidates(base, variants, N)`; candidate seeds are
+  validated with `validateSeed` before rendering, rewritten to `candidate_XX.seed.json`, and measured with the
+  existing resolution locking/warmup/timed/readback protocol. Fewer unique mutations than requested records the
+  missing slot as `proposal_failed`.
+- Provenance and `synthesis.json` record `authoring=mutation`, provider `mutations`, model `generateCandidates`,
+  the exact mutation string (`max_steps=… shadow_steps=… octaves=… samples=…`) and `base_seed_id`; top-level JSON
+  gains `goal.proposer`, `goal.base_seed_file` and `base {seed_id, seed_file}` (`null` otherwise). CLI prints the
+  base id and each mutation line. No automatic winner/`seeds/` write; no renderer/shader/seed-format changes.
+- Evaluation stays D38: optional reference metrics, constraints `max_wall_ms`/`max_gpu_ms`, feasibility and Pareto
+  only over feasible candidates with all configured objectives; `experiment` and its formula are untouched.
+
+**Measured/verified (2026-12-20, Windows x64 MSVC 19.52; CPU smoke + RTX 2060 SUPER GPU smoke).**
+- `pwsh build.ps1`: **25/25 CTest on Windows** (same count; extended `synthesis-engine-tests` ran ~2.27 s).
+  Earlier D38 Linux CI was green at 24/24; new Linux CI run is pending push.
+- CPU mutation smoke (base = reference = generated v13 `volcanic-coast` seed 3 id `3d41cb16…`, `--seed 123`,
+  3 variants, 64×36, warmup 0/frames 1, objectives `wall_ms,mae`, `--max-wall-ms 100000`): mutation strings
+  `max_steps=96 shadow_steps=16 octaves=5 samples=2`, `96/6/7/2`, `48/16/6/8`; wall 27.219 / 27.949 / 28.454 ms;
+  MAE 0.00346 / 0.00283 / 0.00907; SSIM 0.9847 / 0.9850 / 0.9528; edge 0.00304 / 0.00246 / 0.00764; all feasible;
+  Pareto candidate-00 and candidate-01; sheet 200×36; archive includes `base.seed.json`.
+- GPU mutation smoke (RTX 2060 SUPER, 320×180, warmup 1/frames 3, objectives `wall_ms,gpu_ms,mae`, constraints
+  1000 ms): candidate-00 wall/GPU 3.233/2.578 ms, MAE 0.00344, SSIM 0.9760, edge 0.00225; candidate-01
+  2.550/2.170 ms, MAE 0.00270, SSIM 0.9810, edge 0.00200; candidate-02 7.711/6.882 ms, MAE 0.00463, SSIM
+  0.9720, edge 0.00352; all feasible; Pareto candidate-01; sheet 968×180. Small smoke checks, not benchmark claims.
+- Tests cover proposer/base validation, base archive, deterministic mutation strings/seed ids/images across two
+  runs, single-objective reference Pareto, provenance fields and proof that base is not an implicit reference.
+  No live LLM calls (no API keys); LLM paths remain fake-transport tested.
+
+**Consequences.** Synthesis Loop v0.5 can now search deterministic execution-knob mutations offline and score them
+with real constraints/objectives/Pareto, while keeping D38 offline/LLM separation and `experiment` untouched.
+Limits: mutations still cover only four execution knobs; no guided mutation selection or world/visual parameter
+space yet (Phase 2b), no mutation+LLM rounds, no energy constraint/vision judge; the base seed is archived for
+lineage but only an explicit `--reference-seed` provides fidelity metrics.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).
