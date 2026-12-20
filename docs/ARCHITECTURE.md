@@ -446,18 +446,24 @@ as unmeasured.
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
 | `intro64k-size` (Windows/MSVC only) | `intro64k/check_size.cmake` | `seedlab64k.exe` exists and is ≤ 65,536 bytes; Linux CI omits the Windows-only target/test |
 
-### 64K Intro standalone target (D36)
+### 64K Intro standalone target (D36/D37)
 
-- **64K Intro (`intro64k/`, Windows x64 MSVC only):** `seedlab64k.exe` is a standalone ≤65,536-byte
-  build separate from the main engine: `intro64k/main.cpp` provides a CRT-free Win32 window (960×540, Esc
-  closes), dynamic `vulkan-1.dll` loading, a lazy Vulkan 1.1 instance/device/swapchain, UBO `float4(time, w, h,
-  0)`, one compute dispatch to an RGBA8 storage image and `vkCmdBlitImage` to the swapchain. `shaders/intro64k.slang`
-  is a compact standalone compute shader (no `common.slang` import) rendering a fixed animated volcanic coast
-  (5-octave fBm island, 110-step adaptive terrain march + 6-step refine, 12-step shadows, water/Fresnel/sun,
-  clouds, lava crater/veins and three torus SDF rings with orbit animation). The raw SPIR-V is raw-deflate
-  compressed and committed as `intro64k/shader_data.inc` (regenerate with `scripts/pack-intro64k.py`) and decoded
-  at startup by a tiny inflate decoder; `intro64k/check_size.cmake` / CTest `intro64k-size` enforces the size
-  budget. `scripts/package.ps1` copies it and a `SeedLab-64K.cmd` launcher into the portable release.
+- **64K Intro (`intro64k/`, Windows x64 MSVC only):** `seedlab64k.exe` is a standalone <=65,536-byte build
+  separate from the main engine. `intro64k/main.cpp` provides a CRT-free Win32 window (960x540, Esc closes),
+  dynamic `vulkan-1.dll` loading, a lazy Vulkan 1.1 instance/device/swapchain, UBO `float4(time, w, h, 0)`, one
+  compute dispatch to an RGBA8 storage image, `vkCmdBlitImage` to the swapchain, and optional dynamic `winmm.dll`
+  audio: an 8 s stereo 44.1 kHz 16-bit procedural loop (120 BPM Am-F-C-G pad/bass/arp/drums/echo) synthesized at
+  startup into ~1.4 MiB BSS and re-queued from `pumpAudio()` in two 4 s buffers; audio failure is non-fatal.
+  `shaders/intro64k.slang` is a compact standalone compute shader (no `common.slang` import) rendering a fixed
+  animated volcanic coast: 5-octave fBm island with 110-step adaptive march + 6-step refine, 12-step terrain
+  shadows, three-scale wave normals, terrain-reflected water with Fresnel/foam/sun sparkle, warped layered fBm3
+  clouds and atmospheric sky, dark volcanic cone with crater lava/slope veins, a 16-sample volumetric eruption
+  plume with embers/lava underglow, three orbiting torus SDF neon rings with additive halo, fog, ACES, vignette
+  and 1/255 dither. Heavy helpers are marked `[noinline]` so Slang `-O2` emits 65,144 bytes raw SPIR-V instead of
+  ~142 KB. That SPIR-V is raw-deflate compressed to 20,696 bytes in committed `intro64k/shader_data.inc`
+  (regenerate with `scripts/pack-intro64k.py`) and decoded at startup by a tiny inflate decoder;
+  `intro64k/check_size.cmake` / CTest `intro64k-size` enforces the size budget. `scripts/package.ps1` copies it
+  and a `SeedLab-64K.cmd` launcher into the portable release.
 
 ### Video and live preview frontends
 

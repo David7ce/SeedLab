@@ -88,8 +88,12 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       **39,936 / 65,536 bytes** (26,683 SPIR-V empaquetado + 13,253 runtime/PE), ventana 960×540 animada (isla
       volcánica fBm, agua, nubes, lava y 3 anillos orbitando); `intro64k-size` CTest; 24/24 en Windows
       (23/23 Linux), smoke visual OK.
-- [ ] Pulir 64K Intro dentro del presupuesto restante (25,600 bytes libres): más efectos/calidad, sonido opcional
-      si cabe y prueba en otra GPU.
+- [x] Pulir 64K Intro (D37): agua con reflejos de terreno/espuma, nubes por capas, lava más contenida, pluma
+      volcánica volumétrica, halo neón y audio procedural (winmm dinámico, bucle estéreo 8 s 120 BPM Am-F-C-G
+      sintetizado en 32 ms, sin fichero); `[noinline]` reduce el shader a 65,144 crudo / 20,696 empaquetado y el
+      binario a **36,352 / 65,536 bytes** (55.5%; 29,184 libres; -9.0% vs D36); 24/24 Windows (23/23 Linux), render
+      2.70 ms submit→idle sin vsync, smoke visual a 3 s/10 s y audio 12 s OK.
+- [ ] Probar 64K Intro en otra GPU/vendor (AMD/Intel) y añadir smoke automatizado si el CI tiene Vulkan/audio.
 
 ### P2 — Física e interacción
 - [ ] Flujo de lava/canales simples; erupción con partículas/ceniza.

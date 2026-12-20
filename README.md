@@ -35,10 +35,11 @@ measurable foundation, not an editor, game engine or content generator:
   every shader operation.
 - Clip export with `seedlab video` (deterministic frame sequence piped to `ffmpeg` → H.264 MP4) and a live,
   animated `preview` window (SDL3 + Vulkan swapchain).
-- A standalone **64K Intro** target `seedlab64k.exe` (Windows x64 MSVC only, **39,936 / 65,536 bytes**): fixed
-  960×540 animated volcanic-island scene with fBm terrain, shadows, water, clouds, lava crater and three neon
-  orbiting rings, using a compact embedded deflate-compressed Slang shader and a CRT-free dynamic-Vulkan runtime
-  ([`intro64k/README.md`](intro64k/README.md), D36).
+- A standalone **64K Intro** target `seedlab64k.exe` (Windows x64 MSVC only, **36,352 / 65,536 bytes**): fixed
+  960x540 animated volcanic-island scene with fBm terrain/shadows, water with terrain reflections and foam,
+  layered clouds, lava crater and veins, a volumetric ash plume and three glowing neon orbiting rings, plus a
+  procedurally synthesized 8 s stereo audio loop; compact embedded deflate-compressed Slang shader and a CRT-free
+  dynamic-Vulkan/WinMM runtime ([`intro64k/README.md`](intro64k/README.md), D36/D37).
 - A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
   plus optional offline LLM authoring adapters, D28/D31), `video`, `preview`, plus CTest unit tests,
   including CPU-vs-GPU checks and an objective AA-quality check.
@@ -95,7 +96,7 @@ pwsh scripts/bootstrap.ps1 -Force # re-download the requested tools
 pwsh build.ps1                    # configure + build + CTest (Windows also builds seedlab64k.exe)
 pwsh build.ps1 -Run               # ... and render seeds/landscape.seed.json to landscape.png
 pwsh build.ps1 -Clean             # remove build/ first
-build\seedlab64k.exe              # standalone 64K Intro (fixed 960x540 window; Esc quits)
+build\seedlab64k.exe              # standalone 64K Intro (960x540 + synthesized audio; Esc quits)
 ```
 
 `build.ps1` also builds `seedlab64k.exe` on Windows/MSVC and runs `intro64k-size` (≤ 65,536 bytes). On Linux the
@@ -359,10 +360,12 @@ Cached terrain fast path (v13, D34; A/B alternating 3 runs on RTX 2060 SUPER, 12
 9.77 ms (-72.5%) and 4.710 → 1.147 J/frame (-75.6%). Cache build adds ~24 ms once per seed and 4 MiB VRAM; visual
 fidelity vs analytic v12 is MAE 2.10/255 (PSNR 33.33 dB) for archipelago and 1.01/255 (34.97 dB) for glacier.
 
-64K Intro (`seedlab64k.exe`, D36; Windows x64 MSVC): **39,936 / 65,536 bytes** (60.9% of budget, 25,600 bytes
-free) = 26,683 bytes packed SPIR-V + 13,253 bytes runtime/PE; raw SPIR-V 90,380 bytes (raw-deflate packed ratio
-29.5%); fixed 960×540 animated window; `intro64k-size` CTest enforces the budget. CTest count: 24 on Windows
-(including `intro64k-size`), 23 on Linux CI (target omitted).
+64K Intro (`seedlab64k.exe`, D36/D37; Windows x64 MSVC): **36,352 / 65,536 bytes** (55.5% of budget, 29,184 bytes
+free) = 20,696 bytes packed SPIR-V + 15,656 bytes runtime/PE/audio; raw SPIR-V 65,144 bytes (raw-deflate packed
+ratio 31.8%; `[noinline]` shader helpers); fixed 960x540 animated window, 8 s synthesized stereo audio loop
+(120 BPM Am-F-C-G, 32 ms startup synthesis); temporary instrumentation measured 2.70 ms/frame submit-to-idle
+(uncapped, `IMMEDIATE` present) and verified `waveOutOpen=0` with playback advancing; `intro64k-size` CTest
+enforces the budget. CTest count: 24 on Windows (including `intro64k-size`), 23 on Linux CI (target omitted).
 
 Full methodology, profiling/energy tables, memory figures, backend agreement, experiment results and
 optimization log are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
@@ -404,7 +407,7 @@ docs/                           architecture, roadmap, decisions, benchmarks, se
 scripts/bootstrap.ps1           pinned tool download (Slang, optional Vulkan validation)
 scripts/package.ps1             portable Windows x64 release ZIP (seeds, docs, gallery, demo, 64K intro)
 scripts/pack-intro64k.py        packs intro64k.spv into intro64k/shader_data.inc (raw deflate)
-intro64k/                       standalone 64K Intro: CRT-free Win32+Vulkan runtime, check_size.cmake, README
+intro64k/                       standalone 64K Intro: CRT-free Win32+Vulkan+WinMM runtime, check_size.cmake, README
 shaders/intro64k.slang          compact standalone 64K Intro compute shader (no common.slang import)
 build.ps1                       configure, build, test helper for Windows
 experiments/run/                generated example experiment (ignored by git)
@@ -450,9 +453,11 @@ experiments/run/                generated example experiment (ignored by git)
   falls back to analytic fBm outside the grid, excludes erosion delta from the cache (still added per sample),
   keeps geometry analytic, and costs 4 MiB VRAM while active. Legacy v1-v12 seeds render analytically and remain
   bit-identical.
-- 64K Intro (`seedlab64k.exe`, D36) is Windows x64 MSVC-only, fixed 960×540 single scene, no audio/text/logo, no
-  CPU fallback or resize handling; its embedded `intro64k/shader_data.inc` must be regenerated manually (Python +
-  slangc) after editing `shaders/intro64k.slang`. 25,600 bytes of the 64 KiB budget remain free.
+- 64K Intro (`seedlab64k.exe`, D36/D37) is Windows x64 MSVC-only, fixed 960x540 single scene, no text/logo, no
+  CPU fallback or resize handling; its 8 s synthesized audio loop plays at fixed level through dynamic `winmm.dll`
+  (no mute, volume or device selection; missing audio never blocks rendering); its embedded
+  `intro64k/shader_data.inc` is regenerated manually via `scripts/pack-intro64k.py` after editing
+  `shaders/intro64k.slang`. 29,184 bytes of the 64 KiB budget remain free.
 - Contact sheets (`generate --sheet`) use fixed 320x180 tiles with 2 AA samples from the seed, 20 px label bars and
   the uncompressed PNG writer (~1 MiB for six tiles); columns, simulation time and backend are configurable.
   Preview gallery selection is session-local and does not persist edits or selection.

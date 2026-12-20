@@ -978,6 +978,53 @@ This requires a separate, tiny, self-contained Windows intro binary rather than 
 no CPU fallback, Windows x64 MSVC-only, no resize handling; 25.6 KiB budget remains for future effects/music or
 shader/runtime polish. The embedded header must be regenerated manually after shader edits (documented).
 
+### D37. 64K Intro polish: reflective water, eruption plume, neon halo, procedural audio (2026-12-20)
+
+**Context.** D36 left 25,600 bytes free in `seedlab64k.exe` and documented limits (water reflected only sky, flat
+clouds, no audio, most bytes in inlined SPIR-V). Next roadmap step: polish the 64K Intro inside the budget
+(effects/quality, optional audio, another GPU).
+
+**Decision.** Keep the standalone Windows x64 MSVC target and change only `shaders/intro64k.slang` and
+`intro64k/main.cpp` (plus regenerated `intro64k/shader_data.inc`):
+- Shader: three-scale wave normals with terrain-reflected water rays (settled into background/fog), Schlick
+  Fresnel, sun sparkle and shoreline foam; warped fBm3 cloud layer with directional light and warm sun glow;
+  richer terrain albedo (grass/rock/volcanic/snow/beach) and darker volcanic cone with tighter crater pool and
+  glowing slope veins; analytical volumetric eruption plume (cylinder slab intersection, 16 samples with fixed
+  jitter, two-scale noise billows, lava underglow and embers, depth tested against `dist`); three slightly larger
+  orbiting neon tori with additive halo (halo no longer replaces the background; fixes dark outline seen in
+  development) and closer colors; ACES, vignette and 1/255 output dither. `marchTerrain` initializes `tHit`.
+- `[noinline]` on heavy shader helpers (`terrainHeight`, `terrainNormal`, `skyColor`, `shadowAt`, `shadeTerrain`,
+  `waterHeight`, `reflectTerrain`, `shadeWater`, `ringsSdf`, `eruptionPlume`): Slang `-O2` had ballooned raw
+  SPIR-V to ~142 KB when inlined; noinline brings it to 65,144 bytes with no visible change at 960x540.
+- Runtime: dynamic `winmm.dll` audio (`waveOutOpen`, `waveOutPrepareHeader`, `waveOutWrite`; if unavailable or
+  `waveOutOpen` fails the intro stays silent and keeps rendering). Startup synthesizes an 8 s stereo 44.1 kHz
+  16-bit PCM loop (~1.4 MiB BSS, no CRT math: own polynomial oscillator): 120 BPM Am-F-C-G pad, bass pulse,
+  arp pluck, kick/snare/hat, ping-pong echo and short edge fades; two 4 s buffers are queued and re-submitted from
+  `pumpAudio()` in the frame loop. `g_spirv` scratch buffer raised to 262,144 bytes (raw shader 65,144 bytes).
+- CTest `intro64k-size` remains the only new Windows-only test (<= 65,536 bytes); no main-engine seed/shader/
+  hash/test changes.
+
+**Measured/verified (2026-12-20, RTX 2060 SUPER, Windows x64 MSVC 19.52).**
+- `seedlab64k.exe` is **36,352 bytes** (55.5% of the 64 KiB budget; **29,184 bytes free**) = 20,696 bytes packed
+  SPIR-V + 15,656 bytes runtime/PE (including audio synth); raw SPIR-V 65,144 bytes (raw-deflate ratio 31.8%).
+  That is 3,584 bytes smaller than D36 (39,936) despite the added effects and audio; no external packer.
+- `pwsh build.ps1`: **24/24 CTest on Windows** (23/23 on Linux CI, Windows-only target/test omitted); main
+  engine hashes/parity tests untouched.
+- Visual smoke via `PrintWindow` at ~3 s and ~10 s: window `SeedLab 64K` stays running; frames differ (camera
+  orbits, water/foam, moving neon rings, rotating plume/clouds); lava crater and ash column visible.
+- Audio verified with temporary dev instrumentation (removed from final binary): `waveOutOpen=0`, synthesis
+  32 ms, PCM peak 32,768 with non-zero samples, `waveOutGetPosition` 146,321 samples after 200 loop iterations;
+  a 12 s run (past the 8 s loop) stays alive and keeps rendering.
+- Render cost: temporary instrumentation + `VK_PRESENT_MODE_IMMEDIATE_KHR` measured 2,698 us/frame average
+  (300 frames, submit-to-idle, 960x540, RTX 2060 SUPER); the shipped FIFO build is vsync-paced (~60 Hz).
+- Not done: second GPU vendor/device validation (only the RTX 2060 SUPER was available); CI does not launch the
+  GUI/audio runtime, only `intro64k-size`.
+
+**Consequences.** The intro gets substantially better water, clouds, lava, volumetric smoke, glowing rings and
+procedural music while shrinking ~9% on disk and leaving 29,184 bytes for future work. Limits remain: fixed
+960x540 single scene, Windows x64 MSVC-only, no text/logo/CPU fallback/resize handling, fixed audio level with no
+mute/volume/device selection, and the embedded shader header must still be regenerated manually after edits.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

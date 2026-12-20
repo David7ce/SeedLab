@@ -610,6 +610,26 @@ Owner selected the **64K Intro** demoscene ceiling (over PC Demo). New Windows x
 - Limits: Windows x64 MSVC-only, fixed 960×540 single scene, no audio/text/logo/resize/CPU fallback; 25.6 KiB budget
   remains for follow-up polish.
 
+### 64K Intro polish (D37, 2026-12-20)
+
+Reflective water, richer clouds/lava, volumetric eruption plume, neon halo and procedural audio; still standalone
+and within budget:
+
+| Component | Bytes | Notes |
+| --- | ---: | --- |
+| Embedded raw-deflate SPIR-V (`shader_data.inc` array in PE) | 20,696 | raw SPIR-V 65,144 bytes, packed ratio 31.8% (`[noinline]` helpers) |
+| Runtime code + PE headers/imports + audio synth | 15,656 | CRT-free Win32/Vulkan runtime + dynamic winmm synth loop |
+| **Total `seedlab64k.exe` on disk** | **36,352** | **55.5% of 65,536-byte budget; 29,184 bytes free** |
+
+- Visual smoke (RTX 2060 SUPER): captures at ~3 s and ~10 s differ (camera orbit, moving rings/water/plume);
+  terrain reflections/foam, layered clouds, dark volcanic cone with lava veins, volumetric ash plume and glowing
+  rings visible. Temporary instrumentation: submit-to-idle avg **2.70 ms/frame** (300 frames, 960x540,
+  `IMMEDIATE` present, uncapped); shipped FIFO build is vsync-paced.
+- Audio (temporary dev instrumentation, removed from final binary): `waveOutOpen=0`, synth 32 ms, PCM peak
+  32,768 with non-zero samples, `waveOutGetPosition` 146,321 samples after 200 calls; 12 s run past the 8 s loop
+  stays alive. Synthesized 120 BPM Am-F-C-G stereo loop (pad, bass, arp, drums, echo), no audio file asset.
+- `pwsh build.ps1`: 24/24 Windows CTest (23/23 Linux CI). Not done: second GPU vendor/device validation.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -627,6 +647,7 @@ Owner selected the **64K Intro** demoscene ceiling (over PC Demo). New Windows x
 | v13 cached-terrain fast path (D34): `execution.terrain_cache` + binding 7 height grid + fifth shader variant | A/B alternating 3 runs: archipelago 35.95→9.99 ms / 5.126→1.182 J/frame, glacier 35.52→9.77 ms / 4.710→1.147 J/frame; cache build ~24 ms once; visual MAE 1.0–2.1/255; parity MAE 0.0306–0.0334/255; 23/23 CTest | -72% wall, -76% energy on cached v13 seeds; v1-v12 seeds/hashes unchanged; 4 MiB cache buffer, ~1 unit grid fidelity trade-off |
 | Perceptual/structural metrics (D35): SSIM 8×8 + central-gradient edge_mae in `compareImages`, experiment JSON/CLI and `aa-quality-check` | `aa-quality-check`: SSIM 0.9466→0.9960 and edge_mae 2.64→0.62/255 across samples 1→8 (monotonic); experiment 8 candidates at 1280×720 total wall 2.65–2.80 s → 3.23–3.43 s | CPU-only tooling cost ~70–80 ms per 1280×720 pair; raw metrics preserved in `experiment.json`; score/frontier unchanged; no GPU/render/energy change |
 | 64K Intro target `seedlab64k.exe` (D36): standalone shader/runtime, deflate-packed SPIR-V, `intro64k-size` CTest | **39,936 / 65,536 bytes** (26,683 packed SPIR-V + 13,253 runtime/PE); 960×540 window smoke + screenshot; 24/24 Windows CTest (23 Linux) | Owner chose **64K Intro** over PC Demo; no changes to main engine/seeds/hashes; 25,600 bytes budget free for future polish |
+| 64K Intro polish (D37): reflective water/foam, layered clouds, tighter lava, volumetric plume, neon halo, `[noinline]` shader helpers + synthesized 8 s audio loop | **36,352 / 65,536 bytes** (20,696 packed SPIR-V + 15,656 runtime/PE/audio; raw SPIR-V 65,144); 24/24 Windows CTest; submit-to-idle 2.70 ms/frame (uncapped, temporary instrumentation); audio open ok, synth 32 ms, position advancing; 12 s smoke alive | -3,584 bytes vs D36 (-9.0%) while adding effects and audio; 29,184 bytes free; no main-engine/hash changes; second GPU not verified |
 
 ## Known measurement limitations
 

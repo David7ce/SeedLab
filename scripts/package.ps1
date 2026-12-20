@@ -27,7 +27,7 @@ Quick start:
   seedlab.exe benchmark seeds\erosion.seed.json --warmup 10 --frames 30
 
 64K Intro (standalone, <=64 KiB):
-  seedlab64k.exe        (960x540 animated volcanic island; Esc quits)
+  seedlab64k.exe        (960x540 animated volcanic island + synth audio; Esc quits)
 
 Preview keys: Space pause, mouse drag orbit, wheel zoom, [ ] speed, , . time step,
 E erosion on/off (v11 shallow seeds), Left/Right/Up/Down sun, +/- exposure,

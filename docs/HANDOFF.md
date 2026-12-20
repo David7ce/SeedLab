@@ -10,7 +10,17 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
-- **64K Intro (2026-12-20)**: decisión de dueño por **64K Intro** (no PC Demo). Nuevo target independiente
+- **64K Intro polish (2026-12-20, D37)**: `shaders/intro64k.slang` añade agua con reflejos de terreno/espuma,
+  nubes por capas, lava contenida, pluma volcánica volumétrica, halo neón aditivo y dither; `[noinline]` en
+  helpers pesados reduce SPIR-V crudo 142 KB→65,144 / empaquetado 20,696; `intro64k/main.cpp` añade audio
+  procedural con `winmm.dll` dinámico (bucle estéreo 8 s 44.1 kHz 16-bit 120 BPM Am-F-C-G: pad, bajo, arp,
+  bombo/caja/hat y eco; síntesis 32 ms al arrancar, dos buffers de 4 s reencolados; fallo de audio no fatal).
+  **Binario 36,352 / 65,536 bytes** (55.5%; 29,184 libres; -3,584 B / -9.0% vs D36): 20,696 SPIR-V empaquetado +
+  15,656 runtime/PE/audio; render 2.70 ms submit→idle (300 frames, 960×540, `IMMEDIATE` temporal, RTX 2060
+  SUPER); smoke visual 3 s/10 s con capturas distintas y audio verificado con instrumentación temporal
+  (`waveOutOpen=0`, posición 146,321 muestras; 12 s cruza el bucle); CTest 24/24 Windows (23/23 Linux); límites:
+  sin otra GPU/vendor, sin mute/volumen/selección de dispositivo, escena fija.
+- **64K Intro (2026-12-20, D36)**: decisión de dueño por **64K Intro** (no PC Demo). Nuevo target independiente
   `seedlab64k` (`intro64k/main.cpp`, `shaders/intro64k.slang`, `intro64k/shader_data.inc` generado por
   `scripts/pack-intro64k.py`), solo Windows x64 MSVC, sin CRT/SDL/seed, ventana Win32 960×540, Vulkan dinámico
   (`vulkan-1.dll`), UBO 16 B, shader compute compacto con deflate crudo embebido e inflate propio. Escena fija

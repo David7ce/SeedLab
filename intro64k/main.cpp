@@ -331,7 +331,197 @@ static VkPipeline g_pipeline;
 static VkPipelineLayout g_pipelineLayout;
 static VkDescriptorSet g_descriptorSet;
 static VkImageLayout g_targetLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-alignas(4) static unsigned char g_spirv[131072];
+alignas(4) static unsigned char g_spirv[262144];
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tiny procedurally synthesized loop (no CRT math): 120 BPM Am-F-C-G, stereo 44.1 kHz 16-bit, 8 s loop via winmm.
+// ---------------------------------------------------------------------------------------------------------------
+struct WaveFmt {
+    uint16_t tag;
+    uint16_t channels;
+    uint32_t rate;
+    uint32_t avgBytes;
+    uint16_t align;
+    uint16_t bits;
+    uint16_t cb;
+};
+
+struct WaveHdr {
+    char* data;
+    uint32_t length;
+    uint32_t recorded;
+    uint64_t user;
+    uint32_t flags;
+    uint32_t loops;
+    WaveHdr* next;
+    uint64_t reserved;
+};
+
+typedef uint32_t(WINAPI* PWOOpen)(void**, uint32_t, const WaveFmt*, uint64_t, uint64_t, uint32_t);
+typedef uint32_t(WINAPI* PWOHeader)(void*, WaveHdr*, uint32_t);
+
+static const uint32_t kAudioRate = 44100;
+static const uint32_t kAudioFrames = kAudioRate * 8;
+static void* g_wo;
+static PWOHeader g_woPrepare;
+static PWOHeader g_woWrite;
+static alignas(16) short g_pcm[kAudioFrames * 2];
+static alignas(16) WaveHdr g_hdrs[2];
+
+static float osc(float p) {
+    p -= static_cast<float>(static_cast<int>(p));
+    float x = p * 6.2831853f;
+    if (x > 3.14159265f)
+        x -= 6.2831853f;
+    float x2 = x * x;
+    return x * (1.0f - x2 * (0.16666667f - x2 * (0.008333333f - x2 * 0.000198413f)));
+}
+
+static short toPcm(float v) {
+    v = v * 0.9f;
+    if (v > 0.98f)
+        v = 0.98f;
+    if (v < -0.98f)
+        v = -0.98f;
+    return static_cast<short>(v * 32767.0f);
+}
+
+static void synthAudio() {
+    static const float notes[4][4] = {{110.0f, 220.0f, 261.6256f, 329.6276f},
+                                      {87.3071f, 174.6141f, 220.0f, 261.6256f},
+                                      {130.8128f, 261.6256f, 329.6276f, 391.9954f},
+                                      {97.9989f, 195.9977f, 246.9417f, 293.6648f}};
+    static const float arpIdx[8] = {1.0f, 2.0f, 3.0f, 2.0f, 1.0f, 2.0f, 3.0f, 2.0f};
+    static const float bassMul[8] = {1.0f, 1.0f, 2.0f, 1.0f, 1.5f, 1.0f, 2.0f, 1.5f};
+    uint32_t rng = 0x1234567u;
+    float hpPrev = 0.0f;
+    for (uint32_t i = 0; i < kAudioFrames; ++i) {
+        const float t = static_cast<float>(i) * (1.0f / 44100.0f);
+        const float beat = t * 2.0f;
+        int bar = static_cast<int>(beat * 0.25f);
+        if (bar > 3)
+            bar = 3;
+        const float barFrac = beat * 0.25f - static_cast<float>(bar);
+        const float beatFrac = beat - static_cast<float>(static_cast<int>(beat));
+        const float eighth = beat * 2.0f;
+        const int eidx = static_cast<int>(eighth) & 7;
+        const float efrac = eighth - static_cast<float>(static_cast<int>(eighth));
+        const float six = beat * 4.0f;
+        const int sidx = static_cast<int>(six) & 15;
+        const float sfrac = six - static_cast<float>(static_cast<int>(six));
+
+        float penv = barFrac / 0.12f;
+        if (penv > 1.0f)
+            penv = 1.0f;
+        const float rel = (1.0f - barFrac) / 0.16f;
+        if (rel < penv)
+            penv = rel;
+        float padL = 0.0f, padR = 0.0f;
+        for (int j = 0; j < 3; ++j) {
+            const float f = notes[bar][j + 1];
+            padL += osc(t * f * 1.0035f) + 0.28f * osc(t * f * 0.5f);
+            padR += osc(t * f * 0.9965f) + 0.28f * osc(t * f * 0.5f * 1.002f);
+        }
+        padL *= penv * 0.052f;
+        padR *= penv * 0.052f;
+
+        const float bf = notes[bar][0] * bassMul[eidx];
+        const float bph = t * bf;
+        const float braw = 2.0f * (bph - static_cast<float>(static_cast<int>(bph))) - 1.0f;
+        float benv = 1.0f - efrac;
+        benv *= benv;
+        const float bass = (osc(bph) * 0.65f + braw * 0.22f) * benv * 0.30f;
+
+        const float oct = (sidx & 8) ? 2.0f : 1.0f;
+        const float af = notes[bar][static_cast<int>(arpIdx[sidx & 7])] * oct;
+        float aenv = 1.0f - sfrac;
+        aenv = aenv * aenv * (1.0f + 1.4f * aenv);
+        const float arp = (osc(t * af) + 0.28f * osc(t * af * 2.0f)) * aenv * 0.16f;
+        const float pan = (sidx & 1) ? 0.68f : 0.32f;
+
+        rng = rng * 1664525u + 1013904223u;
+        const float nz = static_cast<float>(rng >> 9) * (1.0f / 4194304.0f) - 1.0f;
+        const float bsec = beatFrac * 0.5f;
+        float kick = 0.0f;
+        if (bsec < 0.24f) {
+            float tau = bsec / 0.24f;
+            tau = 1.0f - tau;
+            kick = osc(150.0f * bsec - 225.0f * bsec * bsec) * (tau * tau) * 0.55f;
+        }
+        float snare = 0.0f;
+        if ((static_cast<int>(beat) & 1) && bsec < 0.22f) {
+            float tau = bsec / 0.22f;
+            tau = 1.0f - tau;
+            snare = (nz * 0.30f + osc(bsec * 185.0f) * 0.12f) * (tau * tau);
+        }
+        const float hsec = efrac * 0.25f;
+        float hat = 0.0f;
+        if (hsec < 0.05f) {
+            float tau = 1.0f - hsec / 0.05f;
+            hat = (nz - hpPrev) * tau * tau * tau * 0.16f;
+        }
+        hpPrev = nz;
+
+        float l = padL + bass + arp * pan + kick + snare * 0.9f + hat;
+        float r = padR + bass + arp * (1.0f - pan) + kick + snare * 0.9f + hat * 0.8f;
+        g_pcm[i * 2] = toPcm(l);
+        g_pcm[i * 2 + 1] = toPcm(r);
+    }
+    // Ping-pong echo (~1/4 s) in place, then short edge fades for a clean loop.
+    const uint32_t delay = 8269;
+    for (uint32_t i = delay; i < kAudioFrames; ++i) {
+        for (int c = 0; c < 2; ++c) {
+            int v = g_pcm[i * 2 + c] + static_cast<int>(g_pcm[(i - delay) * 2 + (1 - c)]) * 32 / 100;
+            if (v > 32767)
+                v = 32767;
+            if (v < -32768)
+                v = -32768;
+            g_pcm[i * 2 + c] = static_cast<short>(v);
+        }
+    }
+    for (uint32_t i = 0; i < 441; ++i) {
+        const float g = static_cast<float>(i) / 441.0f;
+        g_pcm[i * 2] = static_cast<short>(static_cast<float>(g_pcm[i * 2]) * g);
+        g_pcm[i * 2 + 1] = static_cast<short>(static_cast<float>(g_pcm[i * 2 + 1]) * g);
+    }
+    for (uint32_t i = 0; i < 2205; ++i) {
+        const uint32_t k = kAudioFrames - 1 - i;
+        const float g = static_cast<float>(i) / 2205.0f;
+        g_pcm[k * 2] = static_cast<short>(static_cast<float>(g_pcm[k * 2]) * g);
+        g_pcm[k * 2 + 1] = static_cast<short>(static_cast<float>(g_pcm[k * 2 + 1]) * g);
+    }
+}
+
+static bool initAudio() {
+    HMODULE winmm = LoadLibraryA("winmm.dll");
+    if (!winmm)
+        return false;
+    const auto open = reinterpret_cast<PWOOpen>(GetProcAddress(winmm, "waveOutOpen"));
+    g_woPrepare = reinterpret_cast<PWOHeader>(GetProcAddress(winmm, "waveOutPrepareHeader"));
+    g_woWrite = reinterpret_cast<PWOHeader>(GetProcAddress(winmm, "waveOutWrite"));
+    if (!open || !g_woPrepare || !g_woWrite)
+        return false;
+    WaveFmt fmt{1, 2, kAudioRate, kAudioRate * 4, 4, 16, 0};
+    if (open(&g_wo, 0xffffffffu, &fmt, 0, 0, 0) != 0)
+        return false;
+    synthAudio();
+    const uint32_t halfBytes = (kAudioFrames / 2) * 4;
+    for (int i = 0; i < 2; ++i) {
+        g_hdrs[i].data = reinterpret_cast<char*>(g_pcm) + i * halfBytes;
+        g_hdrs[i].length = halfBytes;
+        g_woPrepare(g_wo, &g_hdrs[i], sizeof(WaveHdr));
+        g_woWrite(g_wo, &g_hdrs[i], sizeof(WaveHdr));
+    }
+    return true;
+}
+
+static void pumpAudio() {
+    if (!g_wo)
+        return;
+    for (int i = 0; i < 2; ++i)
+        if (g_hdrs[i].flags & 1u)
+            g_woWrite(g_wo, &g_hdrs[i], sizeof(WaveHdr));
+}
 
 static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DESTROY) {
@@ -780,6 +970,7 @@ static int runIntro() {
     UpdateWindow(g_hwnd);
     if (!initVulkan())
         return 2;
+    initAudio();
 
     LARGE_INTEGER freq{};
     LARGE_INTEGER start{};
@@ -798,6 +989,7 @@ static int runIntro() {
         QueryPerformanceCounter(&now);
         const float time = static_cast<float>(static_cast<double>(now.QuadPart - start.QuadPart) /
                                               static_cast<double>(freq.QuadPart));
+        pumpAudio();
         if (!renderFrame(time))
             return 3;
         Sleep(1);
