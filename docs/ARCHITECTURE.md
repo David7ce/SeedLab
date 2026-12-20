@@ -303,9 +303,10 @@ Operations implemented identically in `src/synthesis/landscape.cpp` and `shaders
 The project intentionally uses a single full-screen ray-marched heightfield with no geometry pipeline, no textures
 and no external assets. This gives a small, inspectable, deterministic testbed for seeds, benchmarks and
 experiments. Spatial AA smooths edges and shorelines but costs nearly linearly in sample count (~4× at 4 samples).
-Within one sample the march can still miss thin crests at grazing angles; temporal accumulation and perceptual
-AA quality metrics are future work. Pixel-error AA quality is measured by `aa-quality-check` (96×54 CPU, 1/2/4/8
-samples vs 16-sample reference: MAE 3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/38.11/42.96 dB).
+Within one sample the march can still miss thin crests at grazing angles; temporal accumulation (TAA) is future
+work. AA quality is measured by `aa-quality-check` (96×54 CPU, 1/2/4/8 samples vs 16-sample reference): MAE
+3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/38.11/42.96 dB, SSIM 0.9466/0.9682/0.9884/0.9960 and edge_mae
+2.64/1.88/1.12/0.62 /255 (D35).
 
 ## Runtime and backends
 
@@ -384,7 +385,10 @@ as unmeasured.
 ## Optimization layer
 
 - `optimization::compareImages(reference, candidate)` computes normalized mean absolute error over RGB samples
-  (alpha excluded), RMSE, PSNR (infinite when identical), byte-identical flag and candidate image SHA-256.
+  (alpha excluded), RMSE, PSNR (infinite when identical), byte-identical flag and candidate image SHA-256, plus
+  D35 perceptual/structural metrics: mean SSIM over RGB channels (8x8 windows, stride 4, C1=0.0001, C2=0.0009)
+  and `edgeMeanAbsError` (mean absolute central-gradient magnitude difference per RGB channel). Metrics are CPU
+  only (~70-80 ms per 1280x720 pair).
 - `optimization::runBenchmark` warms up, collects wall/GPU samples, fits mean/median/p95/min/max, reads back two
   images for hash/determinism, and estimates throughput and memory.
 - `synthesis::generateCandidates(base, count, experimentSeed)` uses PCG32 deterministic sampling over a small grid
@@ -424,8 +428,8 @@ as unmeasured.
 | --- | --- | --- |
 | `core-tests` | `tests/core_tests.cpp` | SHA-256 vectors, PCG RNG determinism/ranges, JSON parsing/serialization/errors, PNG writer header |
 | `seed-tests` | `tests/seed_tests.cpp` | sample seed load, canonical/pretty round-trip and id stability, parameter mutation changes id, v1 legacy load/single-sample/canonical compatibility, v2 legacy without v3 fields, v3 coast seed round-trip/ranges (clouds, animation, ecosystem), v4 swell seed round-trip/ranges (spectral water), v5 shallow seed legacy id stability, v6 currents seed round-trip/ranges (fields/objects validation), v7 optics seed round-trip/ranges (optics validation, v6 rejects optics), v8 world seed round-trip/ranges (op fields/ranges, kind validation, v7 rejects world), v9 geometry seed round-trip/ranges (shape fields/ranges, combine/kind validation, v8 rejects geometry), v10 volcano seed round-trip/ranges (cave/forest/lava/eruption validation, v9 rejects v10 ops), invalid seeds rejected with field errors |
-| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing (incl. optics/world/geometry fields), CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, v5 equivalence to water-only solver), v6 unified-field invariants (gravity fall/impact/splash one-step stop, zero-gravity rest, Lorentz charged vs neutral, wind waves with mass conservation, flat still equilibrium), v7 optics invariants (disabled equals v6 bit-identically; enabled changes image; absorption/IOR/Fresnel affect result; deterministic), v8 world invariants (valley/river carve, volcano cone/crater, far terrain unchanged, material/cloud/overlay effects, rain shallow mass source, determinism), v9 geometry invariants (all 13 shape kinds render differently from bare + deterministic, CSG subtract changes box render, bounds/uniforms), v10 slice-3 invariants (cave removes terrain at location, forest/lava/eruption each change image, deterministic), CPU render time evolution, resolution/sample rules, backend parsing |
-| `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
+| `synthesis-tests` | `tests/synthesis_tests.cpp` | noise range/determinism, terrain height bounds/determinism, normal unit length, scene compilation basis/sun, uniform packing (incl. optics/world/geometry fields), CPU render determinism across runs and thread counts, spatial-AA sample override determinism/difference, coast dynamics (clouds/time/auto ecosystem), spectral water invariants (bounded height, deterministic, time evolution, amplitude 0 => flat equilibrium, wave table/uniform fields), shallow-water invariants (initial bound/zero velocity, flat equilibrium over 60 steps, mass conservation periodic/closed, bounded finite energy, closed outside-domain flat, v5 equivalence to water-only solver), v6 unified-field invariants (gravity fall/impact/splash one-step stop, zero-gravity rest, Lorentz charged vs neutral, wind waves with mass conservation, flat still equilibrium), v7 optics invariants (disabled equals v6 bit-identically; enabled changes image; absorption/IOR/Fresnel affect result; deterministic), v8 world invariants (valley/river carve, volcano cone/crater, far terrain unchanged, material/cloud/overlay effects, rain shallow mass source, determinism), v9 geometry invariants (all 13 shape kinds render differently from bare + deterministic, CSG subtract changes box render, bounds/uniforms), v10 slice-3 invariants (cave removes terrain at location, forest/lava/eruption each change image, deterministic), v13 height cache invariants (1024 grid size/domain/bilinear node equality/outside bounds/uniform fields/legacy null cache), CPU render time evolution, resolution/sample rules, backend parsing |
+| `optimization-tests` | `tests/optimization_tests.cpp` | identical/changed image metrics and hashes, SSIM/edge_mae determinism and ordering (identical/tint/shifted edge), dimension mismatch error, Pareto dominance, deterministic unique candidate generation and validation |
 | `backend-cpu-gpu-match` | `tests/backend_check.cpp` | lake v2 seed at 128×72: renders with both backends, compares MAE/RMSE/PSNR, checks GPU determinism; returns 77 (skip) if no Vulkan GPU |
 | `backend-cpu-gpu-coast` | `tests/backend_check.cpp` | same check on the coast v3 seed (clouds, flat water, auto ecosystem) |
 | `backend-cpu-gpu-swell` | `tests/backend_check.cpp` | same check on the swell v4 seed (spectral ocean waves + clouds + auto ecosystem) |
@@ -438,7 +442,7 @@ as unmeasured.
 | `backend-cpu-gpu-canyon` | `tests/backend_check.cpp` | same check on canyon v12 at t = 3 s (sunset canyon, tributary, rim forest; MAE ~0.034/255, PSNR ~62.9 dB) |
 | `backend-cpu-gpu-archipelago-cached` | `tests/backend_check.cpp` | same check on archipelago_cached v13 at t = 3 s (cached terrain fast path, no geometry; MAE 0.0334/255, PSNR 62.89 dB) |
 | `backend-cpu-gpu-glacier-cached` | `tests/backend_check.cpp` | same check on glacier_cached v13 at t = 3 s (cached terrain + geometry icebergs; MAE 0.0306/255, PSNR 63.27 dB) |
-| `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
+| `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonic MAE/SSIM/edge_mae, prints RMSE/PSNR/SSIM/edge_mae |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
 
 ### Video and live preview frontends

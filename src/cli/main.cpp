@@ -587,14 +587,15 @@ int cmdExperiment(int argc, char** argv, const char* argv0) {
         std::cout << ", gpu " << formatMetric(r.baseGpuMs.mean) << " ms";
     std::cout << ", image " << r.baseImageHash.substr(0, 16) << "...\n\n";
 
-    std::printf("  %-14s %-42s %10s %10s %10s %9s %10s %6s %5s\n", "label", "mutation", "wall_ms", "gpu_ms",
-                "mae", "psnr_db", "score", "pareto", "det");
+    std::printf("  %-14s %-42s %10s %10s %10s %9s %7s %9s %10s %6s %5s\n", "label", "mutation", "wall_ms", "gpu_ms",
+                "mae", "psnr_db", "ssim", "edge_mae", "score", "pareto", "det");
     for (const auto& c : r.candidates) {
         const std::string wall = formatMetric(c.wallMs.mean);
         const std::string gpu = c.gpuTimingValid ? formatMetric(c.gpuMs.mean) : "-";
         const std::string psnr = formatMetric(c.metrics.psnrDb, 2);
-        std::printf("  %-14s %-42s %10s %10s %10s %9s %10s %6s %5s\n", c.label.c_str(), c.mutation.c_str(),
+        std::printf("  %-14s %-42s %10s %10s %10s %9s %7s %9s %10s %6s %5s\n", c.label.c_str(), c.mutation.c_str(),
                     wall.c_str(), gpu.c_str(), formatMetric(c.metrics.meanAbsError, 5).c_str(), psnr.c_str(),
+                    formatMetric(c.metrics.ssim, 4).c_str(), formatMetric(c.metrics.edgeMeanAbsError, 5).c_str(),
                     formatMetric(c.score).c_str(), c.pareto ? "yes" : "no", c.deterministic ? "yes" : "NO");
     }
 

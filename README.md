@@ -38,8 +38,9 @@ measurable foundation, not an editor, game engine or content generator:
 - A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
   plus optional offline LLM authoring adapters, D28/D31), `video`, `preview`, plus CTest unit tests,
   including CPU-vs-GPU checks and an objective AA-quality check.
-- Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, and a
-  deterministic experiment runner with Pareto frontier + best-candidate preservation.
+- Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, image
+  metrics (MAE/RMSE/PSNR plus SSIM and edge error, D35), and a deterministic experiment runner with Pareto
+  frontier + best-candidate preservation.
 
 See [`docs/HANDOFF.md`](docs/HANDOFF.md) (handoff for Claude Code / future agents),
 [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
@@ -315,8 +316,11 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   `initial_amplitude = 0` are flat-equilibrium invariants. v1-v12 seeds load unchanged and keep their canonical
   bytes/ids and pixels; cached v13 parity checks measured MAE 0.0334/255 (PSNR 62.89 dB) on
   `archipelago_cached` and 0.0306/255 (63.27 dB) on `glacier_cached`.
-- AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
-  PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
+- AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255,
+  PSNR 30.85 / 33.80 / 38.11 / 42.96 dB, **SSIM 0.9466 / 0.9682 / 0.9884 / 0.9960** and **edge_mae
+  2.64 / 1.88 / 1.12 / 0.62 per 255** for samples 1 / 2 / 4 / 8 (`aa-quality-check` test; D35).
+- Perceptual/structural image metrics (`ssim`, `edge_mae`) are included in `experiment.json` and CLI tables next to
+  MAE/RMSE/PSNR; CPU cost ~70–80 ms per 1280×720 image pair (tooling only, no render change).
 
 ## Measured performance (RTX 2060 SUPER)
 

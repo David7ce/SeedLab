@@ -59,6 +59,12 @@ For images `R`, `C` of identical dimensions, over RGB samples only (alpha exclud
   8-bit units). This is the value stored in `metrics.mean_abs_error`.
 - **RMSE** = `sqrt((1 / (3·W·H)) · Σ ((R_i − C_i)/255)²)`.
 - **PSNR** = `20·log10(1 / RMSE)` dB; stored as `null` in JSON (and printed as `inf`) when RMSE is 0.
+- **SSIM** (`ssim`, D35): mean structural similarity over RGB channels with 8×8 windows stride 4 (one full-image
+  window when width/height ≤ 8), L=1, K1=0.01 (C1=0.0001), K2=0.03 (C2=0.0009), population variance/covariance;
+  1 for identical images. Printed in the experiment table and stored per candidate.
+- **edge_mae** (`edgeMeanAbsError`, D35): normalized mean absolute error of central-difference gradient magnitudes
+  `sqrt(gx²+gy²)` per RGB channel, averaged over W×H×3; 0 for identical images; captures silhouette/edge loss that
+  MAE hides.
 - **identical** = byte equality of the RGBA buffers.
 - **image_hash** = lowercase SHA-256 of RGBA bytes. (The hash in JSON is the candidate's hash; the baseline hash
   is recorded in the baseline section.)
@@ -67,8 +73,9 @@ Dimension mismatches are rejected with an error (`compareImages` throws); in nor
 resolved base resolution.
 
 Other objectives tracked now: wall time, GPU pass time (when available), host framebuffer bytes, GPU target
-allocation estimate, process VRAM (`VK_EXT_memory_budget`), determinism, seed/output hashes. Energy is explicitly
-unavailable. Seed size, code size, portability and richer fidelity metrics are not yet measured (roadmap).
+allocation estimate, process VRAM (`VK_EXT_memory_budget`), determinism, seed/output hashes, plus MAE/RMSE/PSNR and
+perceptual SSIM/edge_mae (D35). Energy is explicitly unavailable in experiment records (benchmark measures it).
+Seed size, code size, portability and temporal stability metrics are not yet measured (roadmap).
 
 ## Score and selection
 
@@ -83,8 +90,11 @@ Lower is better; `wall_ms_mean` is the GPU or CPU backend's measured wall mean f
 difference costs a small penalty while a ~4–5/255 difference roughly doubles effective cost; it is a heuristic, not
 a universal utility. Ties break on lower wall mean.
 
-The raw metrics are never replaced by the score. Every candidate's wall/GPU stats, MAE/RMSE/PSNR, hashes and
-determinism are written to `experiment.json`, and the Pareto frontier is marked separately.
+The raw metrics are never replaced by the score. Every candidate's wall/GPU stats, MAE/RMSE/PSNR/SSIM/edge_mae,
+hashes and determinism are written to `experiment.json`, and the Pareto frontier is marked separately. The CLI
+table includes `ssim` and `edge_mae` columns after `psnr_db`; the score and Pareto frontier still use MAE/time for
+continuity (`ssim`/`edge_mae` are preserved for perceptual re-evaluation, e.g. cached terrain or future TAA/cloud
+experiments). Metrics are CPU-only and cost ~70–80 ms per 1280×720 image pair single-threaded (D35).
 
 ## Pareto frontier
 
@@ -110,7 +120,7 @@ not the baseline (the baseline has MAE = 0 by definition; include it mentally as
 | `candidate_XX.png` | candidate rendered image |
 | `best.seed.json` | seed of the lowest-score candidate |
 | `best.png` | image of the best candidate |
-| `experiment.json` | self-describing record: format `seedlab.experiment`, version 1, base seed id, experiment seed, backend, resolution, AA samples, warmup/frames, score formula, best index/label/filenames, baseline record (seed/image hashes, wall/gpu stats, device/api/driver), candidates array (label, mutation, seed id/file, image file/hash, deterministic, score, pareto, samples, metrics, wall/gpu stats) |
+| `experiment.json` | self-describing record: format `seedlab.experiment`, version 1, base seed id, experiment seed, backend, resolution, AA samples, warmup/frames, score formula, best index/label/filenames, baseline record (seed/image hashes, wall/gpu stats, device/api/driver), candidates array (label, mutation, seed id/file, image file/hash, deterministic, score, pareto, samples, metrics incl. `mean_abs_error`/`rmse`/`psnr_db`/`ssim`/`edge_mae`/`identical`, wall/gpu stats) |
 
 Write errors throw; partial output is possible only if the filesystem fails mid-run.
 

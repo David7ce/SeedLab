@@ -49,6 +49,8 @@ void testMetrics() {
     CHECK(identical.meanAbsError == 0.0);
     CHECK(identical.rmse == 0.0);
     CHECK(std::isinf(identical.psnrDb));
+    CHECK(identical.ssim == 1.0);
+    CHECK(identical.edgeMeanAbsError == 0.0);
     CHECK(identical.hash == optimization::imageHash(a));
 
     core::Image changed = a;
@@ -60,7 +62,33 @@ void testMetrics() {
     const double expectedRmse = std::sqrt((10.0 / 255.0) * (10.0 / 255.0) / 36.0);
     CHECK(std::fabs(diff.rmse - expectedRmse) < 1e-12);
     CHECK(std::fabs(diff.psnrDb - 20.0 * std::log10(1.0 / expectedRmse)) < 1e-6);
+    CHECK(diff.ssim < 1.0 && diff.ssim > 0.9);
+    CHECK(diff.edgeMeanAbsError > 0.0 && diff.edgeMeanAbsError < 1.0);
     CHECK(diff.hash != identical.hash);
+
+    // Structural/edge metrics are deterministic and capture a shifted sharp edge differently from a uniform tint.
+    core::Image edgeRef = solid(16, 16, 0, 0, 0);
+    for (std::uint32_t y = 0; y < 16; ++y)
+        for (std::uint32_t x = 8; x < 16; ++x)
+            for (int ch = 0; ch < 3; ++ch)
+                edgeRef.rgba[(static_cast<std::size_t>(y) * 16 + x) * 4 + static_cast<std::size_t>(ch)] = 255;
+    core::Image edgeShifted = edgeRef;
+    for (std::uint32_t y = 0; y < 16; ++y) {
+        edgeShifted.rgba[(static_cast<std::size_t>(y) * 16 + 7) * 4] = 255;
+        edgeShifted.rgba[(static_cast<std::size_t>(y) * 16 + 7) * 4 + 1] = 255;
+        edgeShifted.rgba[(static_cast<std::size_t>(y) * 16 + 7) * 4 + 2] = 255;
+    }
+    const auto edgeDiff = optimization::compareImages(edgeRef, edgeShifted);
+    CHECK(edgeDiff.ssim < 1.0);
+    CHECK(edgeDiff.edgeMeanAbsError > 0.0);
+    const auto edgeRepeat = optimization::compareImages(edgeRef, edgeShifted);
+    CHECK(edgeRepeat.ssim == edgeDiff.ssim);
+    CHECK(edgeRepeat.edgeMeanAbsError == edgeDiff.edgeMeanAbsError);
+    // A uniform tint keeps SSIM very high and edges unchanged; a shifted edge lowers SSIM and raises edge error.
+    const auto tint = optimization::compareImages(a, solid(4, 3, 102, 122, 142));
+    CHECK(tint.ssim > diff.ssim);
+    CHECK(tint.edgeMeanAbsError == 0.0);
+    CHECK(edgeDiff.edgeMeanAbsError > diff.edgeMeanAbsError);
 
     bool threw = false;
     try {

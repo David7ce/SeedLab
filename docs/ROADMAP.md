@@ -67,7 +67,10 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       glacier-cached (MAE ~0.03/255, PSNR ~63 dB; no se rebajan umbrales).
 - [x] Hashes legacy v1–v12 recheckeados tras cada slice (15 seeds existentes verificadas intactas tras v13);
       v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
-- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D34 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D35 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] Métricas perceptuales/estructurales (D35): `ssim` (ventanas 8×8, RGB) y `edge_mae` (gradiente central) en
+      `ImageMetrics`, `experiment.json` y columnas CLI; `aa-quality-check` verifica monotonía SSIM/edge con las
+      muestras (SSIM 0.9466→0.9960, edge 2.64→0.62 /255); ~70–80 ms CPU por par 1280×720; sin cambio de runtime.
 - [x] Política LLM D28: autoría offline (prompt→seed) separada de ejecución determinista; aprobados por ahora
       **DeepSeek V4.1 Flash 1214** y **Claude Sonnet 5.5**.
 
@@ -78,7 +81,7 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ## Siguiente (orden recomendado)
 
 ### P1 — Demoscene / energía
-- [ ] Nubes/atmósfera más ricas (volumen ligero / scattering), TAA y métricas perceptuales.
+- [ ] Nubes/atmósfera más ricas (volumen ligero / scattering) y TAA.
 - [ ] Decidir techo demoscene: **PC Demo** (recomendado) vs build 64K aparte; presupuesto de tamaño y compresión.
 
 ### P2 — Física e interacción

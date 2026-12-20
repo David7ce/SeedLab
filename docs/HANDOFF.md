@@ -10,6 +10,12 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Métricas perceptuales (2026-12-20)**: `ImageMetrics` añade `ssim` (SSIM media RGB, ventanas 8×8 stride 4,
+  C1/C2 0.0001/0.0009, 1 exacto en idénticas) y `edgeMeanAbsError` (error medio de magnitud de gradiente central
+  por canal RGB, 0 en idénticas). `experiment.json`/tabla CLI añaden `ssim` y `edge_mae`; `aa-quality-check` los
+  imprime y exige monotonía (SSIM 0.9466/0.9682/0.9884/0.9960, edge 2.63999/1.87700/1.12259/0.62382 /255 para
+  1/2/4/8 muestras); tests en `optimization-tests`; coste CPU ~70–80 ms por par 1280×720 (experimento de 8
+  candidatos +~0.5–0.7 s); score/frontera siguen con MAE/tiempo; 23/23 CTest; sin cambios de shader/runtime.
 - **Caché de terreno y motivos nuevos (2026-12-20)**: seed v13 añade `execution.terrain_cache` obligatorio
   (booleano; v1-v12 cargan sin campo/false y conservan bytes/ids/píxeles). `true` usa rejilla 1024² estática
   (terreno+world ops, sin delta de erosión) en binding 7, 4 MiB host-visible perezosa reutilizada por

@@ -232,7 +232,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
-| `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
+| `src/optimization/` | image metrics/hash (MAE/RMSE/PSNR + SSIM/edge_mae), `runBenchmark`, `runExperiment`, JSON records |
 | `src/cli/` | command parsing, reports, HUD + `sheet.hpp` contact-sheet composition, optional multi-seed `preview` loop |
 | `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `landscape_next.main.spv`, `landscape_fast.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
@@ -304,8 +304,8 @@ state to `floor(time/dt)` on every call (reference; slower).
 - Deterministic spatial anti-aliasing exists (R2 jitter + per-pixel hash rotation, 1..16 samples, 4 default in
   the lake seed, 2 in the coast seed; `--samples` override). No temporal AA/motion blur yet; grazing silhouettes
   within a single sample can still step at grazing angles. Error against a 16-sample CPU reference at 96×54 is
-  measured by `aa-quality-check` (MAE 3.10 → 2.31 → 1.34 → 0.72 /255 for 1/2/4/8 samples); AA costs ~linear in
-  samples.
+  measured by `aa-quality-check` (MAE 3.10 → 2.31 → 1.34 → 0.72 /255, SSIM 0.9466 → 0.9682 → 0.9884 → 0.9960,
+  edge_mae 2.64 → 1.88 → 1.12 → 0.62 /255 for 1/2/4/8 samples; D35); AA costs ~linear in samples.
 - Shallow-water model (v5/v6) is **linear** 2D shallow water on a staggered C-grid with fixed dt, periodic or closed
   walls, linear damping and deterministic initial sinusoidal modes; it conserves mass and hydrostatic equilibrium
   but has no nonlinear advection, wet/dry shoreline, breaking waves or bottom topography. v6 adds a stylized

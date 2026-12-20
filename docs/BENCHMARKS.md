@@ -139,15 +139,16 @@ sample count. Visual inspection shows smoother ridge/shore edges. Objective pixe
 `aa-quality-check` CTest entry (96×54 CPU renders vs a 16-sample reference; deterministic, monotonically
 decreasing):
 
-| Samples | MAE (/255) | RMSE (/255) | PSNR dB |
-| --- | --- | --- | --- |
-| 1 | 3.10282 | 7.30882 | 30.85 |
-| 2 | 2.30620 | 5.20533 | 33.80 |
-| 4 | 1.33648 | 3.16861 | 38.11 |
-| 8 | 0.72460 | 1.81421 | 42.96 |
+| Samples | MAE (/255) | RMSE (/255) | PSNR dB | SSIM | edge_mae (/255) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 3.10282 | 7.30882 | 30.85 | 0.9466 | 2.63999 |
+| 2 | 2.30620 | 5.20533 | 33.80 | 0.9682 | 1.87700 |
+| 4 | 1.33648 | 3.16861 | 38.11 | 0.9884 | 1.12259 |
+| 8 | 0.72460 | 1.81421 | 42.96 | 0.9960 | 0.62382 |
 
 The default sample seed uses `samples=4` for quality; `--samples 1`/candidate execution fields can trade quality
-for speed. The error metric is pixel error against a finite (16-sample) reference, not a perceptual metric.
+for speed. The reference is a finite 16-sample render; SSIM (8×8 windows, RGB mean) and edge_mae (central-gradient
+magnitude error) are also monotonic here (D35) and are recorded in `experiment.json` alongside MAE/RMSE/PSNR.
 
 ### GPU backend — 1920×1080, 4 AA samples (warmup 5, frames 30)
 
@@ -602,6 +603,7 @@ cache-true v13 counterpart.
 | New gallery motifs/seeds (D32): undersea cave, archipelago, glacier, canyon | 21/21 CTest; 4 new parity checks MAE 0.0305–0.0337/255, PSNR 62.86–63.29 dB; benchmarks 26.6–35.7 ms, 3.50–4.72 J/frame | Four dedicated strict v12 gallery seeds + generator motifs; no schema/shader change; legacy hashes intact |
 | Contact sheet `generate --sheet` + multi-seed preview selector (D33) | `generate --motif archipelago --seed 7 --variants 6 --sheet-columns 3 --time 3`: 968x364 PNG, 6 tiles, 688.5 ms GPU; CPU single canyon tile 223.0 ms; `hud-tests` sheet layout checks pass | Frontend-only (`src/cli/sheet.hpp`, preview gallery); no seed format/shader/runtime change; preview smoke loaded 3 explicit seeds and 15 from `seeds/` |
 | v13 cached-terrain fast path (D34): `execution.terrain_cache` + binding 7 height grid + fifth shader variant | A/B alternating 3 runs: archipelago 35.95→9.99 ms / 5.126→1.182 J/frame, glacier 35.52→9.77 ms / 4.710→1.147 J/frame; cache build ~24 ms once; visual MAE 1.0–2.1/255; parity MAE 0.0306–0.0334/255; 23/23 CTest | -72% wall, -76% energy on cached v13 seeds; v1-v12 seeds/hashes unchanged; 4 MiB cache buffer, ~1 unit grid fidelity trade-off |
+| Perceptual/structural metrics (D35): SSIM 8×8 + central-gradient edge_mae in `compareImages`, experiment JSON/CLI and `aa-quality-check` | `aa-quality-check`: SSIM 0.9466→0.9960 and edge_mae 2.64→0.62/255 across samples 1→8 (monotonic); experiment 8 candidates at 1280×720 total wall 2.65–2.80 s → 3.23–3.43 s | CPU-only tooling cost ~70–80 ms per 1280×720 pair; raw metrics preserved in `experiment.json`; score/frontier unchanged; no GPU/render/energy change |
 
 ## Known measurement limitations
 
@@ -615,12 +617,12 @@ cache-true v13 counterpart.
 - Small sample counts (3–60 frames) can be affected by GPU clocks, desktop activity and warm-up; p95 is reported to
   expose spread. CPU 720p measurements with 3 frames are expensive (~2.3 s/frame at 4 samples); use a lower
   resolution when iterating on CPU optimizations.
-- Anti-aliasing quality currently has only visual inspection; no objective metric against a high-sample reference
-  is recorded yet.
+- Anti-aliasing quality is recorded by `aa-quality-check` in MAE/RMSE/PSNR plus SSIM/edge_mae (D35) against a
+  high-sample reference; temporal stability is still not measured.
 - Cross-backend hashes differ because CPU uses scalar float operations and the GPU uses vendor math; agreement is
   measured by MAE/RMSE/PSNR rather than byte equality.
-- AA quality uses pixel error (MAE/RMSE/PSNR) against a finite 16-sample CPU reference at 96×54; it does not yet
-  measure perceptual/structural quality or temporal stability.
+- AA quality uses metrics against a finite 16-sample CPU reference at 96×54: SSIM is a single-scale 8×8 box
+  variant (not MS-SSIM), edge_mae is a central-gradient proxy, and temporal stability is not yet measured.
 - Video timings include external ffmpeg encoding, pipe I/O and readback; they are not comparable to the GPU-only
   benchmark loop. `coast.mp4`/`coast.png` are generated artifacts.
 - The coast scene is animated; all coast numbers above use static time `t=0` except the video run. Animated

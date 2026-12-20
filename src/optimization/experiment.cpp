@@ -236,6 +236,8 @@ std::string experimentJson(const ExperimentResult& result) {
         metrics.asObject()["mean_abs_error"] = Json(c.metrics.meanAbsError);
         metrics.asObject()["rmse"] = Json(c.metrics.rmse);
         metrics.asObject()["psnr_db"] = Json(c.metrics.psnrDb); // formats as null when infinite
+        metrics.asObject()["ssim"] = Json(c.metrics.ssim);
+        metrics.asObject()["edge_mae"] = Json(c.metrics.edgeMeanAbsError);
         metrics.asObject()["identical"] = Json(c.metrics.identical);
         co["metrics"] = std::move(metrics);
         co["wall_ms"] = statsJson(c.wallMs);

@@ -904,6 +904,43 @@ fallback outside the grid, geometry still ray-marched analytically, and the cach
 Next energy/quality work: richer clouds/atmosphere (volumetric/scattering), TAA/perceptual metrics, and the
 PC Demo vs 64K Intro scope decision.
 
+### D35. Perceptual/structural image metrics: SSIM and edge error (2026-12-20)
+
+**Context.** `compareImages` reported only pixel error (MAE, RMSE, PSNR); the roadmap's demoscene/quality track asks
+for perceptual/structural metrics beyond pixel error, useful for AA quality, cached terrain fidelity and future
+cloud/TAA comparisons.
+
+**Decision.** Extend `optimization::ImageMetrics` (`src/optimization/metrics.{hpp,cpp}`) with two deterministic,
+dependency-free metrics over RGB channels (alpha excluded, samples normalized to [0,1]):
+- **`ssim`**: mean SSIM over RGB channels using 8×8 windows with stride 4 (single full-image window when an
+  image dimension is ≤ 8), L=1, K1=0.01 (C1=0.0001), K2=0.03 (C2=0.0009), population variance/covariance per
+  window; identical images return exactly 1.0 via the identical fast path. Printed as `ssim` in `experiment.json`.
+- **`edge_mae`** (`edgeMeanAbsError`): mean absolute difference of gradient magnitudes per RGB channel;
+  per-pixel gradient is central differences `(0.5*(p[x+1]-p[x-1]), 0.5*(p[y+1]-p[y-1]))` with clamped borders,
+  magnitude `sqrt(gx²+gy²)`, averaged over W×H×3; identical images return 0. Captures silhouette/edge errors that
+  blur into low MAE. Printed as `edge_mae` in `experiment.json`.
+- `aa-quality-check` now prints and asserts monotonicity of SSIM (non-decreasing) and edge error (non-increasing)
+  in addition to MAE; `experiment` CLI adds `ssim`/`edge_mae` table columns and JSON fields under each candidate's
+  metrics. The scalar `score` and `pareto` flag remain wall×MAE for continuity; perceptual metrics are preserved
+  raw for re-evaluation (a future multi-objective frontier can use them).
+
+**Measured (2026-12-20, RTX 2060 SUPER / CPU metrics).**
+- `aa-quality-check` 96×54 vs 16-sample reference: samples 1/2/4/8 → MAE 3.10282/2.30620/1.33648/0.72460 per 255,
+  PSNR 30.85/33.80/38.11/42.96 dB, **SSIM 0.9466/0.9682/0.9884/0.9960**, **edge_mae 2.63999/1.87700/1.12259/
+  0.62382 per 255**; all deterministic and monotonic.
+- Experiment smoke (`archipelago` v12, 320×180, 3 candidates): JSON fields present; candidate SSIM 0.9874 /
+  0.9794 / 0.9586 and edge_mae 0.00108 / 0.00300 / 0.00472 correspond inversely to wall time and MAE.
+- CPU overhead: `experiment --candidates 8 --warmup 0 --frames 1` at 1280×720 changed total run wall from
+  2.65–2.80 s (old binary) to 3.23–3.43 s (+~0.5–0.7 s for 8 candidate comparisons, ~70–80 ms per 1280×720 pair
+  single-threaded). No GPU/render/runtime/energy change; 23/23 CTest pass; legacy hashes untouched.
+- `optimization-tests` covers identical fast-path SSIM=1/edge=0, changed-pixel SSIM<1, uniform-tint vs sharp-edge
+  ordering, shifted-edge error and metric determinism.
+
+**Consequences.** Experiments and AA checks expose structural/perceptual quality alongside pixel error at a small
+CPU tooling cost; the score/frontier formula is unchanged until a deliberate multi-objective redesign. SSIM is a
+single-scale 8×8 box-window variant (not MS-SSIM); edge_mae is a simple central-difference structural proxy, not
+a learned perceptual metric. Next: richer clouds/atmosphere and TAA.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

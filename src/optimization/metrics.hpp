@@ -13,6 +13,8 @@ struct ImageMetrics {
     double meanAbsError = 0.0; // normalized [0, 1], averaged over RGB channels
     double rmse = 0.0;         // normalized [0, 1]
     double psnrDb = 0.0;       // +infinity when identical
+    double ssim = 1.0;         // mean SSIM over RGB channels, [−1, 1] (1 = identical); 8×8 windows stride 4, L=1
+    double edgeMeanAbsError = 0.0; // normalized [0, 1] mean absolute gradient-magnitude error over RGB channels
     bool identical = false;    // byte-identical RGBA
     std::string hash;          // SHA-256 of the RGBA bytes
 };

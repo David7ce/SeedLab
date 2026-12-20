@@ -38,6 +38,8 @@ int main(int argc, char** argv) {
     bool ok = true;
     std::printf("aa-check: 96x54, reference samples=16 (%s)\n", seedlab::optimization::imageHash(reference.image).substr(0, 16).c_str());
     double previousMae = 1e9;
+    double previousSsim = 0.0;
+    double previousEdge = 1e9;
     for (std::size_t i = 0; i < 4; ++i) {
         options.samples = counts[i];
         const auto first = seedlab::runtime::renderCpu(seed, options);
@@ -46,8 +48,9 @@ int main(int argc, char** argv) {
         rows[i].metrics = seedlab::optimization::compareImages(reference.image, first.image);
         rows[i].deterministic =
             seedlab::optimization::imageHash(first.image) == seedlab::optimization::imageHash(second.image);
-        std::printf("  samples=%2u: mae %.5f/255, rmse %.5f/255, psnr %.2f dB, deterministic=%s\n", counts[i],
-                    rows[i].metrics.meanAbsError * 255.0, rows[i].metrics.rmse * 255.0, rows[i].metrics.psnrDb,
+        std::printf("  samples=%2u: mae %.5f/255, rmse %.5f/255, psnr %.2f dB, ssim %.4f, edge_mae %.5f/255, deterministic=%s\n",
+                    counts[i], rows[i].metrics.meanAbsError * 255.0, rows[i].metrics.rmse * 255.0,
+                    rows[i].metrics.psnrDb, rows[i].metrics.ssim, rows[i].metrics.edgeMeanAbsError * 255.0,
                     rows[i].deterministic ? "yes" : "no");
         ok = ok && rows[i].deterministic;
         if (rows[i].metrics.meanAbsError > previousMae + 1e-9) {
@@ -55,7 +58,19 @@ int main(int argc, char** argv) {
                          counts[i]);
             ok = false;
         }
+        if (rows[i].metrics.ssim + 1e-9 < previousSsim) {
+            std::fprintf(stderr, "FAIL: SSIM did not increase from samples=%u to samples=%u\n", counts[i - 1],
+                         counts[i]);
+            ok = false;
+        }
+        if (rows[i].metrics.edgeMeanAbsError > previousEdge + 1e-9) {
+            std::fprintf(stderr, "FAIL: edge error did not decrease from samples=%u to samples=%u\n", counts[i - 1],
+                         counts[i]);
+            ok = false;
+        }
         previousMae = rows[i].metrics.meanAbsError;
+        previousSsim = rows[i].metrics.ssim;
+        previousEdge = rows[i].metrics.edgeMeanAbsError;
     }
     if (!ok) {
         std::fprintf(stderr, "aa-check failed\n");
