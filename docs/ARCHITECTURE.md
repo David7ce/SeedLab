@@ -444,6 +444,20 @@ as unmeasured.
 | `backend-cpu-gpu-glacier-cached` | `tests/backend_check.cpp` | same check on glacier_cached v13 at t = 3 s (cached terrain + geometry icebergs; MAE 0.0306/255, PSNR 63.27 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonic MAE/SSIM/edge_mae, prints RMSE/PSNR/SSIM/edge_mae |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
+| `intro64k-size` (Windows/MSVC only) | `intro64k/check_size.cmake` | `seedlab64k.exe` exists and is ≤ 65,536 bytes; Linux CI omits the Windows-only target/test |
+
+### 64K Intro standalone target (D36)
+
+- **64K Intro (`intro64k/`, Windows x64 MSVC only):** `seedlab64k.exe` is a standalone ≤65,536-byte
+  build separate from the main engine: `intro64k/main.cpp` provides a CRT-free Win32 window (960×540, Esc
+  closes), dynamic `vulkan-1.dll` loading, a lazy Vulkan 1.1 instance/device/swapchain, UBO `float4(time, w, h,
+  0)`, one compute dispatch to an RGBA8 storage image and `vkCmdBlitImage` to the swapchain. `shaders/intro64k.slang`
+  is a compact standalone compute shader (no `common.slang` import) rendering a fixed animated volcanic coast
+  (5-octave fBm island, 110-step adaptive terrain march + 6-step refine, 12-step shadows, water/Fresnel/sun,
+  clouds, lava crater/veins and three torus SDF rings with orbit animation). The raw SPIR-V is raw-deflate
+  compressed and committed as `intro64k/shader_data.inc` (regenerate with `scripts/pack-intro64k.py`) and decoded
+  at startup by a tiny inflate decoder; `intro64k/check_size.cmake` / CTest `intro64k-size` enforces the size
+  budget. `scripts/package.ps1` copies it and a `SeedLab-64K.cmd` launcher into the portable release.
 
 ### Video and live preview frontends
 

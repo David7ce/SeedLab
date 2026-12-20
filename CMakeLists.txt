@@ -172,3 +172,14 @@ add_executable(hud-tests tests/hud_test.cpp)
 target_link_libraries(hud-tests PRIVATE seedlab_core)
 seedlab_warnings(hud-tests)
 add_test(NAME hud-tests COMMAND hud-tests)
+
+if(MSVC AND WIN32)
+    add_executable(seedlab64k intro64k/main.cpp)
+    target_include_directories(seedlab64k PRIVATE "${PROJECT_SOURCE_DIR}/intro64k")
+    target_link_libraries(seedlab64k PRIVATE Vulkan::Headers user32 kernel32)
+    target_compile_options(seedlab64k PRIVATE /O1 /GS- /GR- /EHs-c- /Oi- /Zl /utf-8 /W3)
+    target_link_options(seedlab64k PRIVATE /ENTRY:entry /SUBSYSTEM:WINDOWS /NODEFAULTLIB /OPT:REF /OPT:ICF
+                        /FILEALIGN:512 /MANIFEST:NO /INCREMENTAL:NO /DEBUG:NONE)
+    add_test(NAME intro64k-size COMMAND "${CMAKE_COMMAND}" "-DBINARY=$<TARGET_FILE:seedlab64k>"
+             -P "${PROJECT_SOURCE_DIR}/intro64k/check_size.cmake")
+endif()

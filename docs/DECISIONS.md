@@ -941,6 +941,43 @@ CPU tooling cost; the score/frontier formula is unchanged until a deliberate mul
 single-scale 8×8 box-window variant (not MS-SSIM); edge_mae is a simple central-difference structural proxy, not
 a learned perceptual metric. Next: richer clouds/atmosphere and TAA.
 
+### D36. Demoscene scope: 64K Intro build (`seedlab64k.exe`) (2026-12-20)
+
+**Context.** The owner chose **64K Intro** over the PC Demo option (D28-adjacent demoscene ceiling decision).
+This requires a separate, tiny, self-contained Windows intro binary rather than growing the main engine.
+
+**Decision.** Add a standalone CRT-free/minimal **Windows x64 MSVC** target `seedlab64k` (`intro64k/main.cpp`,
+`shaders/intro64k.slang`, committed generated `intro64k/shader_data.inc`), built only under
+`if(MSVC AND WIN32)`:
+- Minimal Win32 window (fixed 960×540 client area, `Esc`/close quits), dynamic `vulkan-1.dll` loading (no
+  import lib/volk/SDL), own CRT-less entry (`/ENTRY:entry /NODEFAULTLIB /GS- /GR- /EHs-c- /Oi- /Zl`, custom
+  `memset`/`memcpy`/`_fltused`), lazy Vulkan 1.1 instance/device/swapchain, own RGBA8 storage target, compute
+  dispatch, `vkCmdBlitImage` to swapchain, FIFO present, UBO `float4(time, width, height, 0)`.
+- Compact standalone Slang shader `intro64k.slang` (no `common.slang` import): fixed 5-octave fBm volcanic island
+  with crater, 110-step adaptive terrain march + 6-step refine, 12-step terrain shadows, sun/sky/clouds, water
+  plane with procedural ripples/Fresnel/sun specular, animated glowing lava crater + slope veins, three neon
+  orbiting rings (torus SDF bounding-sphere march), ACES/gamma/vignette, slowly orbiting camera.
+- SPIR-V (90,380 bytes raw) is embedded raw-deflate compressed (26,683 bytes) and decoded at startup by a tiny
+  inflate implementation in `main.cpp` (stored/fixed/dynamic Huffman). `scripts/pack-intro64k.py <spv> <inc>`
+  regenerates `intro64k/shader_data.inc`; the generated header is committed so builds need no Python.
+- CTest `intro64k-size` (`intro64k/check_size.cmake`) fails if `seedlab64k.exe` exceeds 65,536 bytes.
+  `scripts/package.ps1` copies `seedlab64k.exe` and a `SeedLab-64K.cmd` launcher into the portable release.
+
+**Measured/verified (2026-12-20, RTX 2060 SUPER, Windows x64 MSVC 19.52).**
+- Binary size **39,936 bytes** (60.9% of 64 KiB budget; 25,600 bytes free): 26,683 packed SPIR-V + 13,253
+  runtime/PE; raw SPIR-V 90,380 bytes (packed ratio 29.5%); no external packer.
+- `pwsh build.ps1`: **24/24 CTest on Windows** (the usual 23 + `intro64k-size`; on Linux CI the Windows-only
+  target/test is omitted so 23/23); all main engine hashes/tests untouched.
+- Manual smoke launch: window `SeedLab 64K` stays up and renders an animated 960×540 scene (screenshot captured
+  via PrintWindow; visible volcano island, water reflections, clouds, glowing crater and three orbiting rings);
+  `Esc`/close paths and no-CRT entry link verified by build/run.
+- `intro64k/README.md` documents platform, budget, regeneration and limits.
+
+**Consequences.** SeedLab now has a real ≤64 KiB standalone intro alongside the full engine, without bloating
+`seedlab.exe` or touching seed format/legacy hashes. Limits: single fixed scene/resolution, no audio/text/logo,
+no CPU fallback, Windows x64 MSVC-only, no resize handling; 25.6 KiB budget remains for future effects/music or
+shader/runtime polish. The embedded header must be regenerated manually after shader edits (documented).
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

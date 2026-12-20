@@ -62,12 +62,13 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       fullscreen, toggle `E` de erosión en el mismo instante, HUD, captura PNG y `.cmd` de lanzamiento.
 
 ### Medición y calidad
-- [x] 23/23 CTest: core, seeds, síntesis, optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/
-      optics/world/geometry/volcano/erosion/rings/undersea-cave/archipelago/glacier/canyon/archipelago-cached/
-      glacier-cached (MAE ~0.03/255, PSNR ~63 dB; no se rebajan umbrales).
+- [x] 24/24 CTest en Windows (23/23 en Linux CI; `intro64k-size` solo Windows): core, seeds, síntesis,
+      optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/optics/world/geometry/volcano/erosion/
+      rings/undersea-cave/archipelago/glacier/canyon/archipelago-cached/glacier-cached (MAE ~0.03/255, PSNR ~63 dB;
+      no se rebajan umbrales) + tamaño 64K.
 - [x] Hashes legacy v1–v12 recheckeados tras cada slice (15 seeds existentes verificadas intactas tras v13);
       v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
-- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D35 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D36 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
 - [x] Métricas perceptuales/estructurales (D35): `ssim` (ventanas 8×8, RGB) y `edge_mae` (gradiente central) en
       `ImageMetrics`, `experiment.json` y columnas CLI; `aa-quality-check` verifica monotonía SSIM/edge con las
       muestras (SSIM 0.9466→0.9960, edge 2.64→0.62 /255); ~70–80 ms CPU por par 1280×720; sin cambio de runtime.
@@ -82,7 +83,13 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 
 ### P1 — Demoscene / energía
 - [ ] Nubes/atmósfera más ricas (volumen ligero / scattering) y TAA.
-- [ ] Decidir techo demoscene: **PC Demo** (recomendado) vs build 64K aparte; presupuesto de tamaño y compresión.
+- [x] Techo demoscene decidido por el dueño: **64K Intro** (D36). Build `seedlab64k.exe` independiente
+      (Windows x64 MSVC, sin CRT/SDL/seed, Vulkan dinámico, shader compacto `intro64k.slang` deflate embebido):
+      **39,936 / 65,536 bytes** (26,683 SPIR-V empaquetado + 13,253 runtime/PE), ventana 960×540 animada (isla
+      volcánica fBm, agua, nubes, lava y 3 anillos orbitando); `intro64k-size` CTest; 24/24 en Windows
+      (23/23 Linux), smoke visual OK.
+- [ ] Pulir 64K Intro dentro del presupuesto restante (25,600 bytes libres): más efectos/calidad, sonido opcional
+      si cabe y prueba en otra GPU.
 
 ### P2 — Física e interacción
 - [ ] Flujo de lava/canales simples; erupción con partículas/ceniza.

@@ -10,6 +10,15 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **64K Intro (2026-12-20)**: decisión de dueño por **64K Intro** (no PC Demo). Nuevo target independiente
+  `seedlab64k` (`intro64k/main.cpp`, `shaders/intro64k.slang`, `intro64k/shader_data.inc` generado por
+  `scripts/pack-intro64k.py`), solo Windows x64 MSVC, sin CRT/SDL/seed, ventana Win32 960×540, Vulkan dinámico
+  (`vulkan-1.dll`), UBO 16 B, shader compute compacto con deflate crudo embebido e inflate propio. Escena fija
+  animada: isla volcánica fBm, mar ray-march con sombras, agua/cielo/nubes, cráter con lava y 3 anillos neón
+  orbitando; cámara orbitando. **Tamaño 39,936 / 65,536 bytes** (60.9%; 26,683 SPIR-V empaquetado + 13,253
+  runtime/PE; SPIR-V crudo 90,380), sin packer externo. CTest `intro64k-size`; 24/24 en Windows (23/23 Linux,
+  target omitido); smoke visual con ventana `SeedLab 64K` y captura OK; `scripts/package.ps1` incluye el exe y
+  `SeedLab-64K.cmd`; `intro64k/README.md` documenta regeneración y límites.
 - **Métricas perceptuales (2026-12-20)**: `ImageMetrics` añade `ssim` (SSIM media RGB, ventanas 8×8 stride 4,
   C1/C2 0.0001/0.0009, 1 exacto en idénticas) y `edgeMeanAbsError` (error medio de magnitud de gradiente central
   por canal RGB, 0 en idénticas). `experiment.json`/tabla CLI añaden `ssim` y `edge_mae`; `aa-quality-check` los
@@ -94,7 +103,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   refracción/Beer-Lambert/Fresnel, operaciones de mundo v8 con terreno/hidrología/materiales/clima, geometría
   SDF/CSG v9 con 13 formas y combinaciones, slice 3 v10 con cueva 3D local, copa de bosque, lava emisiva y
   erupción, paletas de ecosistema, AA espacial R2).
-- **23/23 tests CTest pasan**:
+- **24/24 tests CTest pasan (Windows; 23/23 en Linux CI sin el target 64K):**
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.

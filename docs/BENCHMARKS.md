@@ -588,6 +588,28 @@ cache-true v13 counterpart.
   (including both new cached parity tests). Rejected: no-geometry `next` shader variant (no speedup, 1-8 pixels
   differed).
 
+### 64K Intro standalone target (D36, 2026-12-20)
+
+Owner selected the **64K Intro** demoscene ceiling (over PC Demo). New Windows x64 MSVC-only target
+`seedlab64k.exe` (`intro64k/main.cpp`, standalone compact `shaders/intro64k.slang`, committed packed header
+`intro64k/shader_data.inc`). Size budget (the intro metric; no 3D render path changes in `seedlab.exe`):
+
+| Component | Bytes | Notes |
+| --- | ---: | --- |
+| Embedded raw-deflate SPIR-V (`shader_data.inc` array in PE) | 26,683 | raw SPIR-V 90,380 bytes, packed ratio 29.5% |
+| Runtime code + PE headers/imports | 13,253 | CRT-free Win32 window + dynamic Vulkan + own inflate decoder |
+| **Total `seedlab64k.exe` on disk** | **39,936** | **60.9% of 65,536-byte budget; 25,600 bytes free** |
+
+- `intro64k-size` CTest enforces ≤65,536 bytes: **24/24 CTest on Windows** (23 + size; Linux CI omits the
+  Windows-only target and runs 23/23). `python scripts/pack-intro64k.py build/intro64k.spv intro64k/shader_data.inc`
+  regenerates the packed header after editing `intro64k.slang`; no external packer/UPX.
+- Runtime smoke (RTX 2060 SUPER): `seedlab64k.exe` launches its fixed 960×540 `SeedLab 64K` window, stays running
+  and renders the animated volcanic coast (fBm terrain, water/Fresnel/sun, clouds, glowing crater/veins, three
+  orbiting neon torus rings); screenshot captured with Win32 `PrintWindow`; `Esc`/close exits. `Esc`/close paths
+  and CRT-free entry link verified by build/run; no main-engine seed/shaders/hashes changed.
+- Limits: Windows x64 MSVC-only, fixed 960×540 single scene, no audio/text/logo/resize/CPU fallback; 25.6 KiB budget
+  remains for follow-up polish.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -604,6 +626,7 @@ cache-true v13 counterpart.
 | Contact sheet `generate --sheet` + multi-seed preview selector (D33) | `generate --motif archipelago --seed 7 --variants 6 --sheet-columns 3 --time 3`: 968x364 PNG, 6 tiles, 688.5 ms GPU; CPU single canyon tile 223.0 ms; `hud-tests` sheet layout checks pass | Frontend-only (`src/cli/sheet.hpp`, preview gallery); no seed format/shader/runtime change; preview smoke loaded 3 explicit seeds and 15 from `seeds/` |
 | v13 cached-terrain fast path (D34): `execution.terrain_cache` + binding 7 height grid + fifth shader variant | A/B alternating 3 runs: archipelago 35.95→9.99 ms / 5.126→1.182 J/frame, glacier 35.52→9.77 ms / 4.710→1.147 J/frame; cache build ~24 ms once; visual MAE 1.0–2.1/255; parity MAE 0.0306–0.0334/255; 23/23 CTest | -72% wall, -76% energy on cached v13 seeds; v1-v12 seeds/hashes unchanged; 4 MiB cache buffer, ~1 unit grid fidelity trade-off |
 | Perceptual/structural metrics (D35): SSIM 8×8 + central-gradient edge_mae in `compareImages`, experiment JSON/CLI and `aa-quality-check` | `aa-quality-check`: SSIM 0.9466→0.9960 and edge_mae 2.64→0.62/255 across samples 1→8 (monotonic); experiment 8 candidates at 1280×720 total wall 2.65–2.80 s → 3.23–3.43 s | CPU-only tooling cost ~70–80 ms per 1280×720 pair; raw metrics preserved in `experiment.json`; score/frontier unchanged; no GPU/render/energy change |
+| 64K Intro target `seedlab64k.exe` (D36): standalone shader/runtime, deflate-packed SPIR-V, `intro64k-size` CTest | **39,936 / 65,536 bytes** (26,683 packed SPIR-V + 13,253 runtime/PE); 960×540 window smoke + screenshot; 24/24 Windows CTest (23 Linux) | Owner chose **64K Intro** over PC Demo; no changes to main engine/seeds/hashes; 25,600 bytes budget free for future polish |
 
 ## Known measurement limitations
 

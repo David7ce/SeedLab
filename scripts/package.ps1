@@ -26,6 +26,9 @@ Quick start:
   seedlab.exe render seeds\erosion.seed.json --time 3 --output erosion.png
   seedlab.exe benchmark seeds\erosion.seed.json --warmup 10 --frames 30
 
+64K Intro (standalone, <=64 KiB):
+  seedlab64k.exe        (960x540 animated volcanic island; Esc quits)
+
 Preview keys: Space pause, mouse drag orbit, wheel zoom, [ ] speed, , . time step,
 E erosion on/off (v11 shallow seeds), Left/Right/Up/Down sun, +/- exposure,
 F fullscreen, R reset, S save preview.png, H HUD, F1/? help, Esc quit.
@@ -37,6 +40,11 @@ Seeds are strict JSON files in seeds\; copy one, edit parameters, validate with:
 Set-Content (Join-Path $stage 'QUICKSTART.txt') $quick -Encoding ascii
 Set-Content (Join-Path $stage 'preview-erosion.cmd') "@echo off`r`n`"%~dp0seedlab.exe`" preview `"%~dp0seeds\erosion.seed.json`"`r`n" -Encoding ascii
 Set-Content (Join-Path $stage 'preview-volcano.cmd') "@echo off`r`n`"%~dp0seedlab.exe`" preview `"%~dp0seeds\volcano.seed.json`"`r`n" -Encoding ascii
+$intro64k = Join-Path $root 'build\seedlab64k.exe'
+if (Test-Path $intro64k) {
+    Copy-Item $intro64k $stage
+    Set-Content (Join-Path $stage 'SeedLab-64K.cmd') "@echo off`r`n`"%~dp0seedlab64k.exe`"`r`n" -Encoding ascii
+}
 
 if (-not $SkipMedia) {
     $seeds = Get-ChildItem (Join-Path $root 'seeds\*.seed.json')
