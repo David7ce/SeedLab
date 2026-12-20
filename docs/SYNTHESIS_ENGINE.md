@@ -1,0 +1,152 @@
+# Synthesis Engine — Synthesis Loop v0 (D38)
+
+`seedlab synthesize` is the first bounded implementation of the agreed direction (D as long-term vision,
+B as engineering principle): an explicit goal produces candidate seeds, executes them, measures raw results,
+checks constraints and records evidence that can feed a next proposal round. It does not turn SeedLab into a
+game engine, an unconstrained code generator or a mandatory-LLM system.
+
+Task guide and plan live in
+[`docs/plans/synthesis-engine/`](plans/synthesis-engine/README.md): `TASK_GUIDE.md` (main guide),
+`IMPLEMENTATION_PLAN.md` (phases, MVP scope, acceptance criteria) and `REPOSITORY_BASELINE.md` (D37 audit).
+
+## Boundary and audit
+
+- **No redundant `WorldIR`:** seed format v13 (`seed::Seed`) remains the declarative executable IR for the
+  landscape domain. `synthesize` calls `seed::validateSeed`/`seed::seedId` and never mutates `seeds/`.
+- **Reused capabilities:** `synthesis::authorSeed` + `HttpTransport` + approved providers and repair/provenance
+  (D28/D31), deterministic `generateSeed` motifs (D30), `runtime::Session`, `optimization::compareImages` metrics
+  (MAE/RMSE/PSNR/SSIM/edge_mae, D35), `cli::composeContactSheet` (`sheet.hpp`), `graphics::writePng`.
+- **Separate from `experiment`:** `experiment` keeps its existing `wall_ms_mean * (1 + 8 * mean_abs_error)` score,
+  outputs and tests. `synthesize` has no universal score and does not reuse that formula.
+- **Runtime stays AI-free:** prompts/providers are used only when the user explicitly invokes the authoring path
+  of `synthesize` (or `generate --prompt`). Render, benchmark, experiment, video and preview never call an LLM.
+  Without `--provider`, `synthesize` works offline/deterministically with no API key or network.
+- **Implementation location:** `src/synthesis/synthesize.{hpp,cpp}` is compiled into `seedlab_gpu` (like
+  `optimization::experiment`) because it uses `runtime::Session`; `seedlab_core` stays Vulkan/SDL-free.
+
+## Command
+
+```text
+seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
+```
+
+- `--prompt TEXT` (required): textual goal, recorded as data (never executed as code).
+- `--provider NAME`: optional approved provider (`deepseek` = DeepSeek V4.1 Flash 1214, `claude` =
+  Claude Sonnet 5.5). Omit it for deterministic procedural candidates; `--provider` uses the existing offline
+  `curl` transport and environment key names (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`).
+- `--motif NAME`: procedural motif for offline candidates (default `volcanic-coast`; see `generate --list-motifs`).
+- `--variants N`: candidates per round, `1..8` (default `2`).
+- `--rounds N`: proposal rounds, `1..2` (default `1`). `--rounds 2` requires `--provider`: the second-round
+  prompt appends a structured summary of round-1 results (status, seed id, feasibility, wall/GPU means, reference
+  metrics, unmet constraints) as LLM feedback. Feedback and both round prompts are recorded in the archive.
+- `--attempts N`: LLM authoring/repair attempts per candidate, `1..16` (default `3`).
+- `--seed N`: base seed number (default `1`).
+- `--reference-seed PATH`: optional strict current-version (v13) seed rendered by the runtime; enables fidelity
+  metrics against that explicit reference. Legacy v1–v12 seeds are rejected as reference seeds.
+- `--max-wall-ms F`, `--max-gpu-ms F`: hard per-candidate constraints on mean wall / GPU pass time.
+- `--objectives LIST`: comma list of `wall_ms`, `gpu_ms`, `mae`, `ssim`, `edge_mae`. Default: `wall_ms`
+  without a reference, `wall_ms,mae` with a reference. `mae`/`ssim`/`edge_mae` require `--reference-seed`;
+  `gpu_ms` requires a GPU backend with Vulkan timestamp support.
+- `--warmup N` (default `1`, `0..10000`) and `--frames N` (default `3`, `1..10000`): measurement protocol per
+  rendered candidate: warmup renders (no readback), timed renders (readback off; wall + GPU when timestamps are
+  valid), then two readback renders for image/hash and determinism.
+- `--output DIR` (default `experiments/synthesis`), `--sheet-columns N` (`1..16`, default `3`).
+- Common render options: `--backend gpu|cpu` (default `gpu`), `--width/--height/--scale/--threads/--samples/--time`,
+  `--shaders DIR`, `--validate`. Resolution: explicit `--width/--height`, else resolved from the reference seed when
+  present, else from the first valid candidate; that resolution is then locked for all renders so metrics compare
+  equal-sized images. Candidates keep their own `execution.samples` unless `--samples` is passed.
+
+Bounded limits: at most `8 variants × 2 rounds = 16` candidates per run, prompt ≤ 16,384 characters, sequential
+provider calls only (no parallel provider requests), no arbitrary C++/Slang/scripts accepted from the model.
+
+## Loop
+
+1. Validate goal/options, provider (if any), transport (if provider), reference seed (if any) and objectives
+   before creating the output directory.
+2. Render and archive the reference (`reference.seed.json`, `reference.png`) when provided.
+3. For each round and each variant slot:
+   - **Propose:** procedural `generateSeed(motif, seedNumber, variant)` (offline) or `authorSeed` through the
+     supplied `HttpTransport` (explicit provider). Authoring failures (malformed replies after all repair
+     attempts, transport errors) are recorded per candidate as `proposal_failed`; other candidates continue.
+   - **Validate:** every seed is checked with `seed::validateSeed` (strict v13) before it enters the renderer;
+     invalid seeds are recorded as `validation_failed` and not rendered.
+   - **Render/measure:** `runtime::Session` renders the candidate with locked dimensions; raw wall/GPU stats,
+     image hash, determinism, resolution, samples and time are stored.
+   - **Fidelity metrics:** only when a reference exists (`mean_abs_error`, `rmse`, `psnr_db`, `ssim`, `edge_mae`,
+     `identical`). Without a reference, metrics are `null` and no semantic quality score is invented.
+   - **Constraints:** each configured constraint gets a check (`pass`/`fail`/`unavailable`). Overall feasibility:
+     `feasible` (all pass, or none configured), `infeasible` (any fail), `unverified` (an unmeasurable constraint,
+     e.g. `max_gpu_ms` without valid GPU timestamps). Failed proposals are `not_evaluated`.
+4. **Pareto:** only over feasible rendered candidates that have all configured objective values, using raw
+   objective directions (minimize wall/GPU/MAE/edge_mae, maximize SSIM). No scalar score; no single "best"
+   candidate is promoted or written to `seeds/`.
+5. **Archive:** writes candidate seeds, PNGs, provenance, optional reference files, a labeled contact sheet
+   (`sheet.png`) when at least one candidate rendered, and `synthesis.json`.
+
+## Archive contents
+
+| File | Contents |
+| --- | --- |
+| `synthesis.json` | self-contained record: format `seedlab.synthesis` v1, goal (`spec_version`, prompt, provider, motif, seed, variants, rounds, max attempts, sheet columns, constraints, objectives), config (backend/device/api/driver/resolution/time/warmup/frames), `reference` or `null`, `rounds` (prompt, feedback flag, labels), `candidates` array, `summary` (counts, Pareto labels, sheet file/resolution) |
+| `candidate_XX.seed.json` | pretty strict v13 candidate seed (only for validated seeds) |
+| `candidate_XX.provenance.json` | authorship: `authoring` (`llm` or `procedural`), prompt actually used (including round feedback), provider/model/api_model, seed/variant, attempts/repaired, seed id, motif for procedural |
+| `candidate_XX.png` | candidate render |
+| `reference.seed.json`, `reference.png` | reference seed copy and render when `--reference-seed` is used |
+| `sheet.png` | labeled contact sheet of rendered candidates (tiles + HUD labels; `--sheet-columns`) |
+
+`synthesis.json` candidate records contain label/round/variant, `status` (`rendered`/`proposal_failed`/
+`validation_failed`), `error` (or `null`), authoring block, seed/image/provenance file names and hashes, raw stats,
+reference metrics (or `null`), constraint checks, feasibility, objective values and `pareto`. Timings are
+hardware/load dependent; seed ids, PNGs and structural metrics are the deterministic parts.
+
+## Evaluation policy
+
+- Constraints are explicit and verifiable: mean wall time (always measured) and mean GPU pass time (only when
+  every timed render reports valid Vulkan timestamps; otherwise `unavailable` → `unverified`).
+- No energy constraint in v0: NVML energy remains available through `seedlab benchmark`; a future synthesis
+  iteration may add it only when a valid measurement exists (never as a fabricated pass).
+- No automatic semantic quality score: without a reference, raw technical metrics plus the contact sheet are
+  recorded for human/visual review; with a reference, MAE/SSIM/edge_mae measure fidelity to that reference only,
+  not general quality or prompt adherence.
+- Raw metrics remain separate from Pareto eligibility; infeasible/unverified candidates keep their raw records.
+
+## Tests and verified measurements
+
+New test `synthesis-engine-tests` (`tests/synthesis_engine_tests.cpp`, linked to `seedlab_gpu` but running the
+CPU `runtime::Session` path without Vulkan or network) covers: objective parsing/directions, goal/option/limit and
+provider validation, missing/invalid reference rejection, offline procedural run with archive/contact sheet and no
+`best.seed.json`, deterministic re-run (same seed ids, image hashes, seed and PNG bytes), reference fidelity and
+deterministic single-objective Pareto dominance, wall constraint fail, GPU constraint `unavailable` →
+`unverified`, fake DeepSeek transport with two rounds and feedback prompt provenance, malformed-reply repair
+(attempts=2, repaired=true) and per-candidate `proposal_failed` while another candidate succeeds.
+
+- `pwsh build.ps1`: **25/25 CTest on Windows** (24 functional/parity/unit tests + Windows-only
+  `intro64k-size`; `synthesis-engine-tests` 1.55 s). On Linux CI `intro64k-size` is omitted, so 24 tests run
+  after push (not re-run locally in this environment). Existing `seed-tests`, `optimization-tests`,
+  `synthesis-tests`, `backend-cpu-gpu-*` and legacy hashes are unchanged and pass.
+- CLI smoke (CPU, `--width 64 --height 36 --samples 1 --warmup 0 --frames 1`, 2 procedural candidates,
+  reference = generated v13 `volcanic-coast` seed 3): candidate-00 wall 26.758 ms, MAE 0, SSIM 1, edge 0;
+  candidate-01 wall 25.436 ms, MAE 0.05699, SSIM 0.6628, edge 0.02239; both feasible and on the 2-objective
+  Pareto frontier; `sheet.png` 132×36; archive has seed/PNG/provenance/reference files.
+- CLI smoke (RTX 2060 SUPER, Vulkan GPU backend, 320×180, 1 sample, warmup 1 / frames 3, objectives
+  `wall_ms,gpu_ms,mae`, constraints 1000 ms each): candidate-00 wall 1.109 ms / GPU 0.948 ms / MAE 0 / SSIM 1 /
+  edge 0; candidate-01 wall 1.793 ms / GPU 1.174 ms / MAE 0.06007 / SSIM 0.6914 / edge 0.01530; both feasible,
+  Pareto `candidate-00` (dominates on all three objectives); sheet 644×180.
+- Live provider calls were not made (no API keys in this environment); LLM paths are covered with fake
+  transports, matching the existing authoring tests.
+
+## Limits and non-goals (v0)
+
+- No arbitrary code/C++/Slang generation or execution from LLM output; the model output is strictly a Seed JSON
+  candidate that must pass strict validation.
+- No vision-model judge, no invented prompt-adherence score, no automatic acceptance into `seeds/`.
+- No search/mutation loop beyond per-round independent variants and the optional single feedback round; Phase 2
+  (guided mutations/explore integration) and Phase 3 (operator/algorithm discovery) remain roadmap work.
+- No new graphics/physics features; 64K Intro and main-renderer cloud/atmosphere/TAA work stay separate.
+- Archive writes happen after validation; a global filesystem failure can still leave partial files.
+
+## Next step
+
+Implement Phase 2 only after this v0 archive is exercised on real goals: connect explicit objectives/constraints
+with deterministic parameter mutations (`explore`-style) as an offline proposer alongside LLM proposals, preserving
+the existing `experiment` semantics and measuring whether feedback/mutations improve the observed Pareto set.

@@ -224,7 +224,7 @@ Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis
 `backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `backend-cpu-gpu-rings`, `backend-cpu-gpu-undersea-cave`,
 `backend-cpu-gpu-archipelago`, `backend-cpu-gpu-glacier`, `backend-cpu-gpu-canyon`,
 `backend-cpu-gpu-archipelago-cached`, `backend-cpu-gpu-glacier-cached`, `aa-quality-check`, `hud-tests`,
-`intro64k-size` on Windows/MSVC only; the backend tests return 77 → CTest skip when no
+`synthesis-engine-tests`, `intro64k-size` on Windows/MSVC only; the backend tests return 77 → CTest skip when no
 Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
 equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
 `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/
@@ -237,7 +237,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters, `synthesize` bounded synthesis loop (`GoalSpec`/`runSynthesis`/`synthesis.json`; compiled in `seedlab_gpu` because it uses `runtime::Session`) |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash (MAE/RMSE/PSNR + SSIM/edge_mae), `runBenchmark`, `runExperiment`, JSON records |
@@ -352,6 +352,10 @@ state to `floor(time/dt)` on every call (reference; slower).
   1280x720 t=3) for ~72% wall / ~76% energy reduction; cache is static per seed (erosion delta added separately),
   outside-grid samples fall back to analytic fBm, geometry remains analytic, and the active cache costs 4 MiB VRAM.
   Legacy v1-v12 seeds always use analytic terrain and keep their hashes.
+- Synthesis Loop v0 (D38, `seedlab synthesize`) is bounded to 8 variants x 2 rounds, stays v13-only, reuses
+  `authorSeed`/`generateSeed`/`Session`/metrics/sheet and never writes `seeds/`; no universal score, no energy
+  constraint and no vision judge. `max_gpu_ms`/`gpu_ms` require valid Vulkan timestamps or report unavailable/unverified.
+  Runtime/render paths and `experiment` semantics are unchanged; see `docs/SYNTHESIS_ENGINE.md`.
 - 64K Intro (D36/D37) is Windows x64 MSVC-only; current `seedlab64k.exe` is 36,352 / 65,536 bytes (29,184 free),
   fixed 960x540 single scene with reflective water/foam, layered clouds, lava, volumetric ash plume, neon rings
   and an 8 s synthesized stereo loop (dynamic winmm; no mute/volume/device selection), no text/logo/resize/CPU

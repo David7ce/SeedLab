@@ -71,6 +71,7 @@ add_library(seedlab_gpu STATIC
     src/optimization/benchmark.cpp
     src/optimization/energy.cpp
     src/optimization/experiment.cpp
+    src/synthesis/synthesize.cpp
 )
 target_link_libraries(seedlab_gpu PUBLIC seedlab_core SDL3::SDL3-static Vulkan::Headers ${CMAKE_DL_LIBS})
 target_include_directories(seedlab_gpu SYSTEM PUBLIC "${volk_SOURCE_DIR}")
@@ -172,6 +173,12 @@ add_executable(hud-tests tests/hud_test.cpp)
 target_link_libraries(hud-tests PRIVATE seedlab_core)
 seedlab_warnings(hud-tests)
 add_test(NAME hud-tests COMMAND hud-tests)
+
+add_executable(synthesis-engine-tests tests/synthesis_engine_tests.cpp)
+target_link_libraries(synthesis-engine-tests PRIVATE seedlab_gpu)
+target_compile_definitions(synthesis-engine-tests PRIVATE SEEDLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+seedlab_warnings(synthesis-engine-tests)
+add_test(NAME synthesis-engine-tests COMMAND synthesis-engine-tests)
 
 if(MSVC AND WIN32)
     add_executable(seedlab64k intro64k/main.cpp)

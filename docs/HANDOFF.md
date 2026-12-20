@@ -14,6 +14,25 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Loop v0 (2026-12-20, D38)**: guía de tareas en `docs/plans/synthesis-engine/` (`TASK_GUIDE.md`,
+  `IMPLEMENTATION_PLAN.md`, `REPOSITORY_BASELINE.md`, `README.md`); nueva API `GoalSpec` v1 + `runSynthesis`
+  (`src/synthesis/synthesize.{hpp,cpp}`, en `seedlab_gpu` porque usa `Session`) y CLI `seedlab synthesize`.
+  Proposer offline determinista (`generateSeed`, sin clave/red) u opcional LLM (`authorSeed`+`HttpTransport`
+  inyectable; CLI `curlTransport`); máximo 8 variantes × 2 rondas = 16 candidatos, prompt ≤16.384 chars, llamadas
+  secuenciales; cada seed pasa `validateSeed` v13 antes del renderer. Medición estilo `experiment` (wall/GPU
+  válidos, 2 renders de determinismo); referencia opcional `--reference-seed` v13 renderizada y archivada para
+  MAE/SSIM/edge_mae; sin referencia no inventa métrica semántica. Constraints `max_wall_ms`/`max_gpu_ms` →
+  `feasible`/`infeasible`/`unverified` (GPU ausente = `unavailable`, nunca `pass`); objetivos `wall_ms/gpu_ms/mae/
+  ssim/edge_mae` con Pareto solo sobre factibles con valores completos; sin score universal ni ganador automático.
+  Ronda 2 opcional (requiere provider) añade resumen estructurado al prompt y lo registra; archivo autocontenido
+  `candidate_*.seed.json/.png/.provenance.json`, `reference.*`, `sheet.png`, `synthesis.json` (`seedlab.synthesis`
+  v1), nunca escribe `seeds/`. `synthesis-engine-tests` cubre validación, offline+determinismo, referencia/Pareto,
+  constraints/unverified, feedback 2 rondas, reparación y fallo de propuesta con transporte falso en CPU; 25/25
+  CTest Windows; smoke CPU 64×36 (MAE 0 / 0.05699, sheet 132×36) y GPU RTX 2060 SUPER 320×180 (candidate-00
+  1.109 ms wall / 0.948 ms GPU / MAE 0 / SSIM 1 / edge 0; candidate-01 1.793 ms / 1.174 ms / MAE 0.06007 /
+  SSIM 0.6914 / edge 0.01530; Pareto candidate-00; sheet 644×180). Sin llamadas LLM reales (sin claves); límites:
+  sin energía en constraints, sin juez de visión, máximo 16 candidatos, fases 2–3 pendientes. Docs:
+  `docs/SYNTHESIS_ENGINE.md`, D38, `docs/EXPERIMENTS.md` separado de `experiment` (fórmula intacta).
 - **64K Intro polish (2026-12-20, D37)**: `shaders/intro64k.slang` añade agua con reflejos de terreno/espuma,
   nubes por capas, lava contenida, pluma volcánica volumétrica, halo neón aditivo y dither; `[noinline]` en
   helpers pesados reduce SPIR-V crudo 142 KB→65,144 / empaquetado 20,696; `intro64k/main.cpp` añade audio
@@ -117,7 +136,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   refracción/Beer-Lambert/Fresnel, operaciones de mundo v8 con terreno/hidrología/materiales/clima, geometría
   SDF/CSG v9 con 13 formas y combinaciones, slice 3 v10 con cueva 3D local, copa de bosque, lava emisiva y
   erupción, paletas de ecosistema, AA espacial R2).
-- **24/24 tests CTest pasan (Windows; 23/23 en Linux CI sin el target 64K):**
+- **25/25 tests CTest pasan (Windows; 24/24 en Linux CI sin el target 64K):**
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.
@@ -135,7 +154,7 @@ licencias; revisar antes de adoptar algoritmos externos).
     RMSE 0.1781/255, PSNR 63.12 dB.
   - `aa-quality-check`: 96×54 CPU contra referencia de 16 muestras — samples 1/2/4/8 → MAE 3.103/2.306/1.336/0.725
     por 255 y PSNR 30.85/33.80/38.11/42.96 dB (determinista y monótono decreciente).
-  - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `hud-tests`.
+  - `core-tests`, `seed-tests`, `synthesis-tests`, `optimization-tests`, `hud-tests`, `synthesis-engine-tests`.
 
 ### Seeds y artefactos
 
@@ -158,7 +177,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   `version >= 10`). Hashes verificados tras v10: landscape `3f38e410…`, coast `ef54fe15…`, swell
   `ab686d20…`, shallow `f08600f5…`, currents `902f9514…`, optics `ce7a3a31…`, world `4666b056…`, geometry
   `c60fd096…`.
-- CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `video`, `preview`, `version`, `help`.
+- CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `generate`, `synthesize`, `video`, `preview`, `version`, `help`.
 - `seedlab video` renderiza frames deterministas `t = start + frame/fps` y los envía por pipe a `ffmpeg` externo
   (libx264 → yuv420p MP4, sin audio). `seedlab preview` abre ventana SDL3+Vulkan y anima seeds v3+/v5/v6 en tiempo
   real

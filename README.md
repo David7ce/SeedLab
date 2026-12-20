@@ -41,8 +41,9 @@ measurable foundation, not an editor, game engine or content generator:
   procedurally synthesized 8 s stereo audio loop; compact embedded deflate-compressed Slang shader and a CRT-free
   dynamic-Vulkan/WinMM runtime ([`intro64k/README.md`](intro64k/README.md), D36/D37).
 - A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
-  plus optional offline LLM authoring adapters, D28/D31), `video`, `preview`, plus CTest unit tests,
-  including CPU-vs-GPU checks and an objective AA-quality check.
+  plus optional offline LLM authoring adapters, D28/D31), `synthesize` (bounded goal -> candidates -> validate ->
+  render/measure -> archive loop with optional provider feedback and Pareto objectives, D38), `video`, `preview`,
+  plus CTest unit tests, including CPU-vs-GPU checks and an objective AA-quality check.
 - Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, image
   metrics (MAE/RMSE/PSNR plus SSIM and edge error, D35), and a deterministic experiment runner with Pareto
   frontier + best-candidate preservation.
@@ -51,7 +52,8 @@ See [`docs/HANDOFF.md`](docs/HANDOFF.md) (handoff for Claude Code / future agent
 [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/SEED_FORMAT.md`](docs/SEED_FORMAT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
-[`docs/RESEARCH.md`](docs/RESEARCH.md), [`intro64k/README.md`](intro64k/README.md) and the active
+[`docs/RESEARCH.md`](docs/RESEARCH.md), [`intro64k/README.md`](intro64k/README.md),
+[`docs/SYNTHESIS_ENGINE.md`](docs/SYNTHESIS_ENGINE.md) and the active
 [`docs/plans/synthesis-engine/TASK_GUIDE.md`](docs/plans/synthesis-engine/TASK_GUIDE.md) task guide.
 
 ## Non-goals (at this stage)
@@ -178,6 +180,10 @@ build\seedlab.exe benchmark seeds\landscape.seed.json --backend cpu --width 640 
 
 # Experiment (landscape v2 seed; see EXPERIMENTS.md)
 build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run
+
+# Synthesis loop v0 (D38; offline procedural or optional --provider LLM; never writes seeds/)
+build\seedlab.exe synthesize --prompt "calm volcanic coast at dusk" --motif volcanic-coast --seed 3 --variants 2 --output experiments\synthesis
+build\seedlab.exe synthesize --prompt "match this reference coast" --motif volcanic-coast --seed 3 --variants 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --max-wall-ms 1000 --backend gpu --output experiments\synthesis-ref
 
 # Video: deterministic frames piped to ffmpeg (seed duration/fps by default)
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
@@ -366,7 +372,8 @@ free) = 20,696 bytes packed SPIR-V + 15,656 bytes runtime/PE/audio; raw SPIR-V 6
 ratio 31.8%; `[noinline]` shader helpers); fixed 960x540 animated window, 8 s synthesized stereo audio loop
 (120 BPM Am-F-C-G, 32 ms startup synthesis); temporary instrumentation measured 2.70 ms/frame submit-to-idle
 (uncapped, `IMMEDIATE` present) and verified `waveOutOpen=0` with playback advancing; `intro64k-size` CTest
-enforces the budget. CTest count: 24 on Windows (including `intro64k-size`), 23 on Linux CI (target omitted).
+enforces the budget. CTest count: 25 on Windows (including `intro64k-size` and `synthesis-engine-tests`),
+24 on Linux CI (Windows-only `intro64k-size` omitted).
 
 Full methodology, profiling/energy tables, memory figures, backend agreement, experiment results and
 optimization log are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
@@ -396,15 +403,17 @@ shaders/objects.slang           charged-object simulation compute pass (gravity,
 src/core/                       types, math, SHA-256/PCG hashes, PCG32 RNG, JSON DOM/parser
 src/seed/                       seed structs, strict loader/validator (v1..v12), canonical JSON, seed id
 src/synthesis/                  procedural landscape operations (CPU reference), clouds, ecosystems, candidates,
-                               motif generator + optional offline LLM authoring adapters
+                               motif generator, optional offline LLM authoring adapters and bounded
+                               `synthesize` loop (GoalSpec -> runSynthesis -> synthesis.json)
 src/runtime/                    backend boundary, CPU renderer, Session, resolution/samples/time rules
 src/graphics/                   Vulkan device (headless + window), compute renderer, PNG writer
 src/optimization/               image metrics, benchmark statistics, experiment runner
-src/cli/main.cpp                CLI + video export + live preview + generate contact sheet
+src/cli/main.cpp                CLI + video export + live preview + generate contact sheet + synthesize
 src/cli/hud.hpp                 tiny dependency-free HUD bitmap font/bar/help panel
 src/cli/sheet.hpp               header-only contact-sheet grid composition and label truncation
 tests/                          unit tests, CPU/GPU checks, AA quality check
-docs/                           architecture, roadmap, decisions, benchmarks, seed format, experiments
+docs/                           architecture, roadmap, decisions, benchmarks, seed format, experiments,
+                               synthesis engine, plans (synthesis-engine task guide)
 scripts/bootstrap.ps1           pinned tool download (Slang, optional Vulkan validation)
 scripts/package.ps1             portable Windows x64 release ZIP (seeds, docs, gallery, demo, 64K intro)
 scripts/pack-intro64k.py        packs intro64k.spv into intro64k/shader_data.inc (raw deflate)
@@ -462,6 +471,11 @@ experiments/run/                generated example experiment (ignored by git)
 - Contact sheets (`generate --sheet`) use fixed 320x180 tiles with 2 AA samples from the seed, 20 px label bars and
   the uncompressed PNG writer (~1 MiB for six tiles); columns, simulation time and backend are configurable.
   Preview gallery selection is session-local and does not persist edits or selection.
+- Synthesis Loop v0 (`synthesize`, D38) is bounded to 8 variants x 2 rounds (16 candidates), prompt <=16,384 chars
+  and sequential provider calls; it requires v13 seeds (including `--reference-seed`), never writes `seeds/`, and
+  has no semantic/vision score or energy constraint in this version (NVML energy remains in `benchmark`).
+  `max_gpu_ms` and the `gpu_ms` objective need valid Vulkan timestamps; otherwise candidates/constraint checks are
+  reported as `unverified`/`unavailable`. Live provider quality is untested without API keys; fake transports cover LLM paths.
 
 ## Licence
 

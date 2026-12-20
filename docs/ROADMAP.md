@@ -16,7 +16,7 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 - [x] `seedlab.seed` versionado v1–v13, validación estricta, JSON canónico, SHA-256 seed id; v1–v12 siguen
       cargando y conservan hashes verificados.
 - [x] Núcleo determinista (PCG hash/noise, PCG32 RNG) compartido CPU/Slang; sin dependencias pesadas.
-- [x] CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `generate`, `video`, `preview`/`play`.
+- [x] CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `generate`, `synthesize`, `video`, `preview`/`play`.
 - [x] CI GitHub Actions Windows + Ubuntu (verde); build Linux/WSL2 verificado.
 - [x] Medición opcional de energía GPU vía NVML (W medios, J/frame, J total; sin dependencia de build).
 - [x] Release portable Windows x64 (`scripts/package.ps1`): exe+shaders, seeds, docs, galería, vídeo demo, `.cmd`;
@@ -62,13 +62,13 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       fullscreen, toggle `E` de erosión en el mismo instante, HUD, captura PNG y `.cmd` de lanzamiento.
 
 ### Medición y calidad
-- [x] 24/24 CTest en Windows (23/23 en Linux CI; `intro64k-size` solo Windows): core, seeds, síntesis,
-      optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/optics/world/geometry/volcano/erosion/
-      rings/undersea-cave/archipelago/glacier/canyon/archipelago-cached/glacier-cached (MAE ~0.03/255, PSNR ~63 dB;
-      no se rebajan umbrales) + tamaño 64K.
+- [x] 25/25 CTest en Windows (24/24 en Linux CI; `intro64k-size` solo Windows): core, seeds, síntesis, optimización,
+      AA, `synthesis-engine-tests` y paridad CPU/GPU match/coast/swell/shallow/currents/optics/world/geometry/volcano/
+      erosion/rings/undersea-cave/archipelago/glacier/canyon/archipelago-cached/glacier-cached (MAE ~0.03/255,
+      PSNR ~63 dB; no se rebajan umbrales) + tamaño 64K.
 - [x] Hashes legacy v1–v12 recheckeados tras cada slice (15 seeds existentes verificadas intactas tras v13);
       v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
-- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D36 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D38 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
 - [x] Métricas perceptuales/estructurales (D35): `ssim` (ventanas 8×8, RGB) y `edge_mae` (gradiente central) en
       `ImageMetrics`, `experiment.json` y columnas CLI; `aa-quality-check` verifica monotonía SSIM/edge con las
       muestras (SSIM 0.9466→0.9960, edge 2.64→0.62 /255); ~70–80 ms CPU por par 1280×720; sin cambio de runtime.
@@ -84,10 +84,19 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ### P1 - Síntesis IA / Synthesis Engine (guía activa)
 - Guía de tareas: `docs/plans/synthesis-engine/TASK_GUIDE.md` (+ `IMPLEMENTATION_PLAN.md`,
   `REPOSITORY_BASELINE.md`). Carril separado del renderer: no mezclar con nubes/TAA ni tocar 64K.
-- [ ] Fase 0: auditoría del checkout real y ADR (siguiente D libre) con el alcance del MVP.
-- [ ] Fase 1: Synthesis Loop v0 (`GoalSpec` + orquestador + `seedlab synthesize`, persistencia
-      autocontenida, constraints, referencia opcional, feedback opcional de 2ª ronda, tests con
-      `HttpTransport` falso, CPU sin red).
+- [x] Fase 0: auditoría del checkout real y D38 con el alcance del MVP; capacidades reutilizadas
+      (`authorSeed`/`generateSeed`/`Session`/métricas/contact sheet), sin `WorldIR` nuevo.
+- [x] Fase 1: Synthesis Loop v0 (D38) en `src/synthesis/synthesize.{hpp,cpp}` + `seedlab synthesize`: `GoalSpec` v1,
+      proveedor opcional (offline procedural sin clave; LLM solo por invocación explícita), límites 8×2=16
+      candidatos, validación v13 antes de renderizar, constraints wall/GPU (`pass`/`fail`/`unavailable` →
+      `feasible`/`infeasible`/`unverified`), objetivos explícitos y Pareto sin score universal, referencia v13
+      opcional renderizada, feedback de 2ª ronda registrado, archivo autocontenido (`candidate_*.seed.json/.png/
+      .provenance.json`, `reference.*`, `sheet.png`, `synthesis.json`) sin tocar `seeds/`; `synthesis-engine-tests`
+      (CPU, transporte falso); `docs/SYNTHESIS_ENGINE.md`; 25/25 CTest Windows, smoke CPU y GPU (RTX 2060 SUPER).
+- [ ] Fase 2: búsqueda guiada/mutaciones deterministas (`explore`-style) como proposer offline junto al LLM,
+      manteniendo intacta la fórmula/semántica de `experiment` y midiendo la frontera observada.
+- [ ] Fase 3: operadores/algoritmos propuestos por IA con compilación/validación aislada y baseline (solo tras
+      evidencia de límite real; nunca ejecutar código libre del modelo en el proceso principal).
 
 ### P1 — Demoscene / energía
 - [ ] Nubes/atmósfera más ricas (volumen ligero / scattering) y TAA.

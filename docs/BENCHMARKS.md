@@ -630,6 +630,22 @@ and within budget:
   stays alive. Synthesized 120 BPM Am-F-C-G stereo loop (pad, bass, arp, drums, echo), no audio file asset.
 - `pwsh build.ps1`: 24/24 Windows CTest (23/23 Linux CI). Not done: second GPU vendor/device validation.
 
+### Synthesis Loop v0 (D38, 2026-12-20)
+
+No renderer/shader/seed-format change; measurements below are small CLI smoke checks, not performance claims:
+- `pwsh build.ps1`: **25/25 CTest on Windows** (24 functional/parity/unit + Windows-only `intro64k-size`);
+  new `synthesis-engine-tests` ran in ~1.55 s on CPU. Linux CI not run locally; workflow runs 24 tests.
+- CPU smoke (`--backend cpu --width 64 --height 36 --samples 1 --warmup 0 --frames 1`, 2 procedural
+  candidates, v13 reference): candidate-00 wall 26.758 ms / MAE 0 / SSIM 1 / edge 0; candidate-01 wall
+  25.436 ms / MAE 0.05699 / SSIM 0.6628 / edge 0.02239; both feasible, 2-objective Pareto both;
+  `sheet.png` 132x36; archive complete.
+- GPU smoke (RTX 2060 SUPER, Vulkan, 320x180, 1 sample, warmup 1 / frames 3, objectives
+  `wall_ms,gpu_ms,mae`, constraints 1000 ms each): candidate-00 wall 1.109 ms / GPU 0.948 ms / MAE 0 /
+  SSIM 1 / edge 0; candidate-01 wall 1.793 ms / GPU 1.174 ms / MAE 0.06007 / SSIM 0.6914 / edge 0.01530;
+  both feasible; Pareto `candidate-00`; `sheet.png` 644x180.
+- Live LLM calls are not benchmarked (no API keys); LLM paths are covered by fake-transport tests. The
+  existing `experiment` score/formula and all renderer benchmarks are unchanged.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |

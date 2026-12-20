@@ -1025,6 +1025,64 @@ procedural music while shrinking ~9% on disk and leaving 29,184 bytes for future
 960x540 single scene, Windows x64 MSVC-only, no text/logo/CPU fallback/resize handling, fixed audio level with no
 mute/volume/device selection, and the embedded shader header must still be regenerated manually after edits.
 
+### D38. Synthesis Loop v0: bounded goal -> candidates -> evidence (`seedlab synthesize`) (2026-12-20)
+
+**Context.** The synthesis-engine task guide (`docs/plans/synthesis-engine/TASK_GUIDE.md`, organized from the
+incoming Codex package) asks for the first end-to-end AI-assisted synthesis loop over existing SeedLab
+capabilities: explicit goal -> candidates -> validation -> runtime measurement -> evidence/archive, without
+expanding graphics, inventing a universal quality score or making an LLM mandatory at runtime. Audit of current
+HEAD confirmed reusable pieces: `authorSeed`/`HttpTransport`/repair/provenance, deterministic `generateSeed`,
+`runtime::Session`, metrics and `composeContactSheet`; existing `experiment` retains its own formula.
+
+**Decision.** Add `synthesis::GoalSpec` (version 1 prompt/constraints/provider/motif/variants/rounds/objectives/
+reference path) and `runSynthesis` in `src/synthesis/synthesize.{hpp,cpp}` (linked into `seedlab_gpu`, because it
+uses `runtime::Session`; `seedlab_core` stays Vulkan/SDL-free), plus CLI `seedlab synthesize`:
+- **Proposers:** offline deterministic `generateSeed(motif, seed, variant)` when `--provider` is omitted (no API
+  key/network); otherwise the existing `authorSeed` adapter with explicit provider and injected `HttpTransport`
+  (CLI passes `curlTransport`). Sequential calls only; max 8 variants × 2 rounds = 16 candidates.
+- **Validation:** every seed passes strict current v13 validation before rendering; invalid or failed proposals
+  are recorded (`proposal_failed`/`validation_failed`) without blocking other candidates. `seeds/` is never written.
+- **Measurement:** same protocol as `experiment` (warmup, timed frames without readback collecting wall and valid
+  GPU timestamps, two readback renders for image/hash/determinism). Resolution is locked for the run (from the
+  reference or first valid candidate) so image metrics compare equal sizes.
+- **Evaluation:** no scalar score. Reference `--reference-seed` (strict v13, rendered by the runtime, archived as
+  `reference.seed.json`/`reference.png`) enables MAE/RMSE/PSNR/SSIM/edge_mae; without it, metrics are `null` and
+  raw technical metrics + contact sheet are left for human visual review. Objectives are explicit (`wall_ms`,
+  `gpu_ms`, `mae`, `ssim`, `edge_mae`); default `wall_ms` (+ `mae` with reference); Pareto is computed only over
+  feasible rendered candidates with all configured objective values.
+- **Constraints:** `max_wall_ms` (always measured) and `max_gpu_ms` (only valid GPU timestamps; otherwise
+  constraint `unavailable` -> candidate `unverified`, never claimed as passed). No energy constraint in v0; NVML
+  energy stays in `benchmark`.
+- **Second round:** `--rounds 2` requires `--provider`; the round-2 prompt appends a structured summary of prior
+  results (status, seed id, feasibility, raw wall/GPU means, reference metrics, unmet constraints), recorded in
+  `rounds[].prompt` and provenance. No parallel provider calls.
+- **Archive:** `candidate_XX.seed.json`, `.png`, `.provenance.json`, `synthesis.json` (format
+  `seedlab.synthesis` v1), optional reference files and `sheet.png` contact sheet using `cli::sheet.hpp`.
+- **Docs/tests:** new `docs/SYNTHESIS_ENGINE.md`; task guide moved/renamed to `docs/plans/synthesis-engine/`
+  (`TASK_GUIDE.md`, `IMPLEMENTATION_PLAN.md`, `REPOSITORY_BASELINE.md`, `README.md`); new test
+  `synthesis-engine-tests` with fake transport and CPU-only low-res sessions.
+
+**Measured/verified (2026-12-20, Windows x64 MSVC 19.52, RTX 2060 SUPER; D37 + guide reorg HEAD `7dc3a78`).**
+- `pwsh build.ps1`: **25/25 CTest on Windows** (24 functional/parity/unit + Windows-only `intro64k-size`), all
+  passed; `synthesis-engine-tests` ~1.55 s; no existing test/hash/threshold changed. Linux CI not run locally;
+  workflow will run 24 tests after push (`intro64k-size` omitted).
+- CLI CPU smoke (64×36, 1 sample, 0 warmup / 1 frame, 2 procedural candidates, v13 reference): candidate-00 wall
+  26.758 ms / MAE 0 / SSIM 1 / edge 0; candidate-01 wall 25.436 ms / MAE 0.05699 / SSIM 0.6628 / edge 0.02239;
+  both feasible, 2-objective Pareto both; `sheet.png` 132×36.
+- CLI GPU smoke (RTX 2060 SUPER, 320×180, 1 sample, 1 warmup / 3 frames, objectives `wall_ms,gpu_ms,mae`,
+  constraints 1000 ms): candidate-00 1.109 ms wall / 0.948 ms GPU / MAE 0 / SSIM 1 / edge 0; candidate-01
+  1.793 ms / 1.174 ms / MAE 0.06007 / SSIM 0.6914 / edge 0.01530; both feasible; Pareto `candidate-00`;
+  sheet 644×180. Values are small smoke measurements, not a benchmark claim.
+- Live provider calls not exercised (no API keys); fake DeepSeek transport tests two rounds/feedback, repair
+  (attempts 2, repaired true) and proposal failure while another candidate renders. Fake/CPU tests require no
+  Vulkan device or network; `synthesis-engine-tests` links `seedlab_gpu` only for `runtime::Session`.
+
+**Consequences.** SeedLab now has a bounded, auditable synthesis loop over v13 seeds with offline and optional
+LLM proposers, hard constraints, raw evidence, optional reference fidelity and explicit Pareto objectives, while
+keeping deterministic runtime/render paths and existing `experiment` behavior untouched. Limits: no vision
+judge/semantic score, no energy constraint, no auto-accepted winner, max 16 candidates/2 rounds, no arbitrary code
+generation; live provider quality and Phase 2 guided mutations/operator discovery remain future work.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

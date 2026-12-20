@@ -27,7 +27,7 @@ and an optimization loop around them. The CLI is the primary interface. Optional
 ```
 
 - `seedlab_core` is pure C++23 (Threads only). It can be tested without a GPU or window.
-- `seedlab_gpu` owns Vulkan and SDL3. CLI, benchmark and experiment talk to backends through
+- `seedlab_gpu` owns Vulkan and SDL3. CLI, benchmark, experiment and synthesis talk to backends through
   `runtime::Session`, `runtime::RenderOptions`, `runtime::RenderOutcome`, `runtime::RenderReport`.
 - The renderer is headless-first: `graphics::Device::init(nullptr, validate)` creates a compute device with no
   surface or swapchain extensions. SDL3 is used only for the optional `preview` command (window, events, Vulkan
@@ -422,6 +422,29 @@ as unmeasured.
   bottom 20 px label bar drawn with the HUD font (`<motif|provider> <seed> v<variant> | <seedid8>`, truncated with
   `...`). `--sheet` without `--output` writes seeds to `generated/`; sheet-only options require `--sheet`.
 
+## Synthesis Loop v0 (D38, `seedlab synthesize`)
+
+- `src/synthesis/synthesize.{hpp,cpp}` (compiled into `seedlab_gpu` because it uses `runtime::Session`; no
+  Vulkan/SDL dependency added to `seedlab_core`) provides `GoalSpec` (version 1: prompt, optional provider/motif,
+  seed, variants 1..8, rounds 1..2, max attempts, constraints, objectives, optional reference seed, sheet columns),
+  `runSynthesis(session, goal, options, transport)` and `synthesisJson(result)`.
+- Proposers: offline deterministic `generateSeed` when `provider` is empty, or the existing `authorSeed` adapter
+  through an injected `HttpTransport` (CLI uses `curlTransport`; tests use fake transports). No LLM call happens in
+  render/benchmark/experiment/video/preview/runtime. Every candidate passes strict v13 `validateSeed` before entering
+  the renderer; resolution is locked across the run so image metrics compare equal-sized images.
+- Measurement reuses the experiment-style protocol (warmup, timed renders with readback off, two readback renders
+  for image/hash/determinism) and `optimization::compareImages` when a `--reference-seed` (strict v13) is rendered and
+  archived. Without a reference, candidate metrics are `null`; no semantic quality score is invented.
+- Constraints `max_wall_ms`/`max_gpu_ms` produce per-candidate checks (`pass`/`fail`/`unavailable`); feasibility is
+  `feasible`/`infeasible`/`unverified`. Objectives (`wall_ms`, `gpu_ms`, `mae`, `ssim`, `edge_mae`) define Pareto
+  dominance over feasible rendered candidates with complete values; there is no scalar score or automatic winner.
+- `--rounds 2` (requires a provider) appends a structured summary of previous results to the next prompt and records
+  the prompt/feedback flag in `rounds`; provenance files record authorship for every validated candidate. The archive
+  contains `candidate_XX.seed.json/.png/.provenance.json`, optional `reference.seed.json/.png`, `sheet.png` contact
+  sheet and `synthesis.json` (`seedlab.synthesis` v1). It never writes `seeds/`.
+- The existing `experiment` runner and its `wall_ms_mean * (1 + 8 * mean_abs_error)` score are unchanged; see
+  `docs/SYNTHESIS_ENGINE.md` for CLI options, archive schema details, tests and v0 limits.
+
 ## Tests
 
 | CTest name | Source | What it covers |
@@ -444,6 +467,7 @@ as unmeasured.
 | `backend-cpu-gpu-glacier-cached` | `tests/backend_check.cpp` | same check on glacier_cached v13 at t = 3 s (cached terrain + geometry icebergs; MAE 0.0306/255, PSNR 63.27 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonic MAE/SSIM/edge_mae, prints RMSE/PSNR/SSIM/edge_mae |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
+| `synthesis-engine-tests` | `tests/synthesis_engine_tests.cpp` | Synthesis Loop v0 validation/limits/provider/objective checks; offline procedural archive + deterministic re-run; reference fidelity and deterministic Pareto dominance; wall constraint fail; GPU constraint unavailable -> unverified; fake DeepSeek transport two-round feedback/repair/proposal failure on CPU low-res session (no Vulkan device/network) |
 | `intro64k-size` (Windows/MSVC only) | `intro64k/check_size.cmake` | `seedlab64k.exe` exists and is ≤ 65,536 bytes; Linux CI omits the Windows-only target/test |
 
 ### 64K Intro standalone target (D36/D37)

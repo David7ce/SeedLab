@@ -13,6 +13,7 @@
 #include "synthesis/authoring.hpp"
 #include "synthesis/generate.hpp"
 #include "synthesis/landscape.hpp"
+#include "synthesis/synthesize.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -46,6 +47,7 @@ Usage:
   seedlab experiment <seed.json> [options]
   seedlab generate --motif NAME --seed N [--variants K] [--output PATH]
   seedlab generate --prompt TEXT --provider deepseek|claude [--seed N] [--variants K] [--attempts N] [--output PATH]
+  seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
   seedlab video <seed.json> [options]
   seedlab preview|play <seed.json> [options]
   seedlab version
@@ -92,6 +94,24 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
   --backend gpu|cpu     contact-sheet render backend (default gpu)
   --shaders DIR         shaders directory for contact-sheet rendering
   --validate            enable Vulkan validation layers for contact-sheet rendering
+
+Synthesize options (bounded loop: goal -> candidates -> validate -> render/measure -> archive; never writes seeds/):
+  --prompt TEXT         goal intent (required; recorded as data, never executed as code)
+  --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic procedural candidates
+  --motif NAME          procedural motif when --provider is omitted (default volcanic-coast)
+  --variants N          candidates per round, 1..8 (default 2)
+  --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
+  --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
+  --seed N              base seed number (default 1)
+  --reference-seed PATH optional explicit reference seed rendered by the runtime for fidelity metrics
+  --max-wall-ms F       hard constraint on mean wall time per render (ms)
+  --max-gpu-ms F        hard constraint on mean GPU pass time (ms; unverified without valid GPU timestamps)
+  --objectives LIST     comma list: wall_ms, gpu_ms, mae, ssim, edge_mae (default wall_ms, plus mae with reference)
+  --warmup N            warmup renders per candidate (default 1)
+  --frames N            timed renders per candidate (default 3)
+  --output DIR          synthesis archive directory (default experiments/synthesis)
+  --sheet-columns N     contact-sheet columns, 1..16 (default 3)
+  plus common render options (--backend, --width/--height/--scale/--threads/--samples/--time, --shaders, --validate)
 
 Video options (requires ffmpeg with libx264 on PATH or --ffmpeg):
   --output FILE.mp4     video output path (default seedlab.mp4)
@@ -1501,6 +1521,284 @@ int cmdGenerate(int argc, char** argv, const char* argv0) {
     return 0;
 }
 
+struct SynthesisObjectiveParse {
+    bool ok = false;
+    std::vector<synthesis::GoalObjective> objectives;
+    std::string error;
+};
+
+std::string trimText(std::string text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
+        text.erase(text.begin());
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n'))
+        text.pop_back();
+    return text;
+}
+
+std::vector<synthesis::GoalObjective> parseSynthesisObjectives(std::string_view text) {
+    std::vector<synthesis::GoalObjective> objectives;
+    std::string token;
+    auto flush = [&]() {
+        const std::string trimmed = trimText(token);
+        if (trimmed.empty())
+            throw std::runtime_error("--objectives contains an empty objective");
+        const auto objective = synthesis::parseGoalObjective(trimmed);
+        if (!objective)
+            throw std::runtime_error("unknown objective '" + trimmed +
+                                     "' (expected wall_ms, gpu_ms, mae, ssim, edge_mae)");
+        objectives.push_back(*objective);
+        token.clear();
+    };
+    for (char c : text) {
+        if (c == ',')
+            flush();
+        else
+            token += c;
+    }
+    if (!token.empty() || !text.empty())
+        flush();
+    if (objectives.empty())
+        throw std::runtime_error("--objectives must list at least one objective");
+    return objectives;
+}
+
+int cmdSynthesize(int argc, char** argv, const char* argv0) {
+    CommonOptions common;
+    synthesis::GoalSpec goal;
+    synthesis::SynthesisOptions options;
+    bool promptSpecified = false;
+    bool providerSpecified = false;
+    bool referenceSpecified = false;
+    bool objectivesSpecified = false;
+    std::string referencePath;
+    std::string objectivesText;
+    std::vector<std::string> positional;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            std::cout << USAGE;
+            return 0;
+        }
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc)
+                throw std::runtime_error(arg + " needs a value");
+            return argv[++i];
+        };
+        if (arg == "--prompt") {
+            goal.prompt = value();
+            promptSpecified = true;
+            continue;
+        }
+        if (arg == "--provider") {
+            goal.provider = value();
+            providerSpecified = true;
+            continue;
+        }
+        if (arg == "--motif") {
+            goal.motif = value();
+            continue;
+        }
+        if (arg == "--variants") {
+            goal.variants = parseU32(value(), arg);
+            continue;
+        }
+        if (arg == "--rounds") {
+            goal.rounds = parseU32(value(), arg);
+            continue;
+        }
+        if (arg == "--attempts") {
+            goal.maxAttempts = parseU32(value(), arg);
+            continue;
+        }
+        if (arg == "--seed") {
+            goal.seedNumber = parseU32(value(), arg);
+            continue;
+        }
+        if (arg == "--reference-seed") {
+            referencePath = value();
+            referenceSpecified = true;
+            continue;
+        }
+        if (arg == "--max-wall-ms") {
+            goal.constraints.maxWallMs = static_cast<double>(parseFloat(value(), arg));
+            continue;
+        }
+        if (arg == "--max-gpu-ms") {
+            goal.constraints.maxGpuMs = static_cast<double>(parseFloat(value(), arg));
+            continue;
+        }
+        if (arg == "--objectives") {
+            objectivesText = value();
+            objectivesSpecified = true;
+            continue;
+        }
+        if (arg == "--warmup") {
+            const std::uint32_t v = parseU32(value(), arg);
+            if (v > 10000)
+                throw std::runtime_error("--warmup must be in [0, 10000]");
+            options.warmup = static_cast<int>(v);
+            continue;
+        }
+        if (arg == "--frames") {
+            const std::uint32_t v = parseU32(value(), arg);
+            if (v < 1 || v > 10000)
+                throw std::runtime_error("--frames must be in [1, 10000]");
+            options.frames = static_cast<int>(v);
+            continue;
+        }
+        if (arg == "--output") {
+            options.outputDir = value();
+            continue;
+        }
+        if (arg == "--sheet-columns") {
+            goal.sheetColumns = parseU32(value(), arg);
+            continue;
+        }
+        if (needsValue(arg)) {
+            const std::string v = value();
+            bool handled = false;
+            applyCommonOption(arg, i, argc, argv, common, handled, v);
+            if (!handled)
+                throw std::runtime_error("unknown option " + arg);
+            continue;
+        }
+        bool handled = false;
+        applyCommonOption(arg, i, argc, argv, common, handled);
+        if (handled)
+            continue;
+        if (!arg.empty() && arg[0] == '-')
+            throw std::runtime_error("unknown option " + arg);
+        positional.push_back(arg);
+    }
+
+    if (!positional.empty())
+        throw std::runtime_error("synthesize does not accept positional arguments (use --prompt)");
+    if (!promptSpecified || goal.prompt.empty())
+        throw std::runtime_error("synthesize requires --prompt TEXT");
+    if (providerSpecified && goal.provider.empty())
+        throw std::runtime_error("--provider must not be empty (omit it for procedural candidates)");
+    if (referenceSpecified) {
+        if (referencePath.empty())
+            throw std::runtime_error("--reference-seed must not be empty");
+        goal.referenceSeedPath = referencePath;
+    }
+    if (objectivesSpecified)
+        goal.objectives = parseSynthesisObjectives(objectivesText);
+
+    runtime::Backend backend = runtime::Backend::Gpu;
+    if (!common.backend.empty()) {
+        const auto parsed = runtime::parseBackend(common.backend);
+        if (!parsed)
+            throw std::runtime_error("unknown backend '" + common.backend + "' (expected gpu or cpu)");
+        backend = *parsed;
+    }
+    const std::string shaderDir = resolveShaderDir(argv0, common.shaders);
+    runtime::Session session(backend, shaderDir, common.validate);
+    options.render.width = common.width;
+    options.render.height = common.height;
+    options.render.scale = common.scale;
+    options.render.threads = common.threads;
+    options.render.samples = common.samples;
+    options.render.time = common.time;
+
+    synthesis::HttpTransport transport;
+    if (!goal.provider.empty())
+        transport = synthesis::curlTransport;
+    const synthesis::SynthesisResult result = synthesis::runSynthesis(session, goal, options, transport);
+
+    std::cout << "seedlab synthesize\n";
+    std::cout << "  goal: " << result.goal.prompt << "\n";
+    std::cout << "  authoring: "
+              << (result.goal.provider.empty() ? "procedural motif=" + result.goal.motif : result.goal.provider)
+              << "\n";
+    std::cout << "  backend: " << runtime::backendName(result.backend) << " (" << result.deviceName << ")\n";
+    std::cout << "  resolution: " << result.width << "x" << result.height << " | time: "
+              << formatMetric(result.time, 2) << " s | warmup: " << result.warmup << " | frames: " << result.frames
+              << "\n";
+    std::cout << "  reference: "
+              << (result.reference.available ? result.reference.seedId.substr(0, 16) + "..." :
+                                               "none (technical metrics only; visual review required)")
+              << "\n";
+    std::cout << "  objectives: ";
+    for (std::size_t i = 0; i < result.objectives.size(); ++i) {
+        if (i != 0)
+            std::cout << ", ";
+        std::cout << synthesis::objectiveName(result.objectives[i])
+                  << (synthesis::objectiveMaximize(result.objectives[i]) ? " (max)" : " (min)");
+    }
+    std::cout << "\n  constraints: ";
+    bool wroteConstraint = false;
+    if (result.goal.constraints.maxWallMs) {
+        std::cout << "max_wall_ms=" << formatMetric(*result.goal.constraints.maxWallMs);
+        wroteConstraint = true;
+    }
+    if (result.goal.constraints.maxGpuMs) {
+        if (wroteConstraint)
+            std::cout << ", ";
+        std::cout << "max_gpu_ms=" << formatMetric(*result.goal.constraints.maxGpuMs);
+        wroteConstraint = true;
+    }
+    if (!wroteConstraint)
+        std::cout << "none";
+    std::cout << "\n  rounds: " << result.rounds.size() << " | variants/round: " << result.goal.variants
+              << " | candidates: " << result.candidates.size() << "\n\n";
+
+    std::printf("  %-12s %-5s %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", "label", "round", "status",
+                "feasibility", "wall_ms", "gpu_ms", "mae", "ssim", "edge_mae", "pareto", "seed");
+    std::size_t rendered = 0, feasible = 0, unverified = 0, infeasible = 0;
+    std::vector<std::string> paretoLabels;
+    for (const synthesis::CandidateRecord& c : result.candidates) {
+        if (c.status == "rendered")
+            ++rendered;
+        if (c.feasibility == "feasible")
+            ++feasible;
+        else if (c.feasibility == "unverified")
+            ++unverified;
+        else if (c.feasibility == "infeasible")
+            ++infeasible;
+        if (c.pareto)
+            paretoLabels.push_back(c.label);
+        if (c.status != "rendered") {
+            std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
+                        c.status.c_str(), c.feasibility.c_str(), "-", "-", "-", "-", "-", "-", "-");
+            std::cout << "      error: " << c.error << "\n";
+            continue;
+        }
+        const std::string wall = formatMetric(c.wallMs.mean);
+        const std::string gpu = c.gpuTimingValid ? formatMetric(c.gpuMs.mean) : "-";
+        const std::string mae = c.hasReferenceMetrics ? formatMetric(c.metrics.meanAbsError, 5) : "-";
+        const std::string ssim = c.hasReferenceMetrics ? formatMetric(c.metrics.ssim, 4) : "-";
+        const std::string edge = c.hasReferenceMetrics ? formatMetric(c.metrics.edgeMeanAbsError, 5) : "-";
+        const std::string seedShort = c.seedId.substr(0, 8);
+        std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
+                    c.status.c_str(), c.feasibility.c_str(), wall.c_str(), gpu.c_str(), mae.c_str(), ssim.c_str(),
+                    edge.c_str(), c.pareto ? "yes" : "no", seedShort.c_str());
+    }
+    std::cout << "\n  summary: rendered " << rendered << "/" << result.candidates.size() << " | feasible " << feasible
+              << " | unverified " << unverified << " | infeasible " << infeasible << "\n";
+    std::cout << "  pareto: ";
+    if (paretoLabels.empty()) {
+        std::cout << "none\n";
+    } else {
+        for (std::size_t i = 0; i < paretoLabels.size(); ++i) {
+            if (i != 0)
+                std::cout << ", ";
+            std::cout << paretoLabels[i];
+        }
+        std::cout << "\n";
+    }
+    if (!result.sheetFile.empty())
+        std::cout << "  sheet: " << (result.outputDir / result.sheetFile).string() << "  " << result.sheetWidth << "x"
+                  << result.sheetHeight << "\n";
+    std::cout << "  archive: " << (result.outputDir / "synthesis.json").string() << "\n";
+    if (rendered == 0) {
+        std::cerr << "error: no candidate was rendered (archive written for inspection)\n";
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 2) {
@@ -1519,6 +1817,7 @@ int main(int argc, char** argv) {
         if (command == "benchmark") return cmdBenchmark(argc, argv, argv[0]);
         if (command == "experiment") return cmdExperiment(argc, argv, argv[0]);
         if (command == "generate") return cmdGenerate(argc, argv, argv[0]);
+        if (command == "synthesize") return cmdSynthesize(argc, argv, argv[0]);
         if (command == "video") return cmdVideo(argc, argv, argv[0]);
         if (command == "preview" || command == "play") return cmdPreview(argc, argv, argv[0]);
         std::fprintf(stderr, "unknown command '%s' (see 'seedlab help')\n", command.c_str());
