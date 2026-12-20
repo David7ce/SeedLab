@@ -97,8 +97,12 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       `explore::generateCandidates` (4 knobs de ejecución), base v13 archivada `base.seed.json` (no referencia
       implícita), provenance/mutación y evaluación con constraints/objetivos/Pareto de D38 sin tocar `experiment`;
       tests ampliados y smoke CPU 64×36 (Pareto candidate-00/01) y GPU RTX 2060 SUPER 320×180 (Pareto candidate-01).
-- [ ] Fase 2b: búsqueda guiada real (selección/mutaciones condicionadas por constraints/objetivos, espacio de
-      parámetros visuales/ops) manteniendo intacta la fórmula/semántica de `experiment` y midiendo la frontera.
+- [x] Fase 2b (D40): espacios de mutación `execution|visual|mixed` (`explore::generateMutationCandidates`; legacy
+      `generateCandidates` intacto), 2ª ronda guiada determinista por factibilidad/Pareto local con fallbacks
+      registrados (`parent_seeds`, `parent_seed_id`/`parent_label` en provenance/JSON); tests ampliados
+      `optimization-tests` y `synthesis-engine-tests`; smokes CPU visual y GPU mixed (25/25 CTest Windows).
+- [ ] Fase 2c: mutar parámetros de `world.operations`/geometría o combinaciones de operadores válidas y medir la
+      frontera observada; después Fase 3 operadores/algoritmos generados.
 - [ ] Fase 3: operadores/algoritmos propuestos por IA con compilación/validación aislada y baseline (solo tras
       evidencia de límite real; nunca ejecutar código libre del modelo en el proceso principal).
 

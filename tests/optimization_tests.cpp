@@ -1,6 +1,7 @@
 #include "optimization/metrics.hpp"
 #include "seed/seed.hpp"
 #include "synthesis/explore.hpp"
+#include "synthesis/generate.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -147,6 +148,72 @@ void testCandidates(const seed::Seed& base) {
     CHECK(small[0].mutation != small[1].mutation);
 }
 
+void testSynthesisMutationSpaces() {
+    using namespace seedlab;
+    const seed::Seed base = synthesis::generateSeed("volcanic-coast", 11, 0);
+    CHECK(seed::validateSeed(base).ok());
+    CHECK(synthesis::mutationSpaceName(synthesis::MutationSpace::Execution) == "execution");
+    CHECK(synthesis::mutationSpaceName(synthesis::MutationSpace::Visual) == "visual");
+    CHECK(synthesis::mutationSpaceName(synthesis::MutationSpace::Mixed) == "mixed");
+    CHECK(synthesis::parseMutationSpace("visual") == synthesis::MutationSpace::Visual);
+    CHECK(!synthesis::parseMutationSpace("cosmic").has_value());
+
+    const auto execution = synthesis::generateMutationCandidates(base, 5, 777, synthesis::MutationSpace::Execution);
+    const auto legacy = synthesis::generateCandidates(base, 5, 777);
+    CHECK(execution.size() == legacy.size());
+    for (std::size_t i = 0; i < execution.size() && i < legacy.size(); ++i) {
+        CHECK(execution[i].label == legacy[i].label);
+        CHECK(execution[i].mutation == legacy[i].mutation);
+        CHECK(seed::seedId(execution[i].seed) == seed::seedId(legacy[i].seed));
+    }
+
+    const auto visual = synthesis::generateMutationCandidates(base, 6, 777, synthesis::MutationSpace::Visual);
+    const auto visualAgain = synthesis::generateMutationCandidates(base, 6, 777, synthesis::MutationSpace::Visual);
+    CHECK(visual.size() == 6);
+    CHECK(visualAgain.size() == visual.size());
+    std::set<std::string> visualMutations;
+    bool visualValid = true;
+    bool visualChanged = true;
+    bool visualName = true;
+    bool visualRepeat = true;
+    const std::string baseId = seed::seedId(base);
+    for (std::size_t i = 0; i < visual.size(); ++i) {
+        visualMutations.insert(visual[i].mutation);
+        visualValid = visualValid && seed::validateSeed(visual[i].seed).ok();
+        visualChanged = visualChanged && seed::seedId(visual[i].seed) != baseId;
+        visualName = visualName && visual[i].mutation.find('.') != std::string::npos &&
+                     visual[i].mutation.find("max_steps=") == std::string::npos;
+        if (i < visualAgain.size())
+            visualRepeat = visualRepeat && visual[i].mutation == visualAgain[i].mutation &&
+                           seed::seedId(visual[i].seed) == seed::seedId(visualAgain[i].seed);
+    }
+    CHECK(visualMutations.size() == visual.size());
+    CHECK(visualValid);
+    CHECK(visualChanged);
+    CHECK(visualName);
+    CHECK(visualRepeat);
+
+    const auto mixed = synthesis::generateMutationCandidates(base, 6, 777, synthesis::MutationSpace::Mixed);
+    const auto mixedAgain = synthesis::generateMutationCandidates(base, 6, 777, synthesis::MutationSpace::Mixed);
+    CHECK(mixed.size() == 6);
+    std::set<std::string> mixedMutations;
+    bool mixedValid = true;
+    bool mixedExec = false;
+    bool mixedVisual = false;
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        mixedMutations.insert(mixed[i].mutation);
+        mixedValid = mixedValid && seed::validateSeed(mixed[i].seed).ok();
+        mixedExec = mixedExec || mixed[i].mutation.rfind("max_steps=", 0) == 0;
+        mixedVisual = mixedVisual || mixed[i].mutation.find('.') != std::string::npos;
+        if (i < mixedAgain.size())
+            mixedValid = mixedValid && mixed[i].mutation == mixedAgain[i].mutation;
+    }
+    CHECK(mixedMutations.size() == mixed.size());
+    CHECK(mixedValid);
+    CHECK(mixedExec);
+    CHECK(mixedVisual);
+}
+
 } // namespace
 
 int main() {
@@ -159,6 +226,7 @@ int main() {
     }
     testMetrics();
     testCandidates(*loaded.seed);
+    testSynthesisMutationSpaces();
     if (failures != 0) {
         std::fprintf(stderr, "%d optimization test(s) failed\n", failures);
         return 1;

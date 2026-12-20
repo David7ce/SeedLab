@@ -42,8 +42,8 @@ measurable foundation, not an editor, game engine or content generator:
   dynamic-Vulkan/WinMM runtime ([`intro64k/README.md`](intro64k/README.md), D36/D37).
 - A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
   plus optional offline LLM authoring adapters, D28/D31), `synthesize` (bounded goal -> candidates -> validate ->
-  render/measure -> archive loop with procedural, deterministic mutation or optional provider proposers, feedback
-  and Pareto objectives, D38/D39), `video`, `preview`,
+  render/measure -> archive loop with procedural, deterministic execution/visual/mixed mutation or optional
+  provider proposers, guided feedback/Pareto objectives, D38–D40), `video`, `preview`,
   plus CTest unit tests, including CPU-vs-GPU checks and an objective AA-quality check.
 - Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, image
   metrics (MAE/RMSE/PSNR plus SSIM and edge error, D35), and a deterministic experiment runner with Pareto
@@ -186,6 +186,7 @@ build\seedlab.exe experiment seeds\landscape.seed.json --output experiments\run
 build\seedlab.exe synthesize --prompt "calm volcanic coast at dusk" --motif volcanic-coast --seed 3 --variants 2 --output experiments\synthesis
 build\seedlab.exe synthesize --prompt "match this reference coast" --motif volcanic-coast --seed 3 --variants 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --max-wall-ms 1000 --backend gpu --output experiments\synthesis-ref
 build\seedlab.exe synthesize --prompt "tune base coast" --proposer mutations --base-seed experiments\ref.seed.json --seed 123 --variants 3 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --output experiments\synthesis-mutations
+build\seedlab.exe synthesize --prompt "guided mixed search" --proposer mutations --mutation-space mixed --base-seed experiments\ref.seed.json --seed 123 --variants 2 --rounds 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --output experiments\synthesis-guided
 
 # Video: deterministic frames piped to ffmpeg (seed duration/fps by default)
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
@@ -477,9 +478,12 @@ experiments/run/                generated example experiment (ignored by git)
   and sequential provider calls; it requires v13 seeds (including `--reference-seed`), never writes `seeds/`, and
   has no semantic/vision score or energy constraint in this version (NVML energy remains in `benchmark`).
   `max_gpu_ms` and the `gpu_ms` objective need valid Vulkan timestamps; otherwise candidates/constraint checks are
-  reported as `unverified`/`unavailable`. Offline `--proposer mutations` only mutates four execution knobs
-  (`max_steps`, `shadow_steps`, `octaves`, `samples`) from a strict v13 `--base-seed`; the base is archived but is
-  not an implicit reference. Live provider quality is untested without API keys; fake transports cover LLM paths.
+  reported as `unverified`/`unavailable`. Offline `--proposer mutations` keeps the legacy `execution` space
+  (`max_steps`, `shadow_steps`, `octaves`, `samples`), adds `visual` bounded single-knob terrain/sun/atmosphere
+  mutations (plus applicable clouds/water amplitude knobs) and `mixed`; `--rounds 2` guides deterministic parents
+  by feasibility/local Pareto (fallbacks recorded). No world-operation/geometry mutation combinations yet; the
+  base is archived but is not an implicit reference. Live provider quality is untested without API keys; fake
+  transports cover LLM paths.
 
 ## Licence
 

@@ -5,10 +5,11 @@ deliberately simple and deterministic: no LLM, no network, no background service
 auditable workflow — generate candidates, execute, compare outputs, measure, mark trade-offs, preserve the best
 candidate — that future structural synthesis and optimization can build on.
 
-> **Separate loop (D38):** `seedlab synthesize` is the bounded goal -> candidates -> validate -> render/measure ->
+> **Separate loop (D38–D40):** `seedlab synthesize` is the bounded goal -> candidates -> validate -> render/measure ->
 > archive loop documented in [`SYNTHESIS_ENGINE.md`](SYNTHESIS_ENGINE.md). It does not reuse the heuristic score below
 > and does not change `experiment` semantics, outputs or tests. Reference fidelity metrics and explicit objectives
-> replace the scalar score for that new flow.
+> replace the scalar score for that new flow. `experiment` still calls the legacy `generateCandidates` execution
+> space unchanged; synthesis adds `generateMutationCandidates` (visual/mixed spaces + guided round 2) separately.
 
 ## Command
 

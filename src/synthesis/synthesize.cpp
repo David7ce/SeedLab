@@ -163,8 +163,76 @@ std::string provenanceText(const CandidateRecord& record, const std::string& rou
     if (record.authoring == "mutation") {
         object["mutation"] = Json(record.mutation);
         object["base_seed_id"] = Json(baseSeedId);
+        object["parent_seed_id"] = Json(record.parentSeedId);
+        object["parent_label"] = Json(record.parentLabel);
     }
     return core::dumpJson(root, true) + "\n";
+}
+
+struct ParentInfo {
+    std::string label;
+    std::string seedId;
+    seed::Seed seed;
+};
+
+bool dominates(const CandidateRecord& a, const CandidateRecord& b,
+               const std::vector<GoalObjective>& objectives);
+bool eligibleForPareto(const CandidateRecord& candidate, const std::vector<GoalObjective>& objectives);
+
+std::vector<ParentInfo> selectMutationParents(const SynthesisResult& result, std::uint32_t completedRound,
+                                              const std::vector<GoalObjective>& objectives,
+                                              const seed::Seed& baseSeed, const std::string& baseSeedId) {
+    std::vector<const CandidateRecord*> roundCandidates;
+    std::vector<const CandidateRecord*> feasibleCandidates;
+    for (const CandidateRecord& candidate : result.candidates) {
+        if (candidate.round != completedRound || candidate.status != "rendered")
+            continue;
+        roundCandidates.push_back(&candidate);
+        if (candidate.feasibility == "feasible")
+            feasibleCandidates.push_back(&candidate);
+    }
+    auto toParents = [](const std::vector<const CandidateRecord*>& source, std::vector<ParentInfo>& out) {
+        for (const CandidateRecord* candidate : source) {
+            if (candidate->seedId.empty())
+                continue;
+            ParentInfo parent;
+            parent.label = candidate->label;
+            parent.seedId = candidate->seedId;
+            parent.seed = candidate->seed;
+            out.push_back(std::move(parent));
+        }
+    };
+
+    std::vector<ParentInfo> parents;
+    if (!feasibleCandidates.empty()) {
+        std::vector<const CandidateRecord*> frontier;
+        for (const CandidateRecord* candidate : feasibleCandidates) {
+            if (!eligibleForPareto(*candidate, objectives))
+                continue;
+            bool dominated = false;
+            for (const CandidateRecord* other : feasibleCandidates) {
+                if (other == candidate || !eligibleForPareto(*other, objectives))
+                    continue;
+                if (dominates(*other, *candidate, objectives)) {
+                    dominated = true;
+                    break;
+                }
+            }
+            if (!dominated)
+                frontier.push_back(candidate);
+        }
+        toParents(frontier.empty() ? feasibleCandidates : frontier, parents);
+    } else {
+        toParents(roundCandidates, parents);
+    }
+    if (parents.empty()) {
+        ParentInfo base;
+        base.label = "base";
+        base.seedId = baseSeedId;
+        base.seed = baseSeed;
+        parents.push_back(std::move(base));
+    }
+    return parents;
 }
 
 bool dominates(const CandidateRecord& a, const CandidateRecord& b,
@@ -270,18 +338,24 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
     if (goal.proposer != "procedural" && goal.proposer != "mutations")
         throw std::invalid_argument("unknown synthesis proposer '" + goal.proposer +
                                     "' (expected procedural or mutations)");
+    if (!parseMutationSpace(goal.mutationSpace))
+        throw std::invalid_argument("unknown mutation space '" + goal.mutationSpace +
+                                    "' (expected execution, visual or mixed)");
     if (goal.proposer == "mutations") {
         if (!goal.provider.empty())
             throw std::invalid_argument("proposer 'mutations' cannot be combined with a provider");
         if (goal.baseSeedPath.empty())
             throw std::invalid_argument("proposer 'mutations' requires a base seed");
-    } else if (!goal.baseSeedPath.empty()) {
-        throw std::invalid_argument("base seed requires proposer 'mutations'");
+    } else {
+        if (!goal.baseSeedPath.empty())
+            throw std::invalid_argument("base seed requires proposer 'mutations'");
+        if (goal.mutationSpace != "execution")
+            throw std::invalid_argument("mutation space requires proposer 'mutations'");
     }
     if (goal.provider.empty()) {
         if (goal.proposer == "procedural" && !isMotif(goal.motif))
             throw std::invalid_argument("unknown procedural motif '" + goal.motif + "'");
-        if (goal.rounds > 1)
+        if (goal.proposer == "procedural" && goal.rounds > 1)
             throw std::invalid_argument("synthesis rounds > 1 requires a provider (feedback loop)");
     } else {
         (void)authoringProvider(goal.provider);
@@ -415,6 +489,8 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         referenceSeed = *loaded.seed;
     }
 
+    const MutationSpace mutationSpace = *parseMutationSpace(goal.mutationSpace);
+
     std::error_code directoryEc;
     std::filesystem::create_directories(options.outputDir, directoryEc);
     if (directoryEc)
@@ -459,19 +535,59 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         result.reference.imageHash = optimization::imageHash(referenceImage);
     }
 
-    std::vector<Candidate> mutations;
-    if (hasBase)
-        mutations = generateCandidates(baseSeed, goal.variants, goal.seedNumber);
+    struct PlannedMutation {
+        bool available = false;
+        seed::Seed seed;
+        std::string mutation;
+        ParentInfo parent;
+    };
 
     for (std::uint32_t round = 1; round <= goal.rounds; ++round) {
         std::string roundPrompt = goal.prompt;
         SynthesisRoundRecord roundRecord;
         roundRecord.round = round;
-        if (round > 1) {
+        if (round > 1 && !goal.provider.empty()) {
             roundPrompt += "\n\n" + feedbackSummary(result, round - 1);
             roundRecord.feedbackIncluded = true;
         }
         roundRecord.prompt = roundPrompt;
+
+        std::vector<PlannedMutation> planned(goal.variants);
+        if (hasBase) {
+            if (round == 1) {
+                const std::vector<Candidate> mutations =
+                    generateMutationCandidates(baseSeed, goal.variants, goal.seedNumber, mutationSpace);
+                roundRecord.parentLabels.push_back("base");
+                roundRecord.parentSeedIds.push_back(result.baseSeedId);
+                for (std::uint32_t slot = 0; slot < goal.variants && slot < mutations.size(); ++slot) {
+                    planned[slot].available = true;
+                    planned[slot].seed = mutations[slot].seed;
+                    planned[slot].mutation = mutations[slot].mutation;
+                    planned[slot].parent = ParentInfo{"base", result.baseSeedId, baseSeed};
+                }
+            } else {
+                const std::vector<ParentInfo> parents =
+                    selectMutationParents(result, round - 1, objectives, baseSeed, result.baseSeedId);
+                for (const ParentInfo& parent : parents) {
+                    roundRecord.parentLabels.push_back(parent.label);
+                    roundRecord.parentSeedIds.push_back(parent.seedId);
+                }
+                for (std::uint32_t slot = 0; slot < goal.variants; ++slot) {
+                    const ParentInfo& parent = parents[slot % parents.size()];
+                    const std::uint64_t derivedSeed = static_cast<std::uint64_t>(goal.seedNumber) +
+                                                      1000003ULL * static_cast<std::uint64_t>(round) +
+                                                      7919ULL * static_cast<std::uint64_t>(slot);
+                    const std::vector<Candidate> generated =
+                        generateMutationCandidates(parent.seed, 1, derivedSeed, mutationSpace);
+                    if (!generated.empty()) {
+                        planned[slot].available = true;
+                        planned[slot].seed = generated.front().seed;
+                        planned[slot].mutation = generated.front().mutation;
+                        planned[slot].parent = parent;
+                    }
+                }
+            }
+        }
 
         for (std::uint32_t slot = 0; slot < goal.variants; ++slot) {
             const std::uint32_t index = static_cast<std::uint32_t>(result.candidates.size());
@@ -490,24 +606,26 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
             record.authoringVariant = variant;
 
             if (hasBase) {
-                if (slot >= mutations.size()) {
-                    record.authoring = "mutation";
-                    record.provider = "mutations";
-                    record.model = "generateCandidates";
+                const PlannedMutation& plan = planned[slot];
+                record.authoring = "mutation";
+                record.provider = "mutations";
+                record.model = mutationSpace == MutationSpace::Execution ? "generateCandidates"
+                                                                           : "generateMutationCandidates";
+                record.apiModel.clear();
+                if (!plan.available) {
                     record.status = "proposal_failed";
-                    record.error = "mutation proposer produced fewer unique candidates than requested";
+                    record.error = round == 1 ? "mutation proposer produced fewer unique candidates than requested"
+                                              : "guided mutation proposer could not produce a candidate around parent";
                     record.feasibility = "not_evaluated";
                     roundRecord.candidateLabels.push_back(record.label);
                     result.candidates.push_back(std::move(record));
                     continue;
                 }
-                record.authoring = "mutation";
-                record.provider = "mutations";
-                record.model = "generateCandidates";
-                record.apiModel.clear();
-                record.mutation = mutations[slot].mutation;
-                record.seed = mutations[slot].seed;
+                record.mutation = plan.mutation;
+                record.seed = plan.seed;
                 record.hasSeed = true;
+                record.parentSeedId = plan.parent.seedId;
+                record.parentLabel = plan.parent.label;
             } else if (goal.provider.empty()) {
                 record.authoring = "procedural";
                 record.provider = "procedural";
@@ -701,6 +819,7 @@ std::string synthesisJson(const SynthesisResult& result) {
     go["prompt"] = Json(result.goal.prompt);
     go["provider"] = optionalString(result.goal.provider);
     go["proposer"] = Json(result.goal.proposer);
+    go["mutation_space"] = Json(result.goal.mutationSpace);
     go["motif"] = Json(result.goal.motif);
     go["base_seed_file"] = optionalString(result.goal.baseSeedPath.string());
     go["seed"] = Json(static_cast<double>(result.goal.seedNumber));
@@ -760,6 +879,15 @@ std::string synthesisJson(const SynthesisResult& result) {
         item.asObject()["round"] = Json(static_cast<double>(round.round));
         item.asObject()["prompt"] = Json(round.prompt);
         item.asObject()["feedback_included"] = Json(round.feedbackIncluded);
+        Json parentSeeds = Json::array();
+        const std::size_t parentCount = std::min(round.parentLabels.size(), round.parentSeedIds.size());
+        for (std::size_t i = 0; i < parentCount; ++i) {
+            Json entry = Json::object();
+            entry.asObject()["label"] = Json(round.parentLabels[i]);
+            entry.asObject()["seed_id"] = Json(round.parentSeedIds[i]);
+            parentSeeds.asArray().push_back(std::move(entry));
+        }
+        item.asObject()["parent_seeds"] = std::move(parentSeeds);
         Json labels = Json::array();
         for (const std::string& label : round.candidateLabels)
             labels.asArray().push_back(Json(label));
@@ -792,6 +920,8 @@ std::string synthesisJson(const SynthesisResult& result) {
         authoring.asObject()["repaired"] = Json(c.repaired);
         authoring.asObject()["motif"] = optionalString(c.motif);
         authoring.asObject()["mutation"] = optionalString(c.mutation);
+        authoring.asObject()["parent_seed_id"] = optionalString(c.parentSeedId);
+        authoring.asObject()["parent_label"] = optionalString(c.parentLabel);
         jo["authoring"] = std::move(authoring);
 
         jo["seed_id"] = optionalString(c.seedId);

@@ -663,6 +663,23 @@ No renderer/shader/seed-format change; small CLI smoke checks, not performance c
   0.00352; all feasible; Pareto candidate-01; `sheet.png` 968×180.
 - No live LLM calls (no API keys); existing `experiment` score/formula and renderer benchmarks are unchanged.
 
+### Synthesis Loop v0.5: guided visual/mixed mutations (D40, 2026-12-20)
+
+No renderer/shader/seed-format change; small CLI smoke checks, not performance claims:
+- `pwsh build.ps1`: **25/25 CTest on Windows**; extended `optimization-tests` (legacy execution compatibility,
+  visual/mixed valid v13 seeds/unique strings/determinism) and `synthesis-engine-tests` (~3.38 s; guided parent
+  selection, provenance, deterministic rerun, infeasible fallback). D39 Linux CI green 24/24; new run pending push.
+- CPU guided visual 2×2 smoke (base/ref generated v13 `volcanic-coast` seed 3, `--seed 123`, 64×36, warmup 0 /
+  frames 1, objectives `wall_ms,mae`, max wall 100000 ms): round 1 `terrain.base_frequency=0.01569989`
+  (27.389 ms, MAE 0.01642, SSIM 0.8648, not Pareto), `terrain.ridge_mix=0.62` (26.934 ms, MAE 0.00693,
+  SSIM 0.9646, Pareto); round 2 parent candidate-01 → `terrain.warp=0.3` (25.990 ms, MAE 0.01512, Pareto),
+  `sun.intensity=1.495264` (28.161 ms, MAE 0.01494); sheet 132×76.
+- GPU guided mixed 2×2 smoke (RTX 2060 SUPER, 320×180, warmup 1 / frames 3, objectives `wall_ms,gpu_ms,mae`,
+  constraints 1000 ms): round 1 execution `96/16/5/2` (wall 2.568 ms / GPU 1.959 ms / MAE 0.00344, Pareto)
+  and visual `terrain.base_frequency=0.009419934` (3.193/2.457 ms, MAE 0.02096); round 2 parent candidate-00 →
+  `192/16/4/2` (3.268/2.509 ms, MAE 0.00573) and `80/0/4/4` (4.170/3.521 ms, MAE 0.00655); Pareto candidate-00;
+  sheet 644×364.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -683,6 +700,8 @@ No renderer/shader/seed-format change; small CLI smoke checks, not performance c
 | 64K Intro polish (D37): reflective water/foam, layered clouds, tighter lava, volumetric plume, neon halo, `[noinline]` shader helpers + synthesized 8 s audio loop | **36,352 / 65,536 bytes** (20,696 packed SPIR-V + 15,656 runtime/PE/audio; raw SPIR-V 65,144); 24/24 Windows CTest; submit-to-idle 2.70 ms/frame (uncapped, temporary instrumentation); audio open ok, synth 32 ms, position advancing; 12 s smoke alive | -3,584 bytes vs D36 (-9.0%) while adding effects and audio; 29,184 bytes free; no main-engine/hash changes; second GPU not verified |
 
 | Synthesis Loop v0.5 mutation proposer (D39): `explore::generateCandidates` offline parent mutations + base archive | CPU 64×36 3 variants: 27.219/27.949/28.454 ms, MAE 0.00346/0.00283/0.00907, Pareto candidate-00/01; GPU RTX 2060 SUPER 320×180: wall 3.233/2.550/7.711 ms, GPU 2.578/2.170/6.882 ms, MAE 0.00344/0.00270/0.00463, Pareto candidate-01; 25/25 Windows CTest | Small smoke checks; no renderer/experiment formula/seed changes; base not implicit reference; 4 execution knobs only; 25/25 Windows |
+
+| Synthesis Loop v0.5 guided visual/mixed mutations (D40): MutationSpace + deterministic guided round 2 | CPU 64×36 visual 2×2: 27.389/26.934/25.990/28.161 ms, MAE 0.01642/0.00693/0.01512/0.01494; GPU RTX 2060 SUPER 320×180 mixed 2×2: wall 2.568/3.193/3.268/4.170 ms, GPU 1.959/2.457/2.509/3.521 ms, MAE 0.00344/0.02096/0.00573/0.00655; 25/25 Windows CTest | Small smoke checks; legacy generateCandidates/experiment unchanged; parents from feasible/local Pareto with recorded fallbacks; no world-op/geometry mutations yet |
 
 ## Known measurement limitations
 

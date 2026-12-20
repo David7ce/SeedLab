@@ -14,6 +14,24 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Loop v0.5 / Fase 2b (2026-12-20, D40)**: `explore` añade `MutationSpace` (`execution|visual|mixed`)
+  y `generateMutationCandidates`; legacy `generateCandidates` sigue intacto para `experiment`/D39 `execution`.
+  `visual` muta un solo knob acotado (terreno: amplitud/base_frequency/ridge_mix/warp; sol: elevación/azimut/
+  intensidad; atmósfera: fog_density/fog_height_falloff/ambient/exposure; nubes coverage/opacity si están activas;
+  amplitud spectral/shallow si aplica), clamp a rangos válidos, descarta no-ops y deduplica; `mixed` alterna
+  intentos ejecución/visual. CLI `--mutation-space`; `GoalSpec.mutationSpace`. `--rounds 2` ahora permitido con
+  mutations sin provider: round 2 elige padres deterministas de round 1 por factibilidad/Pareto local (fallbacks:
+  factibles, renderizadas, base), cicla padres por slot y deriva seeds de mutación; `rounds[].parent_seeds`,
+  `authoring.parent_seed_id/parent_label` y provenance registran la ascendencia; `base_seed_id` sigue siendo la base
+  original; sin feedback LLM (`feedback_included=false`). Evaluación/Pareto/archivo/`seeds/`/`experiment` intactos.
+  Tests ampliados en `optimization-tests` y `synthesis-engine-tests` (~3,38 s); **25/25 CTest Windows**; CI Linux
+  D39 quedó verde 24/24 (nuevo pendiente). Smokes: CPU 64×36 visual 2×2 rondas (round 1 base_frequency=0.01569989
+  MAR 0.01642 / ridge_mix=0.62 MAE 0.00693 Pareto; round 2 padre candidate-01: warp=0.3 MAE 0.01512 Pareto,
+  sun.intensity=1.495264 MAE 0.01494; sheet 132×76) y GPU RTX 2060 SUPER 320×180 mixed 2×2 rondas (round 1
+  ejecución `96/16/5/2` wall/GPU 2.568/1.959 ms MAE 0.00344 Pareto + visual base_frequency=0.009419934 MAE
+  0.02096; round 2 padre candidate-00: `192/16/4/2` 3.268/2.509 ms MAE 0.00573 y `80/0/4/4` 4.170/3.521 ms MAE
+  0.00655; Pareto candidate-00; sheet 644×364). Sin LLM real; límites: mutación visual de un knob, sin parámetros
+  de ops/geometría (Fase 2c), sin energía/juez de visión.
 - **Synthesis Loop v0.5 / Fase 2a (2026-12-20, D39)**: `synthesize` añade proposer offline determinista de
   mutaciones (`--proposer mutations --base-seed PATH`, usando `explore::generateCandidates` con 4 knobs de
   ejecución; `--seed N` fija la secuencia). `GoalSpec` gana `proposer`/`baseSeedPath`; la seed base debe ser v13

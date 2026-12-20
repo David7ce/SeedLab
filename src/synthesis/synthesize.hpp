@@ -44,6 +44,7 @@ struct GoalSpec {
     std::string provider;               // empty = no LLM; deterministic procedural/mutation candidates
     std::string proposer = "procedural"; // procedural | mutations (offline deterministic)
     std::string motif = "volcanic-coast"; // procedural motif when proposer is procedural and provider is empty
+    std::string mutationSpace = "execution"; // execution | visual | mixed for proposer mutations
     std::filesystem::path baseSeedPath; // parent v13 seed required by proposer mutations (archived, not auto-reference)
     std::uint32_t seedNumber = 1;
     std::uint32_t variants = 2;         // candidates per round, 1..8
@@ -86,7 +87,9 @@ struct CandidateRecord {
     std::uint32_t attempts = 0;
     bool repaired = false;
     std::string motif;
-    std::string mutation;      // explore::generateCandidates mutation description for mutations proposer
+    std::string mutation;      // mutation description (execution or visual) for mutations proposer
+    std::string parentSeedId;  // immediate parent (base in round 1; selected candidate in guided round 2)
+    std::string parentLabel;   // candidate label of the immediate parent when it comes from a previous round
 
     seed::Seed seed;
     bool hasSeed = false;
@@ -129,6 +132,8 @@ struct SynthesisRoundRecord {
     std::uint32_t round = 1;
     std::string prompt;
     bool feedbackIncluded = false;
+    std::vector<std::string> parentLabels;
+    std::vector<std::string> parentSeedIds;
     std::vector<std::string> candidateLabels;
 };
 

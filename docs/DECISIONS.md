@@ -1131,6 +1131,62 @@ Limits: mutations still cover only four execution knobs; no guided mutation sele
 space yet (Phase 2b), no mutation+LLM rounds, no energy constraint/vision judge; the base seed is archived for
 lineage but only an explicit `--reference-seed` provides fidelity metrics.
 
+### D40. Phase 2b: visual/mixed mutation spaces and guided mutation round 2 (2026-12-20)
+
+**Context.** D39 wired the legacy `explore::generateCandidates` execution-knob mutations into `synthesize` but
+only varied four cost/quality knobs (`max_steps`, `shadow_steps`, `octaves`, `samples`), and rounds > 1 required an
+LLM provider. The task guide Phase 2 asks to widen the mutation space to visual parameters and make selection
+depend on declared constraints/objectives, keeping the legacy `experiment` formula and candidate generator intact.
+
+**Decision.** Extend `explore` and `synthesize` with bounded, guided deterministic mutation search:
+- `src/synthesis/explore.{hpp,cpp}` adds `MutationSpace { Execution, Visual, Mixed }` and
+  `generateMutationCandidates(base, count, experimentSeed, space)`. `Execution` delegates to the untouched legacy
+  `generateCandidates` (D39/experiment behavior preserved). `Visual` samples one bounded single-knob mutation per
+  candidate from: terrain amplitude/baseFrequency/ridgeMix/warp, sun elevation/azimuth/intensity, atmosphere
+  fogDensity/fogHeightFalloff/ambient/exposure, plus clouds coverage/opacity only when clouds are enabled and
+  spectral/shallow water amplitude only for those water models. Values are clamped to validator ranges, no-op draws
+  are rejected, mutation strings use `field=<core::formatFloat>` and duplicates are skipped. `Mixed` alternates
+  execution and visual attempts. No new dependencies or seed-format changes.
+- `GoalSpec`/CLI add `mutationSpace` (`--mutation-space execution|visual|mixed`, default `execution`); validation
+  rejects unknown spaces and mutation spaces outside `--proposer mutations`. For mutations, `--rounds 2` is now
+  allowed without a provider; procedural rounds >1 still require a provider and mutation+provider stays rejected.
+- Guided round 2 for mutations is deterministic: select parents from round-1 rendered candidates, preferring the
+  feasible local Pareto set (using D38 objectives/feasibility), then all feasible, then all rendered, then the
+  archived base; cycle selected parents across slots and derive per-slot deterministic mutation seeds
+  (`seedNumber + 1,000,003*round + 7,919*slot`). Candidates record `parent_seed_id`/`parent_label`; base
+  `base_seed_id` stays the original parent; provenance and JSON record both. Rounds record `parent_seeds`
+  (`{label, seed_id}`); mutation rounds keep `feedback_included=false` (no LLM feedback prompt). Model label is
+  `generateCandidates` for execution and `generateMutationCandidates` for visual/mixed. Failed/empty proposals are
+  recorded per candidate as before.
+- Evaluation, constraints, Pareto, archive layout, `seeds/` non-writing and `experiment` behavior are unchanged.
+  Tests extended in `optimization-tests` (legacy compatibility + visual/mixed validity/determinism) and
+  `synthesis-engine-tests` (mutation-space validation, guided round 2 parent selection/reference Pareto, provenance,
+  deterministic re-run, infeasible fallback). Docs updated (`SYNTHESIS_ENGINE.md`, README, ROADMAP, HANDOFF,
+  ARCHITECTURE, EXPERIMENTS, BENCHMARKS).
+
+**Measured/verified (2026-12-20, Windows x64 MSVC 19.52, CPU + RTX 2060 SUPER GPU smoke).**
+- `pwsh build.ps1`: **25/25 CTest on Windows** (`synthesis-engine-tests` ~3.38 s); D39 Linux CI was green 24/24;
+  new Linux CI run pending push. No shader/seed-format/renderer change.
+- CPU guided visual smoke (base = reference = generated v13 `volcanic-coast` seed 3 id `3d41cb16…`, `--seed 123`,
+  2 variants × 2 rounds, 64×36, warmup 0/frames 1, objectives `wall_ms,mae`, `--max-wall-ms 100000`): round 1
+  `terrain.base_frequency=0.01569989` (wall 27.389 ms, MAE 0.01642, SSIM 0.8648, edge 0.00967, not Pareto) and
+  `terrain.ridge_mix=0.62` (26.934 ms, 0.00693, 0.9646, 0.00515, Pareto); round 2 selected parent candidate-01 and
+  produced `terrain.warp=0.3` (25.990 ms, MAE 0.01512, SSIM 0.8769, edge 0.00869, Pareto) and
+  `sun.intensity=1.495264` (28.161 ms, MAE 0.01494, SSIM 0.9628, edge 0.00620); sheet 132×76; all feasible.
+- GPU guided mixed smoke (RTX 2060 SUPER, 320×180, warmup 1/frames 3, objectives `wall_ms,gpu_ms,mae`, constraints
+  1000 ms): round 1 execution `max_steps=96 shadow_steps=16 octaves=5 samples=2` (wall/GPU 2.568/1.959 ms, MAE
+  0.00344, SSIM 0.9760, Pareto) and visual `terrain.base_frequency=0.009419934` (3.193/2.457 ms, MAE 0.02096,
+  SSIM 0.8837, not Pareto); round 2 selected parent candidate-00 and produced execution
+  `max_steps=192 shadow_steps=16 octaves=4 samples=2` (3.268/2.509 ms, MAE 0.00573, SSIM 0.9616) and
+  `max_steps=80 shadow_steps=0 octaves=4 samples=4` (4.170/3.521 ms, MAE 0.00655, SSIM 0.9613); all feasible;
+  Pareto candidate-00; sheet 644×364. Small smoke checks, not benchmarks. No live LLM calls.
+
+**Consequences.** Offline synthesis search now explores bounded visual terrain/sun/atmosphere knobs and feeds
+round-2 mutations from evidence-selected parents (feasibility/local Pareto), while preserving legacy execution
+mutations and `experiment`. Limits: visual mutations are single-knob (no combinations/world operations/geometry
+parameters yet — Phase 2c), no mutation+LLM hybrid rounds, no energy constraint/vision judge; guided parent
+selection uses only observed feasibility/objectives, not an external semantic judge.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

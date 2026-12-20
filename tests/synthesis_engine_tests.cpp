@@ -6,6 +6,7 @@
 #include "synthesis/generate.hpp"
 #include "synthesis/synthesize.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -280,6 +281,16 @@ void testObjectiveAndValidation() {
         GoalSpec bad = goal;
         bad.proposer = "random";
         EXPECT_THROW(runSynthesis(session, bad, options, {}), "proposer");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.mutationSpace = "cosmic";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "mutation space");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.mutationSpace = "visual";
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "mutation space requires proposer 'mutations'");
     }
     {
         GoalSpec bad = goal;
@@ -763,6 +774,8 @@ void testMutationProposer() {
         CHECK(!c.mutation.empty());
         CHECK(c.mutation == expected[i].mutation);
         CHECK(c.seedId == seed::seedId(expected[i].seed));
+        CHECK(c.parentSeedId == seed::seedId(base));
+        CHECK(c.parentLabel == "base");
         CHECK(c.hasReferenceMetrics);
         CHECK(c.feasibility == "feasible");
         CHECK(c.feasible);
@@ -780,6 +793,10 @@ void testMutationProposer() {
                   findPath(*provenance, {"mutation"})->asString() == c.mutation);
             CHECK(findPath(*provenance, {"base_seed_id"}) &&
                   findPath(*provenance, {"base_seed_id"})->asString() == seed::seedId(base));
+            CHECK(findPath(*provenance, {"parent_seed_id"}) &&
+                  findPath(*provenance, {"parent_seed_id"})->asString() == seed::seedId(base));
+            CHECK(findPath(*provenance, {"parent_label"}) &&
+                  findPath(*provenance, {"parent_label"})->asString() == "base");
             CHECK(findPath(*provenance, {"seed_id"}) &&
                   findPath(*provenance, {"seed_id"})->asString() == c.seedId);
         }
@@ -849,6 +866,161 @@ void testMutationProposer() {
     }
 }
 
+void testGuidedMutationRounds() {
+    using namespace synthesis;
+    runtime::Session session(runtime::Backend::Cpu, "", false);
+    TempDir root = makeTempDir("guided");
+    const seed::Seed base = generateSeed("volcanic-coast", 11, 0);
+    const std::filesystem::path baseInput = root.path / "base-input.seed.json";
+    writeFile(baseInput, seed::prettyJson(base));
+
+    GoalSpec goal;
+    goal.prompt = "search visual mutations around the base coast";
+    goal.proposer = "mutations";
+    goal.mutationSpace = "visual";
+    goal.baseSeedPath = baseInput;
+    goal.seedNumber = 321;
+    goal.variants = 2;
+    goal.rounds = 2;
+    goal.objectives = {GoalObjective::MeanAbsError};
+    goal.referenceSeedPath = baseInput;
+    synthesis::SynthesisOptions options;
+    options.outputDir = root.path / "guided";
+    options.render = lowResOptions();
+    options.warmup = 0;
+    options.frames = 1;
+
+    const SynthesisResult result = runSynthesis(session, goal, options, {});
+    CHECK(result.candidates.size() == 4);
+    CHECK(result.rounds.size() == 2);
+    if (result.candidates.size() == 4 && result.rounds.size() == 2) {
+        const CandidateRecord& first = result.candidates[0];
+        const CandidateRecord& second = result.candidates[1];
+        CHECK(first.status == "rendered");
+        CHECK(second.status == "rendered");
+        CHECK(first.model == "generateMutationCandidates");
+        CHECK(second.model == "generateMutationCandidates");
+        CHECK(contains(first.mutation, "."));
+        CHECK(!contains(first.mutation, "max_steps="));
+        CHECK(first.parentSeedId == result.baseSeedId);
+        CHECK(first.parentLabel == "base");
+        CHECK(result.rounds[0].parentLabels.size() == 1);
+        CHECK(!result.rounds[0].parentLabels.empty() && result.rounds[0].parentLabels[0] == "base");
+        CHECK(result.rounds[0].parentSeedIds.size() == 1 &&
+              !result.rounds[0].parentSeedIds.empty() &&
+              result.rounds[0].parentSeedIds[0] == result.baseSeedId);
+
+        double minMae = std::min(first.metrics.meanAbsError, second.metrics.meanAbsError);
+        std::vector<std::string> expectedParents;
+        std::vector<std::string> expectedParentIds;
+        if (first.metrics.meanAbsError == minMae) {
+            expectedParents.push_back(first.label);
+            expectedParentIds.push_back(first.seedId);
+        }
+        if (second.metrics.meanAbsError == minMae) {
+            expectedParents.push_back(second.label);
+            expectedParentIds.push_back(second.seedId);
+        }
+        CHECK(!expectedParents.empty());
+        CHECK(result.rounds[1].parentLabels == expectedParents);
+        CHECK(result.rounds[1].parentSeedIds == expectedParentIds);
+        CHECK(!expectedParents.empty());
+        for (std::size_t slot = 0; slot < 2; ++slot) {
+            const CandidateRecord& child = result.candidates[2 + slot];
+            const std::size_t parentIndex = slot % expectedParents.size();
+            CHECK(child.status == "rendered");
+            CHECK(child.round == 2);
+            CHECK(child.authoring == "mutation");
+            CHECK(child.model == "generateMutationCandidates");
+            CHECK(contains(child.mutation, "."));
+            CHECK(child.parentLabel == expectedParents[parentIndex]);
+            CHECK(child.parentSeedId == expectedParentIds[parentIndex]);
+            CHECK(child.seedId != child.parentSeedId);
+            CHECK(child.hasReferenceMetrics);
+            const auto provenance = readJson(options.outputDir / child.provenanceFile);
+            CHECK(provenance.has_value());
+            if (provenance) {
+                CHECK(findPath(*provenance, {"parent_seed_id"}) &&
+                      findPath(*provenance, {"parent_seed_id"})->asString() == child.parentSeedId);
+                CHECK(findPath(*provenance, {"parent_label"}) &&
+                      findPath(*provenance, {"parent_label"})->asString() == child.parentLabel);
+                CHECK(findPath(*provenance, {"base_seed_id"}) &&
+                      findPath(*provenance, {"base_seed_id"})->asString() == result.baseSeedId);
+            }
+        }
+
+        const auto report = readJson(options.outputDir / "synthesis.json");
+        CHECK(report.has_value());
+        if (report) {
+            CHECK(findPath(*report, {"goal", "mutation_space"}) &&
+                  findPath(*report, {"goal", "mutation_space"})->asString() == "visual");
+            const auto* rounds = report->find("rounds");
+            CHECK(rounds && rounds->isArray() && rounds->asArray().size() == 2);
+            if (rounds && rounds->isArray() && rounds->asArray().size() == 2) {
+                const auto* parents = rounds->asArray()[1].find("parent_seeds");
+                CHECK(parents && parents->isArray() && parents->asArray().size() == expectedParents.size());
+                if (parents && parents->isArray() && !parents->asArray().empty()) {
+                    CHECK(findPath(parents->asArray()[0], {"label"}) &&
+                          findPath(parents->asArray()[0], {"label"})->asString() == expectedParents[0]);
+                    CHECK(findPath(parents->asArray()[0], {"seed_id"}) &&
+                          findPath(parents->asArray()[0], {"seed_id"})->asString() == expectedParentIds[0]);
+                }
+            }
+            const auto* candidates = report->find("candidates");
+            if (candidates && candidates->isArray() && candidates->asArray().size() == 4) {
+                const auto& child = candidates->asArray()[2];
+                CHECK(findPath(child, {"authoring", "parent_label"}) &&
+                      findPath(child, {"authoring", "parent_label"})->asString() ==
+                          result.candidates[2].parentLabel);
+                CHECK(findPath(child, {"authoring", "parent_seed_id"}) &&
+                      findPath(child, {"authoring", "parent_seed_id"})->asString() ==
+                          result.candidates[2].parentSeedId);
+            }
+        }
+    }
+
+    // Guided rounds are deterministic for the non-LLM parts.
+    synthesis::SynthesisOptions options2 = options;
+    options2.outputDir = root.path / "guided2";
+    const SynthesisResult secondRun = runSynthesis(session, goal, options2, {});
+    CHECK(secondRun.candidates.size() == result.candidates.size());
+    CHECK(secondRun.rounds.size() == result.rounds.size());
+    if (secondRun.rounds.size() == result.rounds.size()) {
+        CHECK(secondRun.rounds[1].parentLabels == result.rounds[1].parentLabels);
+        CHECK(secondRun.rounds[1].parentSeedIds == result.rounds[1].parentSeedIds);
+    }
+    for (std::size_t i = 0; i < result.candidates.size() && i < secondRun.candidates.size(); ++i) {
+        CHECK(result.candidates[i].mutation == secondRun.candidates[i].mutation);
+        CHECK(result.candidates[i].seedId == secondRun.candidates[i].seedId);
+        CHECK(result.candidates[i].parentSeedId == secondRun.candidates[i].parentSeedId);
+        CHECK(result.candidates[i].parentLabel == secondRun.candidates[i].parentLabel);
+        CHECK(result.candidates[i].imageHash == secondRun.candidates[i].imageHash);
+    }
+
+    // With no feasible candidate in round 1, guided parents fall back to rendered candidates in order.
+    GoalSpec fallback = goal;
+    fallback.objectives = {GoalObjective::WallMs};
+    fallback.constraints.maxWallMs = 1.0e-12;
+    synthesis::SynthesisOptions fallbackOptions = options;
+    fallbackOptions.outputDir = root.path / "fallback";
+    const SynthesisResult fallbackResult = runSynthesis(session, fallback, fallbackOptions, {});
+    CHECK(fallbackResult.candidates.size() == 4);
+    CHECK(fallbackResult.rounds.size() == 2);
+    if (fallbackResult.candidates.size() == 4 && fallbackResult.rounds.size() == 2) {
+        CHECK(fallbackResult.rounds[1].parentLabels.size() == 2);
+        if (fallbackResult.rounds[1].parentLabels.size() == 2) {
+            CHECK(fallbackResult.rounds[1].parentLabels[0] == "candidate-00");
+            CHECK(fallbackResult.rounds[1].parentLabels[1] == "candidate-01");
+            CHECK(fallbackResult.rounds[1].parentSeedIds[0] == fallbackResult.candidates[0].seedId);
+            CHECK(fallbackResult.rounds[1].parentSeedIds[1] == fallbackResult.candidates[1].seedId);
+        }
+        CHECK(fallbackResult.candidates[2].parentLabel == "candidate-00");
+        CHECK(fallbackResult.candidates[3].parentLabel == "candidate-01");
+        CHECK(fallbackResult.candidates[0].feasibility == "infeasible");
+        CHECK(fallbackResult.candidates[2].feasibility == "infeasible");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -857,6 +1029,7 @@ int main() {
     testReferenceAndPareto();
     testAuthoringFeedbackAndFailures();
     testMutationProposer();
+    testGuidedMutationRounds();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis engine test(s) failed\n", failures);
         return 1;

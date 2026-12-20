@@ -237,7 +237,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters, `synthesize` bounded synthesis loop (`GoalSpec`/`runSynthesis`/`synthesis.json`, procedural/mutation/LLM proposers; compiled in `seedlab_gpu` because it uses `runtime::Session`) |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters, `explore::generateMutationCandidates` (execution/visual/mixed spaces; legacy `generateCandidates` untouched), `synthesize` bounded synthesis loop (`GoalSpec`/`runSynthesis`/`synthesis.json`, procedural/mutation/LLM proposers, guided mutation round 2; compiled in `seedlab_gpu` because it uses `runtime::Session`) |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash (MAE/RMSE/PSNR + SSIM/edge_mae), `runBenchmark`, `runExperiment`, JSON records |
@@ -354,9 +354,11 @@ state to `floor(time/dt)` on every call (reference; slower).
   Legacy v1-v12 seeds always use analytic terrain and keep their hashes.
 - Synthesis Loop v0/v0.5 (D38/D39, `seedlab synthesize`) is bounded to 8 variants x 2 rounds, stays v13-only, reuses
   `authorSeed`/`generateSeed`/`generateCandidates`/`Session`/metrics/sheet and never writes `seeds/`; proposers are
-  procedural, deterministic `--proposer mutations` (four execution knobs from `--base-seed`, archived as
-  `base.seed.json` but not an implicit reference) or optional LLM. No universal score, no energy constraint and no
-  vision judge. `max_gpu_ms`/`gpu_ms` require valid Vulkan timestamps or report unavailable/unverified.
+  procedural, deterministic `--proposer mutations` (`--mutation-space execution|visual|mixed`; round 2 guided by
+  feasibility/local Pareto parents; base archived as `base.seed.json`, not implicit reference) or optional LLM.
+  No universal score, no energy constraint and no vision judge. `max_gpu_ms`/`gpu_ms` require valid Vulkan
+  timestamps or report unavailable/unverified. Legacy `experiment` still uses the original `generateCandidates`
+  execution space unchanged.
   Runtime/render paths and `experiment` semantics are unchanged; see `docs/SYNTHESIS_ENGINE.md`.
 - 64K Intro (D36/D37) is Windows x64 MSVC-only; current `seedlab64k.exe` is 36,352 / 65,536 bytes (29,184 free),
   fixed 960x540 single scene with reflective water/foam, layered clouds, lava, volumetric ash plume, neon rings

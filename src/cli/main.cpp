@@ -101,6 +101,7 @@ Synthesize options (bounded loop: goal -> candidates -> validate -> render/measu
   --proposer NAME       offline proposer when no provider: procedural (default) or mutations (requires --base-seed)
   --motif NAME          procedural motif for --proposer procedural (default volcanic-coast)
   --base-seed PATH      strict v13 parent seed for --proposer mutations (archived as base.seed.json; not auto-reference)
+  --mutation-space NAME mutation space for --proposer mutations: execution (default), visual or mixed (guided rounds allowed)
   --variants N          candidates per round, 1..8 (default 2)
   --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
   --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
@@ -1608,6 +1609,10 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             baseSeedSpecified = true;
             continue;
         }
+        if (arg == "--mutation-space") {
+            goal.mutationSpace = value();
+            continue;
+        }
         if (arg == "--motif") {
             goal.motif = value();
             continue;
@@ -1731,7 +1736,8 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
     if (!result.goal.provider.empty())
         std::cout << result.goal.provider << "\n";
     else if (result.goal.proposer == "mutations")
-        std::cout << "mutations base=" << result.baseSeedId.substr(0, 16) << "...\n";
+        std::cout << "mutations space=" << result.goal.mutationSpace << " base=" << result.baseSeedId.substr(0, 16)
+                  << "...\n";
     else
         std::cout << "procedural motif=" << result.goal.motif << "\n";
     std::cout << "  backend: " << runtime::backendName(result.backend) << " (" << result.deviceName << ")\n";
@@ -1798,8 +1804,12 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
         std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
                     c.status.c_str(), c.feasibility.c_str(), wall.c_str(), gpu.c_str(), mae.c_str(), ssim.c_str(),
                     edge.c_str(), c.pareto ? "yes" : "no", seedShort.c_str());
-        if (!c.mutation.empty())
-            std::cout << "      mutation: " << c.mutation << "\n";
+        if (!c.mutation.empty()) {
+            std::cout << "      mutation: " << c.mutation;
+            if (!c.parentLabel.empty() && c.parentLabel != "base")
+                std::cout << "  [parent=" << c.parentLabel << "]";
+            std::cout << "\n";
+        }
     }
     std::cout << "\n  summary: rendered " << rendered << "/" << result.candidates.size() << " | feasible " << feasible
               << " | unverified " << unverified << " | infeasible " << infeasible << "\n";

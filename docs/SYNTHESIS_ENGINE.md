@@ -37,14 +37,23 @@ seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
 - `--motif NAME`: procedural motif for offline `--proposer procedural` candidates (default `volcanic-coast`; see
   `generate --list-motifs`).
 - `--proposer NAME`: offline proposer when no provider is given: `procedural` (default, `generateSeed`) or
-  `mutations` (`explore::generateCandidates` over a strict v13 parent seed). `mutations` requires
+  `mutations` (deterministic bounded mutations over a strict v13 parent seed). `mutations` requires
   `--base-seed PATH`, cannot be combined with `--provider`, and uses `--seed N` as the deterministic mutation
-  experiment seed. The parent seed is archived as `base.seed.json`; it is **not** an implicit reference (pass it
-  also as `--reference-seed PATH` if MAE/SSIM/edge_mae against the parent are wanted).
+  seed. The parent seed is archived as `base.seed.json`; it is **not** an implicit reference (pass it also as
+  `--reference-seed PATH` if MAE/SSIM/edge_mae against the parent are wanted).
+- `--mutation-space NAME`: execution space for `--proposer mutations`: `execution` (default; legacy four
+  execution knobs, unchanged D39 behavior via `generateCandidates`), `visual` (one bounded single-knob mutation
+  of terrain/sun/atmosphere, plus clouds coverage/opacity when clouds are enabled and water spectral/shallow
+  amplitudes when applicable; no-op/clamped-away draws are rejected) or `mixed` (alternates execution and view
+  mutation attempts). Visual mutation strings look like `sun.elevation_degrees=18` or `terrain.amplitude=26.4`.
 - `--variants N`: candidates per round, `1..8` (default `2`).
-- `--rounds N`: proposal rounds, `1..2` (default `1`). `--rounds 2` requires `--provider`: the second-round
-  prompt appends a structured summary of round-1 results (status, seed id, feasibility, wall/GPU means, reference
-  metrics, unmet constraints) as LLM feedback. Feedback and both round prompts are recorded in the archive.
+- `--rounds N`: proposal rounds, `1..2` (default `1`). For `--provider`, round 2 appends a structured summary of
+  round-1 results (status, seed id, feasibility, wall/GPU means, reference metrics, unmet constraints) as LLM
+  feedback. For `--proposer mutations` (offline), round 2 is a deterministic **guided** round: it selects parents
+  from round-1 candidates using feasibility + local Pareto first (fallback: all feasible round-1 candidates, then
+  all rendered round-1 candidates, then the archived base), cycles selected parents across slots and generates a
+  derived deterministic mutation around each parent. Both round prompts (and `feedback_included`) are recorded;
+  guided mutation rounds keep `feedback_included=false` (no LLM prompt feedback) and record `parent_seeds`.
 - `--attempts N`: LLM authoring/repair attempts per candidate, `1..16` (default `3`).
 - `--seed N`: base seed number (default `1`).
 - `--reference-seed PATH`: optional strict current-version (v13) seed rendered by the runtime; enables fidelity
@@ -71,12 +80,14 @@ provider calls only (no parallel provider requests), no arbitrary C++/Slang/scri
    before creating the output directory.
 2. Render and archive the reference (`reference.seed.json`, `reference.png`) when provided.
 3. For each round and each variant slot:
-   - **Propose:** procedural `generateSeed(motif, seedNumber, variant)` (offline), deterministic parameter
-     mutations from `explore::generateCandidates(baseSeed, variants, seedNumber)` (`--proposer mutations`), or
-     `authorSeed` through the supplied `HttpTransport` (explicit provider). Mutations vary `max_steps`,
-     `shadow_steps`, `terrain.octaves` and `execution.samples`; their mutation string is stored in provenance and
-     `synthesis.json`. Authoring/proposal failures (malformed replies after all repair attempts, transport errors,
-     fewer unique mutations than requested) are recorded per candidate as `proposal_failed`; other candidates continue.
+   - **Propose:** procedural `generateSeed(motif, seedNumber, variant)` (offline), deterministic mutations via
+     `explore::generateMutationCandidates` (`--proposer mutations`; round 1 from the archived base, round 2 from
+     guided parents), or `authorSeed` through the supplied `HttpTransport` (explicit provider). Mutations vary
+     execution knobs (`max_steps`, `shadow_steps`, `terrain.octaves`, `execution.samples`) and/or bounded visual
+     knobs (terrain/sun/atmosphere, applicable clouds/water amplitude); the exact mutation string and immediate
+     parent are stored in provenance and `synthesis.json`. Authoring/proposal failures (malformed replies after
+     all repair attempts, transport errors, fewer unique mutations or no guided mutation) are recorded per
+     candidate as `proposal_failed`; other candidates continue.
    - **Validate:** every seed is checked with `seed::validateSeed` (strict v13) before it enters the renderer;
      invalid seeds are recorded as `validation_failed` and not rendered.
    - **Render/measure:** `runtime::Session` renders the candidate with locked dimensions; raw wall/GPU stats,
@@ -105,11 +116,12 @@ provider calls only (no parallel provider requests), no arbitrary C++/Slang/scri
 | `sheet.png` | labeled contact sheet of rendered candidates (tiles + HUD labels; `--sheet-columns`) |
 
 `synthesis.json` candidate records contain label/round/variant, `status` (`rendered`/`proposal_failed`/
-`validation_failed`), `error` (or `null`), authoring block (`kind` `procedural`/`llm`/`mutation`, plus `motif` or
-`mutation`), seed/image/provenance file names and hashes, raw stats, reference metrics (or `null`), constraint
-checks, feasibility, objective values and `pareto`. Top-level `base` is `null` or `{seed_id, seed_file}`; goal
-records `proposer` and `base_seed_file`. Timings are hardware/load dependent; seed ids, PNGs and structural metrics
-are the deterministic parts.
+`validation_failed`), `error` (or `null`), authoring block (`kind` `procedural`/`llm`/`mutation`, plus `motif`,
+`mutation`, `parent_seed_id`, `parent_label`), seed/image/provenance file names and hashes, raw stats, reference
+metrics (or `null`), constraint checks, feasibility, objective values and `pareto`. Top-level `base` is `null` or
+`{seed_id, seed_file}`; goal records `proposer`, `mutation_space` (`execution`/`visual`/`mixed`) and `base_seed_file`;
+rounds record `parent_seeds` (`{label, seed_id}`; `base` in round 1, selected parent pool in guided round 2).
+Timings are hardware/load dependent; seed ids, PNGs and structural metrics are the deterministic parts.
 
 ## Evaluation policy
 
@@ -132,10 +144,13 @@ deterministic single-objective Pareto dominance, wall constraint fail, GPU const
 `unverified`, fake DeepSeek transport with two rounds and feedback prompt provenance, malformed-reply repair
 (attempts=2, repaired=true), per-candidate `proposal_failed` while another candidate succeeds, and the D39
 mutation proposer (base validation/archive, deterministic mutation strings/seed ids/images, provenance
-`authoring=mutation` + `mutation` + `base_seed_id`, reference Pareto vs parent, base not implicit reference).
+`authoring=mutation` + `mutation` + `base_seed_id`, reference Pareto vs parent, base not implicit reference),
+and D40 mutation spaces + guided round 2 (visual/mixed validity/determinism in `optimization-tests`; parent
+selection from feasible/local-Pareto round-1 candidates, parent labels/ids in provenance/JSON, infeasible fallback
+and deterministic re-run in `synthesis-engine-tests`).
 
 - `pwsh build.ps1`: **25/25 CTest on Windows** (24 functional/parity/unit tests + Windows-only
-  `intro64k-size`; `synthesis-engine-tests` 1.55 s). On Linux CI `intro64k-size` is omitted, so 24 tests run
+  `intro64k-size`; `synthesis-engine-tests` ~3.4 s). On Linux CI `intro64k-size` is omitted, so 24 tests run
   after push (not re-run locally in this environment). Existing `seed-tests`, `optimization-tests`,
   `synthesis-tests`, `backend-cpu-gpu-*` and legacy hashes are unchanged and pass.
 - CLI smoke (CPU, `--width 64 --height 36 --samples 1 --warmup 0 --frames 1`, 2 procedural candidates,
@@ -153,6 +168,16 @@ mutation proposer (base validation/archive, deterministic mutation strings/seed 
   objectives `wall_ms,gpu_ms,mae`, constraints 1000 ms): wall 3.233/2.550/7.711 ms, GPU 2.578/2.170/6.882 ms,
   MAE 0.00344/0.00270/0.00463, SSIM 0.9760/0.9810/0.9720; all feasible; Pareto candidate-01; sheet 968×180.
   Base `base.seed.json` archived; no `seeds/` writes. These are small smoke checks, not benchmarks.
+- CLI guided visual/mixed smoke (D40; same base/reference, `--seed 123`, 2 variants, 2 rounds, objectives
+  `wall_ms,mae` CPU 64×36 warmup 0/frames 1): round 1 `terrain.base_frequency=0.01569989` (27.389 ms, MAE 0.01642,
+  SSIM 0.8648) and `terrain.ridge_mix=0.62` (26.934 ms, MAE 0.00693, SSIM 0.9646, Pareto); round 2 selected parent
+  candidate-01 and produced `terrain.warp=0.3` (25.990 ms, MAE 0.01512, Pareto) and `sun.intensity=1.495264`
+  (28.161 ms, MAE 0.01494); sheet 132×76. GPU mixed (320×180 warmup 1/frames 3, objectives `wall_ms,gpu_ms,mae`,
+  constraints 1000 ms): round 1 execution `max_steps=96 shadow_steps=16 octaves=5 samples=2` (wall 2.568 ms / GPU
+  1.959 ms / MAE 0.00344, Pareto) and visual `terrain.base_frequency=0.009419934` (3.193/2.457 ms, MAE 0.02096);
+  round 2 selected parent candidate-00 and produced `max_steps=192 shadow_steps=16 octaves=4 samples=2`
+  (3.268/2.509 ms, MAE 0.00573) and `max_steps=80 shadow_steps=0 octaves=4 samples=4` (4.170/3.521 ms, MAE 0.00655);
+  Pareto candidate-00; sheet 644×364. Small smoke checks, not benchmarks.
 - Live provider calls were not made (no API keys in this environment); LLM paths are covered with fake
   transports, matching the existing authoring tests.
 
@@ -161,15 +186,15 @@ mutation proposer (base validation/archive, deterministic mutation strings/seed 
 - No arbitrary code/C++/Slang generation or execution from LLM output; the model output is strictly a Seed JSON
   candidate that must pass strict validation.
 - No vision-model judge, no invented prompt-adherence score, no automatic acceptance into `seeds/`.
-- Phase 2a adds only deterministic mutations of the four existing execution knobs (`max_steps`, `shadow_steps`,
-  `octaves`, `samples`) as an offline proposer; selection/Pareto is already explicit, but guided mutation
-  selection, visual parameter/world-operation mutations and Phase 3 operator/algorithm discovery remain roadmap
-  work. Base seed is never an implicit visual reference.
+- Phase 2a/2b cover deterministic execution and bounded single-knob visual mutations plus deterministic round-2
+  parent selection by feasibility/local Pareto; there is still no mutation/LLM hybrid round, no world-operation/
+  geometry parameter mutation or operator combinations, no energy constraint/vision judge and no Phase 3
+  operator/algorithm discovery. Base seed is never an implicit visual reference.
 - No new graphics/physics features; 64K Intro and main-renderer cloud/atmosphere/TAA work stay separate.
 - Archive writes happen after validation; a global filesystem failure can still leave partial files.
 
 ## Next step
 
-Phase 2a mutation proposer is in place (D39). Next: Phase 2b guided search — selection/mutation guidance that uses
-constraints/objectives and widens the search to visual parameters/world operations while keeping the existing
-`experiment` semantics intact; measure observed Pareto improvements before Phase 3 operator generation.
+Phase 2b first slice is in place (D40: visual/mixed spaces + guided mutation round 2). Next: Phase 2c — extend
+mutations to world operations/geometry parameters or operator combinations, keep deterministic evidence and
+`experiment` untouched, and measure observed Pareto improvements before Phase 3 operator generation.
