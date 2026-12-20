@@ -37,14 +37,18 @@ std::string joinErrors(const std::vector<std::string>& errors) {
 
 std::string systemPrompt() {
     const seed::Seed example = generateSeed("volcanic-coast", 1, 0);
+    const std::string versionText = std::to_string(seed::VERSION);
     return "You are an offline authoring assistant for SeedLab seeds (D28: authoring is separate from "
            "deterministic execution). Create one concrete procedural-world seed that matches the user's "
            "request.\n"
            "Rules:\n"
            "- Reply with ONLY one complete JSON object (no markdown fences, no commentary).\n"
-           "- The object must be a strict SeedLab seed v12: format \"seedlab.seed\", version 12, "
+           "- The object must be a strict SeedLab seed v" + versionText + ": format \"seedlab.seed\", version " +
+           versionText + ", "
            "domain \"landscape\", and exactly the field names/structure in the example below.\n"
            "- Do not add unknown fields. Do not wrap the seed in another object or array.\n"
+           "- v" + versionText + " requires execution.terrain_cache (boolean): true enables the fast cached terrain path, "
+           "false keeps analytic terrain.\n"
            "- Use finite, conservative numbers within the schema ranges. execution.samples is 1..16. "
            "For water.model \"shallow\" the CFL must be <= 0.7. objects require shallow water. "
            "The first world.geometry shape must use combine \"union\". At most 16 world.operations, "
@@ -56,7 +60,7 @@ std::string systemPrompt() {
 }
 
 std::string firstUserPrompt(const AuthoringRequest& request) {
-    return "Author a new SeedLab v12 seed for this request:\n" + request.prompt +
+    return "Author a new SeedLab v" + std::to_string(seed::VERSION) + " seed for this request:\n" + request.prompt +
            "\n\nAuthoring seed number: " + std::to_string(request.seedNumber) +
            ". Variant: " + std::to_string(request.variant) +
            ". Use the seed number and variant to make this draft distinct while staying faithful to the "
@@ -64,7 +68,8 @@ std::string firstUserPrompt(const AuthoringRequest& request) {
 }
 
 std::string repairPrompt(const std::vector<std::string>& errors) {
-    return "Your previous reply was not a valid SeedLab v12 seed. Validation errors:\n- " + joinErrors(errors) +
+    return "Your previous reply was not a valid SeedLab v" + std::to_string(seed::VERSION) +
+           " seed. Validation errors:\n- " + joinErrors(errors) +
            "\nReturn a corrected complete JSON seed object only. Keep the same intent and fix every error.";
 }
 

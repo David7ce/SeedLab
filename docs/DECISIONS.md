@@ -851,6 +851,59 @@ no-arg/nonexistent-seed errors verified.
 print quality. Preview edits and selected seed remain session-local and are not persisted; generated seeds still
 write individually next to the sheet. Next roadmap work is the demoscene/energy and world-improvement tracks.
 
+### D34. v13 cached-terrain fast path (`execution.terrain_cache`) (2026-12-20)
+
+**Context.** Profiling `volcano` v10 with knob probes showed terrain fBm and the water-optics seabed march dominate
+frame cost; the bit-exact pass (D26) had already exhausted easy inlining wins and noted that further energy wins
+need an algorithm/output change behind a new seed version or shader variant. Target: a measured structural
+optimisation with CPU/GPU parity and zero pixel change for legacy v1-v12 seeds.
+
+**Decision.**
+- **Seed format v13** adds required boolean `execution.terrain_cache` (v1-v12 load with cache absent/false and
+  keep canonical bytes/ids/pixels; v1-v12 seeds containing the field are rejected). `seed::VERSION = 13`,
+  `LEGACY_VERSION = 12`. `execution.terrain_cache = false` is allowed in v13 and keeps analytic terrain via the old
+  `next` shader; `true` selects the fast path. Procedural motifs (`seedlab generate`) now emit v13 with cache true.
+- **Height cache:** `synthesis::buildHeightCache` precomputes a deterministic 1024x1024 grid of static terrain
+  heights including v8/v10 world terrain operations but excluding time-varying erosion. Domain is centered on the
+  midpoint of `camera.position`/`camera.target` with `half = max(512, horizontal camera-target distance + 256)`
+  world units, `cellSize = 2*half / 1023` (~1.0 world unit for current seeds). Rows are built with up to 16
+  standard worker threads (deterministic values; ~24 ms once per seed on this machine). `sampleHeightCache` does
+  bilinear interpolation with the exact shader formula; outside the grid (or v1-v12/v13-false) it falls back to
+  analytic `terrainHeight`. Erosion delta is still added per sample on top of the cached base.
+- **GPU:** binding 7 is a `StructuredBuffer<float>` height grid (`SEEDLAB_HEIGHT_CACHE` only, 4 MiB host-visible
+  storage buffer created lazily on the first cached seed and reused while `canonicalJson(seed)` is unchanged).
+  `SceneUniforms` grows to 400 bytes (`heightCache = originX, originZ, cellSize, enabled`) while legacy shaders
+  compile `Globals` without the guarded vector (unchanged 384-byte layout). New fifth shader variant
+  `landscape_fast.main.spv` compiles `landscape.slang` with `SEEDLAB_WORLD=1 SEEDLAB_GEOMETRY=1 SEEDLAB_NEXT=1
+  SEEDLAB_HEIGHT_CACHE=1`; selection: v13+cache -> fast, otherwise the existing legacy/world/geo/next pipelines.
+  `terrainHeight` in the fast variant samples the grid (4 loads + lerp) or falls back to analytic fBm out of bounds.
+- **Samples/tests:** `seeds/archipelago_cached.seed.json` (no geometry) and `seeds/glacier_cached.seed.json`
+  (geometry/icebergs) are v13 cache-true variants of the D32 gallery seeds with new ids/hashes; old v12 seeds and
+  all legacy hashes remain unchanged.
+
+**Measured (RTX 2060 SUPER, 1280x720, 2 AA, warmup 10/frames 30, alternating 3 runs per seed).**
+- Profiling probes on `volcano` (single runs, knob changes also change output; thermal varies): optics off -59%
+  wall (16.8 vs 41.1 ms), samples 1 -55% (18.5), octaves 3 -29% (29.0), max_steps 64 -30% (28.8), max_steps 16
+  -49% (20.8), shadows off -12% (36.1), clouds off -8% (37.9).
+- A/B old v12 analytic vs new v13 cached: `archipelago` wall 35.95 -> 9.99 ms (-72.2%), GPU 35.64 -> 9.69 ms,
+  energy 5.126 -> 1.182 J/frame (-76.9%); `glacier` wall 35.52 -> 9.77 ms (-72.5%), GPU 35.14 -> 9.47 ms,
+  energy 4.710 -> 1.147 J/frame (-75.6%). New mean board power ~117-122 W vs ~133-143 W old. Cache build adds
+  ~24 ms once per seed (warmup excludes it); GPU allocated footprint +4 MiB (11.03 vs 7.03 MiB).
+- Fidelity vs the analytic v12 reference at 1280x720, t=3 s: `archipelago` MAE 2.10/255, PSNR 33.33 dB;
+  `glacier` MAE 1.01/255, PSNR 34.97 dB (differences concentrated in fine terrain silhouettes; visuals inspected).
+- CPU/GPU parity for the cached path (128x72, t=3 s): `backend-cpu-gpu-archipelago-cached` MAE 0.0334/255,
+  PSNR 62.89 dB; `backend-cpu-gpu-glacier-cached` MAE 0.0306/255, PSNR 63.27 dB; both GPU deterministic.
+  23/23 CTest pass. All 15 existing v1-v12 seeds re-rendered to their documented hashes unchanged.
+- Rejected: a separate no-geometry `next` shader variant (removing unused geometry code) measured no speedup
+  (35.92 -> 36.06 ms within noise) and changed 1-8 pixels on affected seeds; not kept.
+
+**Consequences.** v13 cached path cuts frame time ~72% and energy ~76% on representative shallow/geo seeds at the
+cost of a one-time cache build and a small, measured fidelity trade-off; legacy seeds/hashes are untouched.
+Limitations: fixed 1024 grid (~1 world unit cells), static cache excludes erosion delta (still sampled), analytic
+fallback outside the grid, geometry still ray-marched analytically, and the cache costs 4 MiB VRAM while active.
+Next energy/quality work: richer clouds/atmosphere (volumetric/scattering), TAA/perceptual metrics, and the
+PC Demo vs 64K Intro scope decision.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

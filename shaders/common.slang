@@ -27,6 +27,9 @@ public struct Globals
     public float4 worldB;     // v8 precipitation rate, slant, fall speed, reserved
     public float4 geomA;      // v9 geometry count, bounds center xyz
     public float4 geomB;      // v9 bounds radius, reserved xyz
+#if SEEDLAB_HEIGHT_CACHE
+    public float4 heightCache; // v13 fast cache: originX, originZ, cellSize, enabled (0/1)
+#endif
 };
 
 #if SEEDLAB_WORLD
@@ -91,6 +94,9 @@ public struct SimCell
 #endif
 #if SEEDLAB_GEOMETRY
 [[vk::binding(6)]] public StructuredBuffer<GeomShape> geomShapes;
+#endif
+#if SEEDLAB_HEIGHT_CACHE
+[[vk::binding(7)]] public StructuredBuffer<float> heightCache;
 #endif
 
 public uint pcg(uint v)

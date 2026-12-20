@@ -10,7 +10,7 @@ to produce a specified result, independently of any particular AI provider.
 This repository is the **initial bootstrap (v0.1.0; M0 complete, M1 in progress)**. It is a small, working,
 measurable foundation, not an editor, game engine or content generator:
 
-- A versioned JSON seed format (**v12**; v1-v11 seeds remain loadable) with validation, canonical serialization
+- A versioned JSON seed format (**v13**; v1-v12 seeds remain loadable) with validation, canonical serialization
   and a SHA-256 seed identifier.
 - Deterministic hashing, RNG and procedural operations: value noise, fBm, ridged fBm, domain warp, heightfield
   ray marching, lighting, soft terrain shadows, sky, sun, height fog, flat procedural water, **spectral (sum-of-waves)
@@ -23,6 +23,10 @@ measurable foundation, not an editor, game engine or content generator:
   hyperboloid, platonic solids, union/subtract/intersect)**, **slice 3 world ops (v10: local 3D ellipsoid cave
   cavities, forest canopy material, emissive animated lava, eruption plume)**, procedural clouds and ecosystem
   palettes.
+- Optional **v13 cached-terrain fast path** (`execution.terrain_cache`): a deterministic 1024×1024 static
+  terrain+world-op grid is sampled bilinearly by CPU reference and GPU shader; measured ~72% lower wall time and
+  ~76% lower J/frame on representative seeds (with a small MAE 1.0–2.1/255 fidelity trade-off), while v1-v12
+  seeds stay analytic and bit-identical.
 - Temporal evolution: deterministic camera orbit sway, animated water ripples, drifting clouds and a fixed-step
   stateful shallow-water solver driven by simulation time `t` (`--time`; state replayed/advanced deterministically).
 - Deterministic spatial anti-aliasing: R2-jittered sub-pixel samples with a per-pixel hash rotation
@@ -124,11 +128,13 @@ build\seedlab.exe render seeds\undersea_cave.seed.json --time 3 --output underse
 build\seedlab.exe render seeds\archipelago.seed.json --time 3 --output archipelago.png
 build\seedlab.exe render seeds\glacier.seed.json --time 3 --output glacier.png
 build\seedlab.exe render seeds\canyon.seed.json --time 3 --output canyon.png
+build\seedlab.exe render seeds\archipelago_cached.seed.json --time 3 --output archipelago_cached.png
+build\seedlab.exe render seeds\glacier_cached.seed.json --time 3 --output glacier_cached.png
 build\seedlab.exe render seeds\swell.seed.json --time 3.5 --output swell_t3.png
 build\seedlab.exe render seeds\landscape.seed.json --samples 1 --output landscape-noaa.png
 build\seedlab.exe render seeds\coast.seed.json --backend cpu --width 320 --height 180 --output coast_cpu.png
 
-# Generate procedural world variants (deterministic motifs -> strict v12 seeds)
+# Generate procedural world variants (deterministic motifs -> strict v13 seeds, cached terrain)
 # Motifs: volcanic-coast, rings-storm, undersea-cave, archipelago, glacier, canyon
 build\seedlab.exe generate --list-motifs
 build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output worlds
@@ -136,7 +142,7 @@ build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output wo
 # Contact sheet of generated variants (labeled PNG grid; 3 columns, 320x180 tiles, t=3 by default)
 build\seedlab.exe generate --motif archipelago --seed 7 --variants 6 --output worlds --sheet worlds\sheet.png
 
-# Optional offline LLM authoring (D28/D31; strict v12 seeds + provenance sidecar; never used at runtime).
+# Optional offline LLM authoring (D28/D31; strict v13 seeds + provenance sidecar; never used at runtime).
 # Needs curl on PATH and DEEPSEEK_API_KEY or ANTHROPIC_API_KEY in the environment (approved models only).
 build\seedlab.exe generate --list-providers
 build\seedlab.exe generate --prompt "an icy fjord at dusk with aurora" --provider deepseek --seed 7 --variants 2 --output worlds
@@ -177,6 +183,14 @@ elapsed time, average frame time and output path.
 
 ### Sample seeds and images
 
+- [`seeds/archipelago_cached.seed.json`](seeds/archipelago_cached.seed.json) — **v13 cached fast path (D34)**:
+  the archipelago scene with `execution.terrain_cache: true` (binding-7 1024×1024 terrain grid, bilinear CPU/GPU
+  sampling, no geometry). Seed id `428bf8dbbf66a2c1da11d03410ac20c0bedcfcd3f937b1424ab34e18116c9844`; rendered still
+  `archipelago_cached.png` at `t=3 s` hash `aae58fa27bac871738e0406c16989e572bb8fd7352775bcc60bcebdf55a472b5`.
+- [`seeds/glacier_cached.seed.json`](seeds/glacier_cached.seed.json) — **v13 cached fast path (D34)**:
+  the glacial fjord with terrain cache plus rotated geometry icebergs. Seed id
+  `675eb60d2b3b342f334bbead197aa3805edc08c25680c232d46657d6c9f21d24`; rendered still `glacier_cached.png` at
+  `t=3 s` hash `1f3719e308df7626194e2e239b9e6db3a77a59a25af2b7f03ba83a428289c0a1`.
 - [`seeds/undersea_cave.seed.json`](seeds/undersea_cave.seed.json) — **v12 gallery (D32)**: tropical shallow sea
   with a large submerged ellipsoidal cave visible through low-absorption water optics, river-carved seabed, three
   charged objects and soft clouds. Seed id
@@ -295,9 +309,12 @@ swapchain image (≈5 KiB of executable growth, no dependency).
   `terrain.volcano`, `material.snow`, `material.glacier`, `weather.clouds`, `weather.precipitation`, max 16);
   v9 adds `world.geometry` (max 12 shapes: sphere/ellipsoid/box/prism/pyramid/polygon/torus/capsule/hyperboloid
   and tetrahedron/octahedron/dodecahedron/icosahedron, with combine union/subtract/intersect); v10 extends
-  `world.operations` with `terrain.cave`, `flora.forest`, `material.lava`, `weather.eruption`. The flat model is
-  unchanged; `amplitude = 0` / `initial_amplitude = 0` are flat-equilibrium invariants. v1–v9 seeds load
-  unchanged and keep their canonical bytes/ids and pixels.
+  `world.operations` with `terrain.cave`, `flora.forest`, `material.lava`, `weather.eruption`. v12 adds optional
+  geometry `rotation`/`spin`/`orbit_*` transforms; v13 adds required `execution.terrain_cache` (true = cached
+  terrain fast path, false = analytic; rejected in v1-v12). The flat model is unchanged; `amplitude = 0` /
+  `initial_amplitude = 0` are flat-equilibrium invariants. v1-v12 seeds load unchanged and keep their canonical
+  bytes/ids and pixels; cached v13 parity checks measured MAE 0.0334/255 (PSNR 62.89 dB) on
+  `archipelago_cached` and 0.0306/255 (63.27 dB) on `glacier_cached`.
 - AA error vs a 16-sample CPU reference at 96×54 decreases with samples: MAE 3.10 / 2.31 / 1.34 / 0.72 per 255 and
   PSNR 30.85 / 33.80 / 38.11 / 42.96 dB for samples 1 / 2 / 4 / 8 (`aa-quality-check` test).
 
@@ -319,12 +336,19 @@ swapchain image (≈5 KiB of executable growth, no dependency).
 | Coast video, 1280×720, 2 samples, 30 fps, 240 frames | — | — | — | 31.4 ms/frame end-to-end (7.53 s) | — |
 | Shallow video, 1280x720, 2 samples, 30 fps, 120 frames | - | - | - | 34.0 ms/frame end-to-end (4.08 s) | - |
 
-Full methodology, memory figures, backend agreement, experiment results and optimization log are in
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Cached terrain fast path (v13, D34; A/B alternating 3 runs on RTX 2060 SUPER, 1280×720, 2 AA, warmup 10/frames
+30): `archipelago` 35.95 → 9.99 ms (-72.2% wall) and 5.126 → 1.182 J/frame (-76.9% energy); `glacier` 35.52 →
+9.77 ms (-72.5%) and 4.710 → 1.147 J/frame (-75.6%). Cache build adds ~24 ms once per seed and 4 MiB VRAM; visual
+fidelity vs analytic v12 is MAE 2.10/255 (PSNR 33.33 dB) for archipelago and 1.01/255 (34.97 dB) for glacier.
+
+Full methodology, profiling/energy tables, memory figures, backend agreement, experiment results and
+optimization log are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Project layout
 
 ```
+seeds/archipelago_cached.seed.json v13 cached terrain fast path: archipelago scene (no geometry)
+seeds/glacier_cached.seed.json   v13 cached terrain fast path + geometry icebergs
 seeds/undersea_cave.seed.json   v12 gallery: tropical sea + submerged cave visible through water optics
 seeds/archipelago.seed.json     v12 gallery: tropical volcanic islands over shallow water with forests
 seeds/glacier.seed.json         v12 gallery: alpine glacial fjord, snow, snowfall, rotated iceberg geometry
@@ -393,8 +417,12 @@ experiments/run/                generated example experiment (ignored by git)
   frontier and raw measurements are preserved for re-evaluation.
 - Optional offline LLM authoring (D31) requires an external `curl` and a provider API key, accepts only DeepSeek
   V4.1 Flash 1214 and Claude Sonnet 5.5, and has been verified with injected/fake transports only (no live
-  provider call in CI). Authored drafts are validated/repaired into ordinary strict v12 seeds; their
+  provider call in CI). Authored drafts are validated/repaired into ordinary strict v13 seeds; their
   `*.provenance.json` sidecar is not part of the seed id or execution.
+- v13 cached terrain (`execution.terrain_cache: true`) samples a fixed 1024×1024 grid (~1 world-unit cells),
+  falls back to analytic fBm outside the grid, excludes erosion delta from the cache (still added per sample),
+  keeps geometry analytic, and costs 4 MiB VRAM while active. Legacy v1-v12 seeds render analytically and remain
+  bit-identical.
 - Contact sheets (`generate --sheet`) use fixed 320x180 tiles with 2 AA samples from the seed, 20 px label bars and
   the uncompressed PNG writer (~1 MiB for six tiles); columns, simulation time and backend are configurable.
   Preview gallery selection is session-local and does not persist edits or selection.

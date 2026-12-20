@@ -102,6 +102,7 @@ add_shader_source(landscape.slang landscape.main main)
 add_shader_source(landscape.slang landscape_world.main main -DSEEDLAB_WORLD=1)
 add_shader_source(landscape.slang landscape_geo.main main -DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1)
 add_shader_source(landscape.slang landscape_next.main main -DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1)
+add_shader_source(landscape.slang landscape_fast.main main -DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1 -DSEEDLAB_HEIGHT_CACHE=1)
 add_shader_source(shallow.slang shallow.simulate simulate)
 add_shader_source(objects.slang objects.simulate simulate)
 add_custom_target(shaders ALL DEPENDS ${SPIRV_FILES}
@@ -157,6 +158,10 @@ add_test(NAME backend-cpu-gpu-glacier COMMAND backend-check "${PROJECT_SOURCE_DI
 set_tests_properties(backend-cpu-gpu-glacier PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME backend-cpu-gpu-canyon COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/canyon.seed.json" "3.0")
 set_tests_properties(backend-cpu-gpu-canyon PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-archipelago-cached COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/archipelago_cached.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-archipelago-cached PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME backend-cpu-gpu-glacier-cached COMMAND backend-check "${PROJECT_SOURCE_DIR}/seeds/glacier_cached.seed.json" "3.0")
+set_tests_properties(backend-cpu-gpu-glacier-cached PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(aa-check tests/aa_check.cpp)
 target_link_libraries(aa-check PRIVATE seedlab_core)

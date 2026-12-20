@@ -79,8 +79,8 @@ int main() {
     const std::string id = seed::seedId(base);
     CHECK(isHex64(id));
     CHECK(base.format == "seedlab.seed");
-    CHECK(seed::VERSION == 12);
-    CHECK(seed::LEGACY_VERSION == 11);
+    CHECK(seed::VERSION == 13);
+    CHECK(seed::LEGACY_VERSION == 12);
     CHECK(base.version == 2); // checked-in landscape seed remains a valid legacy v2 seed
     CHECK(base.execution.samples == 4);
     CHECK(base.domain == "landscape");
@@ -116,7 +116,7 @@ int main() {
     const std::string canonical = seed::canonicalJson(base);
     {
         std::string text = canonical;
-        CHECK(replaceOnce(text, "\"version\":2", "\"version\":13"));
+        CHECK(replaceOnce(text, "\"version\":2", "\"version\":14"));
         expectInvalid("version", text, "version");
     }
     {
@@ -259,7 +259,7 @@ int main() {
         }
         {
             std::string text = coastCanonical;
-            CHECK(replaceOnce(text, "\"version\":3", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":3", "\"version\":14"));
             expectInvalid("coast-version", text, "version");
         }
     }
@@ -321,7 +321,7 @@ int main() {
         }
         {
             std::string text = swellCanonical;
-            CHECK(replaceOnce(text, "\"version\":4", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":4", "\"version\":14"));
             expectInvalid("swell-version", text, "version");
         }
     }
@@ -508,7 +508,7 @@ int main() {
         }
         {
             std::string text = opticsCanonical;
-            CHECK(replaceOnce(text, "\"version\":7", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":7", "\"version\":14"));
             expectInvalid("v10-unsupported", text, "version");
         }
     }
@@ -574,7 +574,7 @@ int main() {
         }
         {
             std::string text = worldCanonical;
-            CHECK(replaceOnce(text, "\"version\":8", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":8", "\"version\":14"));
             expectInvalid("world-v10", text, "version");
         }
     }
@@ -641,7 +641,7 @@ int main() {
         }
         {
             std::string text = geometryCanonical;
-            CHECK(replaceOnce(text, "\"version\":9", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":9", "\"version\":14"));
             expectInvalid("geometry-v10", text, "version");
         }
     }
@@ -708,7 +708,7 @@ int main() {
         }
         {
             std::string text = volcanoCanonical;
-            CHECK(replaceOnce(text, "\"version\":10", "\"version\":13"));
+            CHECK(replaceOnce(text, "\"version\":10", "\"version\":14"));
             expectInvalid("volcano-v11", text, "version");
         }
     }
@@ -767,7 +767,6 @@ int main() {
     if (rings.ok()) {
         const seed::Seed& w = *rings.seed;
         CHECK(w.version == 12);
-        CHECK(w.version == seed::VERSION);
         CHECK(w.world.geometry.size() == 6);
         if (!w.world.geometry.empty()) {
             CHECK(w.world.geometry[0].kind == seed::GeomKind::Torus);
@@ -788,6 +787,62 @@ int main() {
         }
     }
 
+    // Version 12 gallery seeds remain loadable unchanged (terrain cache defaults off, no field emitted).
+    // Version 13 adds execution.terrain_cache (required) for the cached-terrain fast path.
+    {
+        const std::filesystem::path seedsDir = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+        const seed::LoadResult legacyGallery = seed::loadSeedFile(seedsDir / "archipelago.seed.json");
+        CHECK(legacyGallery.ok());
+        if (legacyGallery.ok()) {
+            CHECK(legacyGallery.seed->version == 12);
+            CHECK(!legacyGallery.seed->execution.terrainCache);
+            const std::string legacyCanonical = seed::canonicalJson(*legacyGallery.seed);
+            CHECK(legacyCanonical.find("terrain_cache") == std::string::npos);
+            std::string withCache = legacyCanonical;
+            CHECK(replaceOnce(withCache, "\"version\":12", "\"version\":13"));
+            CHECK(replaceOnce(withCache, "\"render_scale\":1", "\"render_scale\":1,\"terrain_cache\":true"));
+            const seed::LoadResult badV12 = seed::loadSeedString(
+                [&] { std::string s = legacyCanonical; replaceOnce(s, "\"version\":12", "\"version\":12"); return s; }());
+            CHECK(badV12.ok());
+            std::string v12WithField = legacyCanonical;
+            replaceOnce(v12WithField, "\"render_scale\":1", "\"render_scale\":1,\"terrain_cache\":true");
+            expectInvalid("v12-terrain-cache", v12WithField, "unknown field");
+            std::string v13Missing = legacyCanonical;
+            replaceOnce(v13Missing, "\"version\":12", "\"version\":13");
+            expectInvalid("v13-missing-cache", v13Missing, "terrain_cache");
+            const seed::LoadResult v13Load = seed::loadSeedString(withCache);
+            CHECK(v13Load.ok());
+            if (v13Load.ok()) {
+                CHECK(v13Load.seed->execution.terrainCache);
+                const std::string v13Canonical = seed::canonicalJson(*v13Load.seed);
+                CHECK(v13Canonical.find("\"terrain_cache\":true") != std::string::npos);
+                const seed::LoadResult v13Round = seed::loadSeedString(v13Canonical);
+                CHECK(v13Round.ok());
+                if (v13Round.ok())
+                    CHECK(seed::seedId(*v13Round.seed) == seed::seedId(*v13Load.seed));
+                std::string v13False = v13Canonical;
+                CHECK(replaceOnce(v13False, "\"terrain_cache\":true", "\"terrain_cache\":false"));
+                const seed::LoadResult falseLoad = seed::loadSeedString(v13False);
+                CHECK(falseLoad.ok());
+                if (falseLoad.ok())
+                    CHECK(!falseLoad.seed->execution.terrainCache);
+            }
+        }
+        const char* const cachedFiles[] = {"archipelago_cached.seed.json", "glacier_cached.seed.json"};
+        for (const char* name : cachedFiles) {
+            const seed::LoadResult loaded = seed::loadSeedFile(seedsDir / name);
+            CHECK(loaded.ok());
+            if (!loaded.ok())
+                continue;
+            CHECK(loaded.seed->version == seed::VERSION);
+            CHECK(loaded.seed->execution.terrainCache);
+            const seed::LoadResult round = seed::loadSeedString(seed::canonicalJson(*loaded.seed));
+            CHECK(round.ok());
+            if (round.ok())
+                CHECK(seed::seedId(*round.seed) == seed::seedId(*loaded.seed));
+        }
+    }
+
     // Dedicated gallery seeds for the new motifs: strict v12, canonical round-trip and motif features.
     {
         const std::filesystem::path seedsDir = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
@@ -799,7 +854,7 @@ int main() {
             if (!loaded.ok())
                 continue;
             const seed::Seed& g = *loaded.seed;
-            CHECK(g.version == seed::VERSION);
+            CHECK(g.version == 12);
             const seed::LoadResult round = seed::loadSeedString(seed::canonicalJson(g));
             CHECK(round.ok());
             if (round.ok())
@@ -842,7 +897,8 @@ int main() {
         const seed::Seed b = synthesis::generateSeed(motif.name, 7, 0);
         const seed::Seed c = synthesis::generateSeed(motif.name, 7, 1);
         CHECK(seed::validateSeed(a).ok());
-        CHECK(a.version == 12);
+        CHECK(a.version == seed::VERSION);
+        CHECK(a.execution.terrainCache);
         CHECK(seed::seedId(a) == seed::seedId(b));
         CHECK(seed::seedId(a) != seed::seedId(c));
         const seed::LoadResult round = seed::loadSeedString(seed::canonicalJson(a));

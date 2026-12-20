@@ -142,6 +142,72 @@ void applyNextMaterials(inout float3 albedo, float3 p, float3 n, out float3 emis
 float erosionHeightAt(float x, float z);
 #endif
 
+#if SEEDLAB_HEIGHT_CACHE
+static const float HEIGHT_CACHE_N = 1024.0;
+static const uint HEIGHT_CACHE_U = 1024u;
+
+float terrainHeight(float x, float z)
+{
+    float fx = (x - G.heightCache.x) / G.heightCache.z;
+    float fz = (z - G.heightCache.y) / G.heightCache.z;
+    float height;
+    if (fx >= 0.0 && fz >= 0.0 && fx < HEIGHT_CACHE_N - 1.0 && fz < HEIGHT_CACHE_N - 1.0)
+    {
+        float flx = floor(fx);
+        float flz = floor(fz);
+        int ix = int(flx);
+        int iz = int(flz);
+        float tx = fx - flx;
+        float tz = fz - flz;
+        uint base = uint(iz) * HEIGHT_CACHE_U + uint(ix);
+        float h00 = heightCache[base];
+        float h10 = heightCache[base + 1u];
+        float h01 = heightCache[base + HEIGHT_CACHE_U];
+        float h11 = heightCache[base + HEIGHT_CACHE_U + 1u];
+        height = lerp(lerp(h00, h10, tx), lerp(h01, h11, tx), tz);
+    }
+    else
+    {
+        float amp = G.terrainA.x;
+        float freq = G.terrainA.y;
+        float lac = G.terrainA.z;
+        float gain = G.terrainA.w;
+        float ridge = G.terrainB.x;
+        float warp = G.terrainB.y;
+        uint seed = G.info.x;
+        int octaves = int(G.info.y);
+        float u = x * freq;
+        float v = z * freq;
+        if (warp > 0.0)
+        {
+            float wu = valueNoise(u * 0.5 + 11.3, v * 0.5 - 7.1, seed + 17u) - 0.5;
+            float wv = valueNoise(u * 0.5 - 5.7, v * 0.5 + 3.9, seed + 29u) - 0.5;
+            u += warp * wu * 2.0;
+            v += warp * wv * 2.0;
+        }
+        float sum = 0.0;
+        float amplitudeSum = 0.0;
+        float a = 1.0;
+        for (int i = 0; i < octaves; ++i)
+        {
+            float n = valueNoise(u, v, seed + uint(i) * 101u);
+            float ridged = 1.0 - abs(2.0 * n - 1.0);
+            n = lerp(n, ridged, ridge);
+            sum += a * n;
+            amplitudeSum += a;
+            u = u * lac + 17.3;
+            v = v * lac - 9.1;
+            a *= gain;
+        }
+        height = (sum / amplitudeSum - 0.35) * amp + worldTerrainOffset(x, z);
+    }
+#if SEEDLAB_NEXT
+    if (G.shallowB.w > 0.5)
+        height += erosionHeightAt(x, z);
+#endif
+    return height;
+}
+#else
 float terrainHeight(float x, float z)
 {
     float amp = G.terrainA.x;
@@ -184,6 +250,7 @@ float terrainHeight(float x, float z)
 #endif
     return height;
 }
+#endif
 #else
 float terrainHeight(float x, float z)
 {

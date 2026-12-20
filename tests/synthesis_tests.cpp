@@ -981,6 +981,72 @@ void testErosion() {
     CHECK(enabledImage.image.rgba == runtime::renderCpu(erosionSeed, options).image.rgba);
 }
 
+void testHeightCache() {
+    const std::filesystem::path cachedPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "archipelago_cached.seed.json";
+    const seed::LoadResult loaded = seed::loadSeedFile(cachedPath);
+    CHECK(loaded.ok());
+    if (!loaded.ok())
+        return;
+    const seed::Seed& fast = *loaded.seed;
+    CHECK(fast.version >= 13);
+    CHECK(fast.execution.terrainCache);
+
+    const auto cache = synthesis::buildHeightCache(fast);
+    CHECK(cache != nullptr);
+    if (!cache)
+        return;
+    CHECK(cache->size == synthesis::HEIGHT_CACHE_SIZE);
+    CHECK(cache->heights.size() == static_cast<std::size_t>(synthesis::HEIGHT_CACHE_SIZE) *
+                                       synthesis::HEIGHT_CACHE_SIZE);
+    CHECK(cache->cellSize > 0.0f);
+    CHECK(cache->cellSize == (2.0f * 512.0f) / static_cast<float>(synthesis::HEIGHT_CACHE_SIZE - 1));
+
+    float node = 0.0f;
+    CHECK(synthesis::sampleHeightCache(*cache, cache->originX, cache->originZ, node));
+    const float analyticAtNode = synthesis::terrainHeight(fast, cache->originX, cache->originZ);
+    CHECK(near(node, analyticAtNode, 1e-4f));
+    CHECK(cache->heights[0] == node);
+
+    const float midX = cache->originX + 12.37f * cache->cellSize;
+    const float midZ = cache->originZ + 5.61f * cache->cellSize;
+    float sampled = 0.0f;
+    CHECK(synthesis::sampleHeightCache(*cache, midX, midZ, sampled));
+    CHECK(std::isfinite(sampled));
+
+    float outside = 123.0f;
+    CHECK(!synthesis::sampleHeightCache(*cache, cache->originX - 0.5f, cache->originZ, outside));
+    CHECK(outside == 123.0f);
+    CHECK(!synthesis::sampleHeightCache(*cache, cache->originX + 1024.0f * cache->cellSize, cache->originZ,
+                                        outside));
+
+    const synthesis::CompiledScene cachedScene = synthesis::compileScene(fast, 32, 18, 0.0f, false, cache);
+    CHECK(cachedScene.heightCache == cache);
+    const synthesis::SceneUniforms cachedU = synthesis::makeUniforms(fast, cachedScene, 32, 18, 1);
+    CHECK(cachedU.heightCache[0] == cache->originX);
+    CHECK(cachedU.heightCache[1] == cache->originZ);
+    CHECK(cachedU.heightCache[2] == cache->cellSize);
+    CHECK(cachedU.heightCache[3] == 1.0f);
+
+    seed::Seed analytic = fast;
+    analytic.execution.terrainCache = false;
+    const synthesis::CompiledScene analyticScene = synthesis::compileScene(analytic, 32, 18, 0.0f, false);
+    CHECK(analyticScene.heightCache == nullptr);
+    const synthesis::SceneUniforms analyticU = synthesis::makeUniforms(analytic, analyticScene, 32, 18, 1);
+    CHECK(analyticU.heightCache[3] == 0.0f);
+
+    const std::filesystem::path legacyPath =
+        std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds" / "archipelago.seed.json";
+    const seed::LoadResult legacy = seed::loadSeedFile(legacyPath);
+    CHECK(legacy.ok());
+    if (legacy.ok()) {
+        const synthesis::CompiledScene legacyScene = synthesis::compileScene(*legacy.seed, 32, 18, 0.0f, false);
+        CHECK(legacyScene.heightCache == nullptr);
+        const synthesis::SceneUniforms legacyU = synthesis::makeUniforms(*legacy.seed, legacyScene, 32, 18, 1);
+        CHECK(legacyU.heightCache[3] == 0.0f);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1005,6 +1071,7 @@ int main() {
     testGeometry();
     testNextSlice3();
     testErosion();
+    testHeightCache();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis test(s) failed\n", failures);
         return 1;

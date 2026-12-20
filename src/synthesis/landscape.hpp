@@ -8,10 +8,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace seedlab::synthesis {
 
 inline constexpr std::uint32_t MAX_SPECTRAL_WAVES = 16;
+inline constexpr std::uint32_t HEIGHT_CACHE_SIZE = 1024; // v13 fast terrain grid (1024 x 1024 floats)
 
 // One directional wave component in the spectral ocean table.
 struct WaveComponent {
@@ -33,6 +35,16 @@ struct WaterSample {
     float gradZ = 0.0f;
 };
 
+// v13 fast path: static terrain+world-op heights (without erosion delta) sampled bilinearly in world
+// coordinates. Shared by CPU reference and GPU storage buffer (binding 7).
+struct HeightCache {
+    std::uint32_t size = HEIGHT_CACHE_SIZE;
+    float originX = 0.0f;
+    float originZ = 0.0f;
+    float cellSize = 1.0f;
+    std::vector<float> heights;
+};
+
 // Values derived once from a seed and shared by the CPU backend and the GPU uniform buffer.
 struct CompiledScene {
     core::Vec3 sunDirection{};
@@ -48,9 +60,11 @@ struct CompiledScene {
     int ecosystem = 0; // resolved palette id: 0 alpine, 1 tropical, 2 temperate, 3 volcanic
     WaveTable waveTable;
     std::shared_ptr<const ShallowState> shallow; // CPU reference state (null when not simulated / shallow)
+    std::shared_ptr<const HeightCache> heightCache; // v13 fast terrain cache (null for legacy/non-cache)
 };
 
-// Mirror of Globals in shaders/common.slang (20 x vec4, 320 bytes).
+// Mirror of Globals in shaders/common.slang (24 legacy vectors = 384 bytes, plus the v13 heightCache
+// vector compiled into the cache shader only = 400 bytes total).
 struct SceneUniforms {
     float camPos[4];
     float camRight[4];
@@ -76,13 +90,19 @@ struct SceneUniforms {
     float worldB[4]; // v8 precipitation rate (shallow source), slant, fall speed (px/s), reserved
     float geomA[4]; // v9 geometry count, bounds center xyz
     float geomB[4]; // v9 bounds radius, reserved xyz
+    float heightCache[4]; // v13 fast cache: originX, originZ, cellSize, enabled (0/1)
 };
-static_assert(sizeof(SceneUniforms) == 384, "SceneUniforms must stay in step with shaders/common.slang");
+static_assert(sizeof(SceneUniforms) == 400, "SceneUniforms must stay in step with shaders/common.slang");
 
 [[nodiscard]] CompiledScene compileScene(const seed::Seed& seed, std::uint32_t width, std::uint32_t height,
-                                         float time = 0.0f, bool simulateShallow = true);
+                                         float time = 0.0f, bool simulateShallow = true,
+                                         std::shared_ptr<const HeightCache> heightCache = nullptr);
 [[nodiscard]] SceneUniforms makeUniforms(const seed::Seed& seed, const CompiledScene& scene, std::uint32_t width,
                                          std::uint32_t height, std::uint32_t samples);
+// Builds the v13 static terrain+world-op grid (no erosion delta) covering the camera/target domain.
+[[nodiscard]] std::shared_ptr<const HeightCache> buildHeightCache(const seed::Seed& seed);
+// Bilinear sample; returns false outside the grid (caller falls back to analytic terrain).
+[[nodiscard]] bool sampleHeightCache(const HeightCache& cache, float x, float z, float& height);
 
 // Core mathematical operations. Bit-compatible with the Slang implementations.
 [[nodiscard]] float valueNoise(float x, float z, std::uint32_t noiseSeed);

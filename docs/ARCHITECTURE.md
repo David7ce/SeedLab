@@ -44,7 +44,7 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
                      |                                        |
              CPU reference path                      GPU path
    synthesis::compileScene + shadeSamplePixel  synthesis::compileScene + makeUniforms(..., samples)
-   samples x shadeLinear + one tone map        SceneUniforms (384 B UBO) + wave + sim + ops/geom + landscape*.main.spv
+   samples x shadeLinear + one tone map        SceneUniforms (400 B CPU; 384 B legacy shader view) + buffers + landscape*.main.spv
    multi-threaded row striping                 samples x shadeLinear + one tone map per pixel
    RGBA8 Image                                 compute writes RGBA8 storage image (GENERAL layout)
                                                copy-image-to-buffer readback when requested
@@ -64,8 +64,9 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 - camera basis (`forward`, `right`, `up`), `tan(fov/2)` and aspect;
 - terrain height bounds `[minHeight, maxHeight]` used by both the CPU and GPU march.
 
-`makeUniforms` packs these into `SceneUniforms` (24 vectors of 4 x 32-bit words, 384 bytes), which is exactly
-`Globals` in `shaders/common.slang`:
+`makeUniforms` packs these into `SceneUniforms` (25 vectors of 4 x 32-bit words = 400 bytes in C++; legacy
+shader `Globals` sees the first 24 vectors = 384 bytes because the v13 `heightCache` vector is compiled only
+under `SEEDLAB_HEIGHT_CACHE`), which mirrors `Globals` in `shaders/common.slang`:
 
 | Uniform vector | xyz / rgb | w |
 | --- | --- | --- |
@@ -92,9 +93,10 @@ seed JSON  ->  seed::loadSeedString  ->  Seed struct + validateSeed
 | `worldA` | v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity | |
 | `worldB` | v8 precipitation rate, slant, fall speed, reserved | |
 | `geomA` | v9 geometry shape count, bounds sphere center xyz | |
-| `geomB` | v9 bounds sphere radius, reserved xyz | |
+| `geomB` | v9 bounds sphere radius, v12 transform flag, reserved | |
+| `heightCache` (v13 fast shader only) | cache origin X, origin Z, cell size | enabled (0/1) |
 
-The `static_assert(sizeof(SceneUniforms) == 384)` in `src/synthesis/landscape.hpp` guards the layout size; field
+The `static_assert(sizeof(SceneUniforms) == 400)` in `src/synthesis/landscape.hpp` guards the layout size; field
 semantics must be kept in step manually with `shaders/common.slang`. Binding 2 is a storage buffer of up to 16
 `Wave` records (32 bytes each: `kx, kz, amplitude, omega, phase` + padding), filled by `GpuRenderer` from
 `CompiledScene::waveTable`. Binding 3 is a storage buffer of `SimCell` records (16 bytes: `eta, u, v, pad`) for
@@ -104,8 +106,10 @@ state buffer for shallow seeds. Binding 4 is a storage buffer of up to 8 `SimObj
 dummy buffer for non-v6 seeds and to the current object ping-pong buffer for v6. Binding 5 is a storage buffer of
 up to 16 `WorldOp` records (48 bytes: three float4 parameter packs) for v8; it is used only by the
 `SEEDLAB_WORLD` shader variant and is zeroed for legacy seeds. Binding 6 is a storage buffer of up to 12
-`GeomShape` records (64 bytes: 4 float4; kind/combine/sides, center+radius, kind-specific params, reserved) for
-v9; it is used only by the `SEEDLAB_GEOMETRY` shader variant. `compileScene` applies
+`GeomShape` records (96 bytes: 6 float4; kind/combine/sides, center+radius, kind-specific params, rotation/orbit,
+spin/orbit speed, orbit center/phase) for v9+; it is used only by the `SEEDLAB_GEOMETRY` shader variant. Binding 7
+is a storage buffer of 1024 x 1024 floats (4 MiB) for the v13 cached terrain grid, used only by the
+`SEEDLAB_HEIGHT_CACHE` fast shader variant; legacy seeds bind a 16-byte zero dummy. `compileScene` applies
 deterministic camera orbit sway for time `t` on the CPU before packing, so both backends use the same eye/basis
 values.
 
@@ -246,6 +250,18 @@ values.
     plume widens as `radius·(0.30+0.85·hFrac)`, density is two-octave valueNoise + radial falloff, with hot
     orange base glow and high-frequency ember sparks; smoke is fogged and alpha-blended after surface shading.
   Non-NEXT shader variants have these blocks preprocessed out and keep identical source/codegen/hashes.
+- **Cached terrain fast path (v13):** `execution.terrain_cache = true` (only v13) selects
+  `landscape_fast.main.spv` (`-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1 -DSEEDLAB_NEXT=1 -DSEEDLAB_HEIGHT_CACHE=1`)
+  and binding 7. `synthesis::buildHeightCache(seed)` builds a 1024x1024 grid (rows across up to 16 worker
+  threads, ~24 ms once per seed) of static `terrainHeight(terrain, seed, x, z) + worldTerrainOffset(x, z)` (no
+  erosion delta) centered on the camera/target midpoint with `half = max(512, horizontal camera-target
+  distance + 256)` and `cellSize = 2*half / 1023` (~1.0 world unit for current seeds). `GpuRenderer` uploads it
+  into a lazily created 4 MiB host-visible/coherent storage buffer when `canonicalJson(seed)` changes and fills
+  `heightCache` uniforms; `compileScene(..., heightCache)` shares the same `std::shared_ptr<const HeightCache>`
+  with the CPU reference (built on demand for `renderCpu` and other callers). `sampleHeightCache`/shader
+  `terrainHeight` do bilinear interpolation of 4 floats when in bounds (`0 <= f < 1023`), fall back to analytic
+  fBm + world ops outside the grid, and then add the erosion delta if enabled. v13 with `terrain_cache=false`
+  and all v1-v12 seeds stay on the analytic `next`/legacy pipelines; legacy `Globals` stays 384 bytes.
 - **Ecosystems:** `ecosystem.type` selects a palette (auto = `pcgHash(seed ^ 0x9e3779b9) % 4`) that changes
   grass/rock/snow/shore colours, snow-line factor, deep-water colour and reflection tint. The resolved id is sent
   in `Globals.info.w`; `synthesis::ecosystemPalette` and Slang `ecosystemPalette` mirror the table case by case.
@@ -304,10 +320,12 @@ samples vs 16-sample reference: MAE 3.10/2.31/1.34/0.72 /255, PSNR 30.85/33.80/3
 - **GPU:** creates one headless `graphics::Device` and one `graphics::GpuRenderer` at session construction.
   `GpuRenderer` owns a main descriptor set layout (binding 0 uniform buffer, binding 1 storage image, binding 2 wave
   storage buffer, binding 3 shallow state storage buffer, binding 4 object storage buffer, binding 5 world-op
-  storage buffer, binding 6 geometry storage buffer), compute pipelines (`landscape.main.spv` legacy,
-  `landscape_world.main.spv` v8, `landscape_geo.main.spv` v9, `landscape_next.main.spv` v10+),
+  storage buffer, binding 6 geometry storage buffer, binding 7 v13 height-cache storage buffer), compute pipelines
+  (`landscape.main.spv` legacy, `landscape_world.main.spv` v8, `landscape_geo.main.spv` v9,
+  `landscape_next.main.spv` v10+, `landscape_fast.main.spv` v13 cache-true),
   simulation descriptor set layout/pipelines (`shallow`, `objects`) with a float time push constant, command
-  pool/buffer, fence, query pool (2 timestamps when supported), 384-byte host-visible UBO, RGBA8 storage
+  pool/buffer, fence, query pool (2 timestamps when supported), 400-byte CPU `SceneUniforms` uploaded into a
+  512-byte host-visible UBO (legacy shader block 384 B), lazily created 4 MiB height-cache buffer, RGBA8 storage
   target (`STORAGE | TRANSFER_SRC`) and host-visible readback buffer. Each `render` uploads uniforms/world
   ops/geometry,
   advances any missing simulation steps (object + shallow dispatches with barriers), records the main dispatch
@@ -333,7 +351,8 @@ as unmeasured.
 - Shaders are SPIR-V 1.5 compute: legacy main `main` from `shaderDir/landscape.main.spv`, world main `main` from
   `shaderDir/landscape_world.main.spv` (compiled with `-DSEEDLAB_WORLD=1`), geometry main `main` from
   `shaderDir/landscape_geo.main.spv` (compiled with `-DSEEDLAB_WORLD=1 -DSEEDLAB_GEOMETRY=1`), next/slice-3 main
-  `main` from `shaderDir/landscape_next.main.spv` (additionally `-DSEEDLAB_NEXT=1`), shallow `simulate`
+  `main` from `shaderDir/landscape_next.main.spv` (additionally `-DSEEDLAB_NEXT=1`), fast cached-terrain main
+  `main` from `shaderDir/landscape_fast.main.spv` (additionally `-DSEEDLAB_HEIGHT_CACHE=1`), shallow `simulate`
   from `shaderDir/shallow.simulate.spv`, objects `simulate` from `shaderDir/objects.simulate.spv`.
 - Device memory budget extension is enabled when available (reported VRAM is this process's device-local heap
   usage, not total board memory).
@@ -345,13 +364,15 @@ as unmeasured.
 
 - `src/core/json.*` is a small JSON DOM/parser/writer (object keys in `std::map`, strict syntax, duplicate key
   rejection, `\u` escapes, nesting limit).
-- `src/seed/seed.*` holds the versioned structs. Current format version is 10; legacy v2–v9 seeds load with
+- `src/seed/seed.*` holds the versioned structs. Current format version is 13; legacy v2–v12 seeds load with
   static defaults for newer sections (v3 clouds/animation/ecosystem, v4 flat/spectral water, v5 shallow block,
-  v6 zero/default fields and empty objects, v7 optics disabled, v8 `world.operations` empty, v9
-  `world.geometry` empty for v1–v8); canonicalize without newer sections; v1 loads as `execution.samples = 1`
-  without samples/v3..v10 sections. Older-version seeds containing newer sections/fields are rejected. The loader
+  v6 zero/default fields and empty objects, v7 optics disabled, v8 `world.operations` empty, v9 `world.geometry`
+  empty, v10 slice-3 ops empty, v11 `water.erosion` disabled/default, v12 transform fields zero, v13
+  `execution.terrain_cache = false`); canonicalize without newer sections; v1 loads as `execution.samples = 1`
+  without samples/v3..v13 sections. Older-version seeds containing newer sections/fields are rejected. The loader
   requires every v3 field except `description`, v6 `fields`/`objects`, v7 `water.optics`, v8
-  `world.operations`, and v9 `world.geometry`; v10 op names are only accepted in version ≥ 10. Unknown fields,
+  `world.operations`, v9 `world.geometry`, v11 `water.erosion`, and v13 `execution.terrain_cache`; v10 op names
+  are only accepted in version ≥ 10 and v12 transforms in ≥ 12. Unknown fields,
   wrong types, non-integers for integer fields, and out-of-range values produce explicit error strings with
   field paths. Ranges and the full schema are in [`SEED_FORMAT.md`](SEED_FORMAT.md).
 - `canonicalJson` emits fixed field order and shortest round-trip floats; `seedId = sha256(canonicalJson)`.
@@ -376,10 +397,11 @@ as unmeasured.
 ## Offline authoring layer (optional, D28/D31)
 
 - `synthesis::generateSeed(motif, seed, variant)` (CLI `generate --motif`) deterministically explores PCG32
-  parameters of procedural motifs into strict v12 seeds: `volcanic-coast`, `rings-storm`, `undersea-cave`,
-  `archipelago`, `glacier`, `canyon`. Dedicated gallery samples live in `seeds/undersea_cave.seed.json`,
-  `seeds/archipelago.seed.json`, `seeds/glacier.seed.json` and `seeds/canyon.seed.json` (curated strict v12 seeds,
-  no schema/shader change).
+  parameters of procedural motifs into strict v13 seeds (with `execution.terrain_cache = true`): `volcanic-coast`,
+  `rings-storm`, `undersea-cave`, `archipelago`, `glacier`, `canyon`. Dedicated gallery samples live in
+  `seeds/undersea_cave.seed.json`, `seeds/archipelago.seed.json`, `seeds/glacier.seed.json` and
+  `seeds/canyon.seed.json` (curated v12 strict seeds) plus `seeds/archipelago_cached.seed.json` and
+  `seeds/glacier_cached.seed.json` (v13 cache-true fast path).
 - `synthesis::authorSeed(request, transport)` (CLI `generate --prompt`) is the optional LLM authoring layer:
   allowlisted providers DeepSeek V4.1 Flash 1214 (`deepseek`) and Claude Sonnet 5.5 (`claude`), strict JSON seed
   extraction from model text, deterministic wrapper cleanup, `seed::loadSeedString` validation and an explicit
@@ -387,7 +409,7 @@ as unmeasured.
   for tests; the CLI transport runs an optional external `curl` with the API key read from the environment and
   passed via a temporary config file (never argv/logs), removed on exit. Execution (`render`, `benchmark`, `video`,
   `preview`) never links or calls the authoring path.
-- LLM-authored seeds are ordinary strict v12 seeds; a deterministic `<name>.provenance.json` sidecar
+- LLM-authored seeds are ordinary strict v13 seeds; a deterministic `<name>.provenance.json` sidecar
   (`seedlab.provenance` v1: prompt, provider, model, api_model, seed, variant, attempts, repaired, seed_id) is
   written next to them and is not part of the seed id.
 - `generate --sheet FILE.png` renders the generated variants through `runtime::Session` into 320x180 tiles (seed's
@@ -413,6 +435,9 @@ as unmeasured.
 | `backend-cpu-gpu-world` | `tests/backend_check.cpp` | same check on world v8 at t = 3 s (90 steps: terrain/hydrology ops, snow/glacier materials, dark clouds, rain overlay + source, optics; MAE ~0.032/255, PSNR ~63.0 dB) |
 | `backend-cpu-gpu-geometry` | `tests/backend_check.cpp` | same check on geometry v9 at t = 3 s (90 steps: earth ops, optics, 10 SDF/CSG shapes including subtraction; MAE ~0.032/255, PSNR ~63.0 dB) |
 | `backend-cpu-gpu-volcano` | `tests/backend_check.cpp` | same check on volcano v10 at t = 3 s (90 steps: cave, forest canopy, lava, eruption plume + world/optics; MAE ~0.032/255, PSNR ~63.1 dB) |
+| `backend-cpu-gpu-canyon` | `tests/backend_check.cpp` | same check on canyon v12 at t = 3 s (sunset canyon, tributary, rim forest; MAE ~0.034/255, PSNR ~62.9 dB) |
+| `backend-cpu-gpu-archipelago-cached` | `tests/backend_check.cpp` | same check on archipelago_cached v13 at t = 3 s (cached terrain fast path, no geometry; MAE 0.0334/255, PSNR 62.89 dB) |
+| `backend-cpu-gpu-glacier-cached` | `tests/backend_check.cpp` | same check on glacier_cached v13 at t = 3 s (cached terrain + geometry icebergs; MAE 0.0306/255, PSNR 63.27 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonically decreasing MAE, prints RMSE/PSNR |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
 

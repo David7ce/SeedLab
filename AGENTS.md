@@ -18,7 +18,7 @@ LLM at runtime, microservices/background daemons. The CLI is the primary interfa
 Authoring-layer policy (D28): generated worlds separate prompt/intent (offline, may use an LLM) from execution
 (deterministic, never calls an LLM). Approved authoring LLMs for now: DeepSeek V4.1 Flash 1214 and Claude Sonnet 5.5
 only; concrete seeds are saved with optional provenance. The optional adapters live in
-`src/synthesis/authoring.{hpp,cpp}` (`generate --prompt`, external `curl` + env key, strict v12 validation/repair and
+`src/synthesis/authoring.{hpp,cpp}` (`generate --prompt`, external `curl` + env key, strict v13 validation/repair and
 `*.provenance.json` sidecar); never call them from the runtime/shader path.
 
 This repository is at the **initial bootstrap (v0.1.0, milestone M0)**. Preserve its small, measurable foundation
@@ -27,20 +27,24 @@ rather than rewriting it into a larger framework.
 ## Hard invariants
 
 1. **Shader/C++ state stays in step.** `Globals` in `shaders/common.slang` mirrors
-   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (24 × 16 bytes = 384 bytes; `static_assert`
-   enforces the size). Change both together and update `makeUniforms`. `camFwd.w` carries simulation time,
-   `cloudsA/cloudsB` carry cloud + water-speed params (`cloudsB.w` is the v6 object count; reserved 0 for legacy
-   seeds), `waterA/waterB` carry water model id/wave count/spectral params, `shallowA/shallowB` carry shallow
-   grid/domain/center/depth/damping/boundary (v11 `shallowB.w` = erosion render flag), `info.z` = AA samples, `info.w` = resolved ecosystem id,
-   `opticsA` = v7 optics enabled + absorption RGB, `opticsB` = v7 ior + fresnel F0, `worldA` = v8 op count,
-   cloud darkness, precipitation kind (0 none/1 rain/2 hail/3 snow), intensity; `worldB` = v8 precipitation
-   rate, slant, fall speed, reserved; `geomA` = v9 geometry count + bounds center xyz; `geomB` = v9 bounds
-   radius + reserved. Binding 2 is a 512-byte storage buffer of `Wave` records (16 × 32 B);
-   binding 3 is the current 32-byte-per-cell `SimCell` shallow-water/erosion state buffer (grid² cells: eta, u, v, pad,
-   height, sediment, pad1, pad2; v11 height/sediment zero for legacy); binding 4 is the
-   current 48-byte `SimObject` buffer (up to 8 objects; zeroed dummy for non-v6 seeds); binding 5 is the 16 × 48 B
-   `WorldOp` buffer used only by the `SEEDLAB_WORLD` shader variant; binding 6 is the 12 × 64 B `GeomShape` buffer
-   used only by the `SEEDLAB_GEOMETRY` shader variant.
+   `synthesis::SceneUniforms` in `src/synthesis/landscape.hpp` (25 × 16 bytes = 400 bytes in C++; legacy shaders
+   see 24 × 16 = 384 bytes because the trailing `heightCache` vector is compiled only under
+   `SEEDLAB_HEIGHT_CACHE`; `static_assert` enforces 400). Change both together and update `makeUniforms`.
+   `camFwd.w` carries simulation time, `cloudsA/cloudsB` carry cloud + water-speed params (`cloudsB.w` is the v6
+   object count; reserved 0 for legacy seeds), `waterA/waterB` carry water model id/wave count/spectral params,
+   `shallowA/shallowB` carry shallow grid/domain/center/depth/damping/boundary (v11 `shallowB.w` = erosion render
+   flag), `info.z` = AA samples, `info.w` = resolved ecosystem id, `opticsA` = v7 optics enabled + absorption RGB,
+   `opticsB` = v7 ior + fresnel F0, `worldA` = v8 op count, cloud darkness, precipitation kind (0 none/1 rain/2
+   hail/3 snow), intensity; `worldB` = v8 precipitation rate, slant, fall speed, reserved; `geomA` = v9 geometry
+   count + bounds center xyz; `geomB` = v9 bounds radius + v12 transform flag + reserved; `heightCache` (v13 fast
+   shader only) = origin X, origin Z, cell size, enabled (0/1). Binding 2 is a 512-byte storage buffer of `Wave`
+   records (16 × 32 B); binding 3 is the current 32-byte-per-cell `SimCell` shallow-water/erosion state buffer
+   (grid² cells: eta, u, v, pad, height, sediment, pad1, pad2; v11 height/sediment zero for legacy); binding 4 is
+   the current 48-byte `SimObject` buffer (up to 8 objects; zeroed dummy for non-v6 seeds); binding 5 is the
+   16 × 48 B `WorldOp` buffer used only by the `SEEDLAB_WORLD` shader variant; binding 6 is the 12 × 96 B
+   `GeomShape` buffer used only by the `SEEDLAB_GEOMETRY` shader variant; binding 7 is the 1024 × 1024 float
+   (4 MiB) height-cache buffer used only by the `SEEDLAB_HEIGHT_CACHE` fast shader variant (legacy binds a 16-byte
+   zero dummy).
 2. **CPU reference and GPU shader implement the same math.** `src/synthesis/landscape.cpp` is the reference for
    `shaders/landscape.slang`: hash/noise/fBm, cloud-noise fBm (`cloudNoise`), terrain height/normal, ray marching,
    shadow visibility, sky/clouds, water animation, spectral water (`waterSample`), shallow-water surface
@@ -106,11 +110,15 @@ rather than rewriting it into a larger framework.
    `Σ(height+sediment)`, remain zero for flat still water, disabled is a no-op, enabled changes the rendered image;
    CPU/GPU parity on `seeds/erosion.seed.json` (`backend-cpu-gpu-erosion`). v12 geometry transforms: rotation/spin/
    orbit are applied identically on CPU/GPU, orbit bounds cover swept centers, t=0/t=2 differ, legacy geometry v9
-   hash/parity unchanged; `backend-cpu-gpu-rings` on `seeds/rings_rain.seed.json`.
+   hash/parity unchanged; `backend-cpu-gpu-rings` on `seeds/rings_rain.seed.json`. v13 cached terrain: CPU
+   `buildHeightCache`/`sampleHeightCache`/`sceneTerrainHeight` mirror the binding-7 bilinear lookup + analytic
+   out-of-bounds fallback + erosion delta added on top; `execution.terrain_cache=true` requires v13 and selects
+   `landscape_fast.main.spv` (WORLD+GEOMETRY+NEXT+HEIGHT_CACHE), false/legacy stays analytic; cached parity on
+   `seeds/archipelago_cached.seed.json` and `seeds/glacier_cached.seed.json`, while all v1-v12 hashes stay intact.
 3. **Determinism.** No global mutable state, no wall-clock or address-dependent randomness in synthesis/metrics.
    Use `core::Rng`/`core::pcgHash` and explicit seeds from the seed file. Tooling timestamps are measurements only.
    The same seed + backend + resolution + device/driver must produce identical image bytes; `benchmark` checks it.
-4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 12`, strict known fields,
+4. **Seed format is versioned.** Current `format = "seedlab.seed"`, `version = 13`, strict known fields,
    canonical serialization and SHA-256 seed id (`src/seed/seed.cpp`). v2 added required `execution.samples`
    (1..16); v3 added `animation`, `clouds`, `ecosystem`; v4 added `water.model` (`flat`/`spectral`) and
    `water.spectral`; v5 adds `water.model: "shallow"` and `water.shallow` (grid, domain/center, dt, depth,
@@ -127,9 +135,11 @@ rather than rewriting it into a larger framework.
    `weather.eruption` (strict
    per-op fields; rejected in v1–v9); v11 adds required `water.erosion` object (`enabled`, `capacity`,
    `erode_rate`, `deposit_rate`, `max_delta`, enabled requires shallow water; rejected in v1–v10); v12 adds optional
-   per-shape `rotation`/`spin`/`orbit_center`/`orbit_radius`/`orbit_speed`/`orbit_phase` (rejected in v1–v11).
-   Legacy v1 loads with `samples = 1`; legacy v1–v11 load with defaults/empty
-   lists and canonical v1–v10 omit newer sections so old ids survive. Old-version seeds containing newer fields are
+   per-shape `rotation`/`spin`/`orbit_center`/`orbit_radius`/`orbit_speed`/`orbit_phase` (rejected in v1-v11);
+   v13 adds required `execution.terrain_cache` boolean (true = cached 1024x1024 terrain fast path, false =
+   analytic; rejected in v1-v12).
+   Legacy v1 loads with `samples = 1`; legacy v1-v12 load with defaults/empty
+   lists and canonical v1-v12 omit newer sections so old ids survive. Old-version seeds containing newer fields are
    rejected. Any incompatible change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, tests and seeds. Do not
    silently accept unknown fields.
 5. **Backend boundary.** `seedlab_core` has no Vulkan/SDL dependency. `seedlab_gpu` owns Vulkan + SDL. CLI and
@@ -205,7 +215,8 @@ Tests are registered in `CMakeLists.txt` (`core-tests`, `seed-tests`, `synthesis
 `backend-cpu-gpu-match`, `backend-cpu-gpu-coast`, `backend-cpu-gpu-swell`, `backend-cpu-gpu-shallow`,
 `backend-cpu-gpu-currents`, `backend-cpu-gpu-optics`, `backend-cpu-gpu-world`, `backend-cpu-gpu-geometry`,
 `backend-cpu-gpu-volcano`, `backend-cpu-gpu-erosion`, `backend-cpu-gpu-rings`, `backend-cpu-gpu-undersea-cave`,
-`backend-cpu-gpu-archipelago`, `backend-cpu-gpu-glacier`, `backend-cpu-gpu-canyon`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
+`backend-cpu-gpu-archipelago`, `backend-cpu-gpu-glacier`, `backend-cpu-gpu-canyon`,
+`backend-cpu-gpu-archipelago-cached`, `backend-cpu-gpu-glacier-cached`, `aa-quality-check`, `hud-tests`; the backend tests return 77 → CTest skip when no
 Vulkan device exists). Add tests for new core logic, seed rules, synthesis operations, physics invariants (flat
 equilibrium, mass conservation, CFL/stability, object gravity/Lorentz/Coulomb/splash) and backend consistency.
 `backend-check` accepts an optional third argument: simulation time (shallow uses 1.0, currents/optics/world/
@@ -218,24 +229,25 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), shallow-water/erosion solver, `generate` motif/authoring adapters |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash, `runBenchmark`, `runExperiment`, JSON records |
 | `src/cli/` | command parsing, reports, HUD + `sheet.hpp` contact-sheet composition, optional multi-seed `preview` loop |
-| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `landscape_next.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
+| `shaders/` | Slang source; CMake compiles `landscape.main.spv`, `landscape_world.main.spv`, `landscape_geo.main.spv`, `landscape_next.main.spv`, `landscape_fast.main.spv`, `shallow.simulate.spv` and `objects.simulate.spv` to `build/shaders/` |
 | `tests/` | standalone test executables (no test framework dependency) |
 
-Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 384 B), binding 1
-storage image (`R8G8B8A8_UNORM`, `GENERAL` layout), binding 2 storage buffer (`StructuredBuffer<Wave>`, 16 × 32 B
-spectral wave table), binding 3 storage buffer (`StructuredBuffer<SimCell>`, shallow-water state), binding 4
-storage buffer (`StructuredBuffer<SimObject>`, 8 × 48 B v6 objects; dummy zeroed buffer for legacy seeds), binding 5
-storage buffer (`StructuredBuffer<WorldOp>`, 16 × 48 B v8 ops, `SEEDLAB_WORLD` variants only), binding 6 storage
-buffer (`StructuredBuffer<GeomShape>`, 12 × 64 B v9 shapes, `SEEDLAB_GEOMETRY` variant only), per-pixel
-loop of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged before tone mapping, optional
-copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including simulation steps). `GpuRenderer`
-loads all four `landscape*.main.spv` variants and chooses legacy / world (v8) / geometry (v9) / next (v10+) per
-seed version.
+Current shader pipeline: one compute pass, 8×8 groups, binding 0 uniform buffer (`Globals`, 384 B legacy view /
+400 B cached fast view), binding 1 storage image (`R8G8B8A8_UNORM`, `GENERAL` layout), binding 2 storage buffer
+(`StructuredBuffer<Wave>`, 16 × 32 B spectral wave table), binding 3 storage buffer (`StructuredBuffer<SimCell>`,
+shallow-water state), binding 4 storage buffer (`StructuredBuffer<SimObject>`, 8 × 48 B v6 objects; dummy zeroed
+buffer for legacy seeds), binding 5 storage buffer (`StructuredBuffer<WorldOp>`, 16 × 48 B v8 ops, `SEEDLAB_WORLD`
+variants only), binding 6 storage buffer (`StructuredBuffer<GeomShape>`, 12 × 96 B v9+ shapes, `SEEDLAB_GEOMETRY`
+variant only), binding 7 storage buffer (`StructuredBuffer<float>`, 1024 × 1024 height cache, `SEEDLAB_HEIGHT_CACHE`
+variant only), per-pixel loop of `samples` (uniform `info.z`) R2-jittered linear shading evaluations averaged
+before tone mapping, optional copy-image-to-buffer readback, Vulkan timestamps over the whole dispatch (including
+simulation steps). `GpuRenderer` loads all five `landscape*.main.spv` variants and chooses legacy / world (v8) /
+geometry (v9) / next (v10+ analytic or v13 cache=false) / fast (v13 cache=true) per seed.
 Simulation time (`camFwd.w`) drives camera orbit sway (computed in `compileScene`),
 cloud advection and water ripple advection. Pass ordering and full details are in `docs/ARCHITECTURE.md`.
 `seedlab video` renders frames `t = start + frame/fps` through `Session` and pipes raw RGBA to `ffmpeg`
@@ -326,7 +338,11 @@ state to `floor(time/dt)` on every call (reference; slower).
 
 - Optional LLM authoring (D31) needs external `curl` + a provider API key and is limited to DeepSeek V4.1 Flash
   1214 / Claude Sonnet 5.5; verified with injected/fake transports only (no live provider call yet). Authored drafts
-  are strict v12 seeds with a `*.provenance.json` sidecar; runtime has zero LLM dependency.
+  are strict v13 seeds with a `*.provenance.json` sidecar; runtime has zero LLM dependency.
+- v13 cached terrain fast path (D34) trades ~1 world-unit 1024x1024 grid fidelity (MAE 1.0-2.1/255 vs analytic at
+  1280x720 t=3) for ~72% wall / ~76% energy reduction; cache is static per seed (erosion delta added separately),
+  outside-grid samples fall back to analytic fBm, geometry remains analytic, and the active cache costs 4 MiB VRAM.
+  Legacy v1-v12 seeds always use analytic terrain and keep their hashes.
 
 ## Definition of done for changes
 

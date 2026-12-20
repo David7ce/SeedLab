@@ -1,4 +1,4 @@
-// Deterministic procedural world-motif generator: produces valid v12 seeds from a motif + seed number.
+// Deterministic procedural world-motif generator: produces valid v13 seeds from a motif + seed number.
 #pragma once
 
 #include "seed/seed.hpp"

@@ -3,8 +3,10 @@
 #include "core/hash.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
+#include <thread>
 
 namespace seedlab::synthesis {
 
@@ -111,10 +113,19 @@ float worldTerrainOffset(const seed::Seed& s, float x, float z) {
 }
 
 float sceneTerrainHeight(const seed::Seed& s, const CompiledScene& cs, float x, float z) {
-    const float base = terrainHeight(s.terrain, s.seed, x, z);
-    float result = base;
-    if (!s.world.operations.empty())
-        result += worldTerrainOffset(s, x, z);
+    float result;
+    if (s.version >= 13 && s.execution.terrainCache && cs.heightCache) {
+        float cached = 0.0f;
+        if (sampleHeightCache(*cs.heightCache, x, z, cached))
+            result = cached;
+        else
+            result = terrainHeight(s, x, z);
+    } else {
+        const float base = terrainHeight(s.terrain, s.seed, x, z);
+        result = base;
+        if (!s.world.operations.empty())
+            result += worldTerrainOffset(s, x, z);
+    }
     if (s.version >= 11 && s.water.erosion.enabled && cs.shallow && !cs.shallow->height.empty())
         result += shallowSampleHeight(s, *cs.shallow, x, z);
     return result;
@@ -673,7 +684,7 @@ void sampleOffset(std::uint32_t px, std::uint32_t py, std::uint32_t width, std::
 } // namespace
 
 CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32_t height, float time,
-                           bool simulateShallow) {
+                           bool simulateShallow, std::shared_ptr<const HeightCache> heightCache) {
     CompiledScene scene;
     const float az = core::radians(s.sun.azimuthDegrees);
     const float el = core::radians(s.sun.elevationDegrees);
@@ -705,6 +716,8 @@ CompiledScene compileScene(const seed::Seed& s, std::uint32_t width, std::uint32
     scene.waveTable = buildWaveTable(s);
     if (s.water.model == "shallow" && simulateShallow)
         scene.shallow = shallowStateAt(s, time);
+    if (s.version >= 13 && s.execution.terrainCache)
+        scene.heightCache = heightCache ? std::move(heightCache) : buildHeightCache(s);
     return scene;
 }
 
@@ -796,6 +809,12 @@ SceneUniforms makeUniforms(const seed::Seed& s, const CompiledScene& scene, std:
         u.geomA[3] = center.z;
         u.geomB[0] = bound;
         u.geomB[1] = s.version >= 12 ? 1.0f : 0.0f;
+    }
+    if (scene.heightCache) {
+        u.heightCache[0] = scene.heightCache->originX;
+        u.heightCache[1] = scene.heightCache->originZ;
+        u.heightCache[2] = scene.heightCache->cellSize;
+        u.heightCache[3] = 1.0f;
     }
     return u;
 }
@@ -894,6 +913,73 @@ Vec3 terrainNormal(const seed::TerrainParams& terrain, std::uint32_t noiseSeed, 
 float terrainHeight(const seed::Seed& s, float x, float z) {
     const float base = terrainHeight(s.terrain, s.seed, x, z);
     return s.world.operations.empty() ? base : base + worldTerrainOffset(s, x, z);
+}
+
+bool sampleHeightCache(const HeightCache& cache, float x, float z, float& height) {
+    const float N = static_cast<float>(HEIGHT_CACHE_SIZE);
+    const float fx = (x - cache.originX) / cache.cellSize;
+    const float fz = (z - cache.originZ) / cache.cellSize;
+    if (!(fx >= 0.0f && fz >= 0.0f && fx < N - 1.0f && fz < N - 1.0f))
+        return false;
+    const int ix = static_cast<int>(std::floor(fx));
+    const int iz = static_cast<int>(std::floor(fz));
+    const float tx = fx - static_cast<float>(ix);
+    const float tz = fz - static_cast<float>(iz);
+    const std::size_t base = static_cast<std::size_t>(iz) * HEIGHT_CACHE_SIZE + static_cast<std::size_t>(ix);
+    const float h00 = cache.heights[base];
+    const float h10 = cache.heights[base + 1];
+    const float h01 = cache.heights[base + HEIGHT_CACHE_SIZE];
+    const float h11 = cache.heights[base + HEIGHT_CACHE_SIZE + 1];
+    height = core::mix(core::mix(h00, h10, tx), core::mix(h01, h11, tx), tz);
+    return true;
+}
+
+std::shared_ptr<const HeightCache> buildHeightCache(const seed::Seed& s) {
+    auto cache = std::make_shared<HeightCache>();
+    cache->size = HEIGHT_CACHE_SIZE;
+    const Vec3& cam = s.camera.position;
+    const Vec3& target = s.camera.target;
+    const float dx = cam.x - target.x;
+    const float dz = cam.z - target.z;
+    const float half = std::max(512.0f, std::sqrt(dx * dx + dz * dz) + 256.0f);
+    cache->originX = 0.5f * (cam.x + target.x) - half;
+    cache->originZ = 0.5f * (cam.z + target.z) - half;
+    cache->cellSize = (2.0f * half) / static_cast<float>(HEIGHT_CACHE_SIZE - 1);
+    cache->heights.resize(static_cast<std::size_t>(HEIGHT_CACHE_SIZE) * HEIGHT_CACHE_SIZE);
+    const bool hasOps = !s.world.operations.empty();
+    const auto buildRow = [&](std::uint32_t iz) {
+        const float z = cache->originZ + static_cast<float>(iz) * cache->cellSize;
+        float* row = cache->heights.data() + static_cast<std::size_t>(iz) * HEIGHT_CACHE_SIZE;
+        for (std::uint32_t ix = 0; ix < HEIGHT_CACHE_SIZE; ++ix) {
+            const float x = cache->originX + static_cast<float>(ix) * cache->cellSize;
+            float h = terrainHeight(s.terrain, s.seed, x, z);
+            if (hasOps)
+                h += worldTerrainOffset(s, x, z);
+            row[ix] = h;
+        }
+    };
+    const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    if (threads <= 1) {
+        for (std::uint32_t iz = 0; iz < HEIGHT_CACHE_SIZE; ++iz)
+            buildRow(iz);
+    } else {
+        std::atomic<std::uint32_t> nextRow{0};
+        std::vector<std::thread> workers;
+        workers.reserve(threads);
+        for (unsigned t = 0; t < threads; ++t) {
+            workers.emplace_back([&] {
+                for (;;) {
+                    const std::uint32_t iz = nextRow.fetch_add(1, std::memory_order_relaxed);
+                    if (iz >= HEIGHT_CACHE_SIZE)
+                        break;
+                    buildRow(iz);
+                }
+            });
+        }
+        for (auto& worker : workers)
+            worker.join();
+    }
+    return cache;
 }
 
 Vec3 terrainNormal(const seed::Seed& s, float x, float z, float eps) {

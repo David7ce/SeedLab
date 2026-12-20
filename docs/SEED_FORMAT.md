@@ -1,6 +1,14 @@
-# Seed Format v12 (`seedlab.seed`)
+# Seed Format v13 (`seedlab.seed`)
 
-A seed describes a computational process, not the resulting image. Version 12 adds optional animated geometry fields for each `world.geometry` shape: `rotation` (Euler XYZ degrees),
+A seed describes a computational process, not the resulting image. Version 13 adds the required boolean
+`execution.terrain_cache`: `true` enables the fast cached-terrain path (a deterministic 1024 x 1024 static
+terrain+world-op height grid built from the seed and sampled bilinearly by CPU reference and GPU shader via
+binding 7), while `false` keeps analytic terrain. v1-v12 seeds load with the flag absent/false and keep their
+canonical bytes, ids and pixels bit-identically; v1-v12 seeds containing `execution.terrain_cache` are rejected as
+an unknown field. Samples: [`seeds/archipelago_cached.seed.json`](../seeds/archipelago_cached.seed.json) (no
+geometry) and [`seeds/glacier_cached.seed.json`](../seeds/glacier_cached.seed.json) (geometry + icebergs).
+
+Version 12 adds optional animated geometry fields for each `world.geometry` shape: `rotation` (Euler XYZ degrees),
 `spin` (degrees/s), `orbit_center` (XYZ), `orbit_radius` (0..500), `orbit_speed` (-720..720 deg/s around Y) and
 `orbit_phase` (degrees). Orbit/render math is mirrored CPU/GPU; v1-v11 reject these fields. Sample:
 [`seeds/rings_rain.seed.json`](../seeds/rings_rain.seed.json). Version 12 is a strict, human-inspectable JSON
@@ -45,7 +53,7 @@ Version 3 added:
 - `clouds`: optional procedural cloud layer (coverage, scale, speed, height, opacity);
 - `ecosystem`: palette preset or `"auto"` (deterministically chosen from the seed number).
 
-Versions 1–9 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
+Versions 1–13 remain loadable (see [Versioning policy](#versioning-policy)). The representation is
 versioned and may later gain compact binary forms or operation graphs; JSON is the current development encoding.
 
 ## Example v3 seed (coast)
@@ -258,7 +266,7 @@ order does not matter; canonical output uses a fixed order.
 | Field | Type | Rules | Meaning |
 | --- | --- | --- | --- |
 | `format` | string | must equal `"seedlab.seed"` | format discriminator |
-| `version` | integer | `1`..`12` | format version; unsupported versions rejected |
+| `version` | integer | `1`..`13` | format version; unsupported versions rejected |
 | `id` | string | non-empty, ≤128 chars | human-readable seed name (part of the id hash) |
 | `description` | string | optional, default `""`, ≤1024 chars | human note (part of the id hash) |
 | `domain` | string | must equal `"landscape"` | computational domain |
@@ -480,6 +488,7 @@ rays are sphere-traced (80 steps max, step `0.75·d`, hit eps 0.002) and shaded 
 | `execution.shadow_steps` | integer | 0..128 | sun visibility samples (0 disables solar shadow marching) |
 | `execution.samples` | integer | 1..16 (v2/v3 required; absent in v1) | deterministic spatial AA samples per pixel (R2 jitter + per-pixel hash rotation) |
 | `execution.render_scale` | float | 0.25..2 | resolution multiplier applied to `resolution` |
+| `execution.terrain_cache` | boolean | `true`/`false` (required in v13; absent in v1-v12) | `true` samples the cached 1024x1024 static terrain grid (fast shader); `false` uses analytic terrain |
 
 `execution.samples` accumulates linear radiance across `samples` jittered rays and applies exposure/ACES/gamma
 once; `samples = 1` is the pixel-centre sample (no AA). CLI `--width/--height`, `--scale`, `--samples` override
@@ -504,7 +513,7 @@ resolution/scale/samples for one run; `--time` sets simulation time. The seed fi
   order of the op table (e.g. `op`, `center_x`, `width`, `depth`, `meander`, `wavelength`, `wetness`).
 - v9 world: after `operations`, `geometry` array with each shape in the order `op`, `combine`, `center` and the
   op-specific fields of the geometry table.
-- Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version ≥ 2), `render_scale`.
+- Then execution: `backend`, `max_steps`, `shadow_steps`, `samples` (only version >= 2), `render_scale`, `terrain_cache` (only version >= 13).
 
 Floats use the shortest round-trip decimal representation via `std::to_chars` on the 32-bit float
 (`core::formatFloat`), with `-0` normalized to `0`; integral values print without a decimal point. Legacy v1/v2
@@ -522,7 +531,7 @@ form used for preserved baseline/candidate/best seeds; parsing it back yields th
 - missing required fields, unknown fields (including v3 sections in a v1/v2 seed, or `samples` in v1);
 - wrong types or non-integer values for integer fields;
 - range violations with allowed range and received value;
-- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1-11);
+- unsupported `format`, `domain`, backend, ecosystem type or `version` (supported: 1-13);
 - bad `water.model` or `water.spectral` waves/amplitude/wavelength-order/depth out of range;
 - missing required fields (including v3 sections in v1/v2, samples in v1, v4 water model/spectral in older
   versions, v6 `fields`/`objects` in v1–v5 where those fields are unknown, v6 objects without shallow water,
@@ -588,7 +597,7 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
 
 ## Versioning policy
 
-- Current version is `12`; supported versions are `1`..`12`.
+- Current version is `13`; supported versions are `1`..`13`.
 - **v1 → v2:** added `execution.samples` (1..16). v1 seeds load with `samples = 1`, no `samples` field allowed,
   canonical v1 omits it and keeps its id.
 - **v2 → v3:** adds required top-level `animation`, `clouds`, `ecosystem`. v2 seeds load with static defaults
@@ -622,15 +631,19 @@ nonlinear shallow-water solver (no advection, wet-dry, topography or breaking wa
   enabled requires shallow water; rejected in v1–v10) and grows `SimCell` to 32 B for `height`/`sediment`. v1–v10
   seeds load with zero erosion fields and unchanged bytes/ids/pixels.
 - **v11 → v12:** adds optional per-shape `rotation`, `spin`, `orbit_center`, `orbit_radius`, `orbit_speed` and
-  `orbit_phase` (rejected in v1–v11). Legacy geometry seeds remain unchanged; v12 `rings_rain` exercise the
+  `orbit_phase` (rejected in v1-v11). Legacy geometry seeds remain unchanged; v12 `rings_rain` exercise the
   animated transforms.
+- **v12 → v13:** adds required `execution.terrain_cache` (boolean; rejected as an unknown field in v1-v12).
+  v1-v12 seeds load with cache disabled, keep canonical bytes/ids/pixels and use analytic terrain; v13 `true`
+  uses the cached terrain fast path (`landscape_fast.main.spv` + binding 7 height grid, 400-byte UBO), `false`
+  keeps analytic terrain with the legacy next shader.
 - Any further schema change bumps `VERSION` and updates `docs/SEED_FORMAT.md`, `src/seed/seed.cpp`, tests, seeds
   and the `VERSION`/`LEGACY_VERSION`/`OLDEST_VERSION` constants together.
 - Unknown fields are always rejected so newer seeds cannot be silently mis-executed by older builds.
 
 ## Authoring provenance sidecar (optional, D28/D31)
 
-LLM-authored seeds are ordinary strict v12 seeds; their identifier remains the SHA-256 of canonical seed JSON. A
+LLM-authored seeds are ordinary strict current-version (v13) seeds; their identifier remains the SHA-256 of canonical seed JSON. A
 deterministic sibling file `<name>.provenance.json` (`schema: "seedlab.provenance"`, `version: 1`) records the
 authoring prompt, `provider`, `model`, `api_model`, `seed`, `variant`, `attempts`, `repaired` and `seed_id`. It is
 optional offline tooling metadata: the runtime never loads it and it does not affect seed ids, rendering or

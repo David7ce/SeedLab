@@ -76,7 +76,7 @@ Experiment options:
   --warmup N            warmup renders per candidate (default 1)
   --frames N            measured renders per candidate (default 3)
 
-Generate options (deterministic procedural motifs -> strict v12 seeds):
+Generate options (deterministic procedural motifs -> strict v13 seeds):
   --list-motifs         list available motifs and exit
   --list-providers      list approved optional LLM authoring providers and exit
   --motif NAME          motif to generate (default volcanic-coast)
@@ -1106,7 +1106,7 @@ int cmdPreview(int argc, char** argv, const char* argv0) {
                         "LEFT/RIGHT SUN AZIMUTH   UP/DOWN SUN ELEVATION",
                         "+/- EXPOSURE   F FULLSCREEN   E EROSION ON/OFF (V11 SHALLOW)",
                         "S SAVE PREVIEW.PNG   F1 OR ? TOGGLE THIS HELP",
-                        "EDIT A SEED JSON IN SEEDS/ (STRICT V12) AND RELAUNCH",
+                        "EDIT A SEED JSON IN SEEDS/ (STRICT V13) AND RELAUNCH",
                         "PREVIEW ACCEPTS MULTIPLE SEED FILES OR A SEEDS/ DIRECTORY",
                     }};
                     const int hudHeight = showHelp

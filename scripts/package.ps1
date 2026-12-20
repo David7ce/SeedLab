@@ -43,7 +43,7 @@ if (-not $SkipMedia) {
     foreach ($seed in $seeds) {
         $name = [System.IO.Path]::GetFileNameWithoutExtension($seed.Name) -replace '\.seed$', ''
         $t = '0'
-        if ($name -in @('currents', 'optics', 'world', 'geometry', 'volcano', 'erosion', 'undersea_cave', 'archipelago', 'glacier', 'canyon')) { $t = '3' }
+        if ($name -in @('currents', 'optics', 'world', 'geometry', 'volcano', 'erosion', 'undersea_cave', 'archipelago', 'glacier', 'canyon', 'archipelago_cached', 'glacier_cached')) { $t = '3' }
         if ($name -eq 'rings_rain') { $t = '2' }
         & $exe render $seed.FullName --width 640 --height 360 --time $t --output (Join-Path $stage "gallery\$name.png") | Out-Null
     }

@@ -8,7 +8,12 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
+
+namespace seedlab::synthesis {
+struct HeightCache;
+}
 
 namespace seedlab::graphics {
 
@@ -63,9 +68,13 @@ private:
     Buffer dummyObjects_;
     Buffer worldOpsBuffer_;
     Buffer geomBuffer_;
+    Buffer heightDummy_;
+    Buffer heightCacheBuffer_;
     Buffer shallowParams_;
     Buffer objectParams_;
     Buffer readbackBuffer_;
+    std::shared_ptr<const synthesis::HeightCache> heightCachePtr_;
+    std::string heightCacheKey_;
     std::array<Buffer, 2> simState_{};
     std::array<Buffer, 2> objectState_{};
     Image target_;
@@ -85,6 +94,7 @@ private:
     VkPipeline worldPipeline_ = VK_NULL_HANDLE;
     VkPipeline geometryPipeline_ = VK_NULL_HANDLE;
     VkPipeline nextPipeline_ = VK_NULL_HANDLE;
+    VkPipeline fastPipeline_ = VK_NULL_HANDLE;
     std::uint32_t simGrid_ = 0;
     std::string simKey_;
     long long simSteps_ = 0;

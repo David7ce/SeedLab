@@ -17,7 +17,7 @@ commands below after any renderer/shader/backend change and update the tables wi
 | CMake / Ninja | CMake 4.4.4, Ninja from Visual Studio |
 | Slang | 2026.24.1 |
 | SDL3 / Vulkan-Headers / volk | 3.4.22 / 1.4.370.0 / 1.4.370.0 |
-| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`); `seeds/volcano.seed.json` (v10 slice 3, `984cab1e…`); `seeds/undersea_cave.seed.json` (v12 gallery, `45d4cfdd…`); `seeds/archipelago.seed.json` (v12 gallery, `c6d7e96e…`); `seeds/glacier.seed.json` (v12 gallery, `229e5e39…`); `seeds/canyon.seed.json` (v12 gallery, `57d56cda…`) |
+| Seed | `seeds/landscape.seed.json` (v2, `36585f3d…`) lake; `seeds/coast.seed.json` (v3, `ca42b3af…`) coast/video; `seeds/swell.seed.json` (v4 spectral ocean, `fab22c99…`); `seeds/shallow.seed.json` (v5 shallow water, `31135dc5…`); `seeds/currents.seed.json` (v6 unified fields + objects, `b3010ef4…`); `seeds/optics.seed.json` (v7 water optics, `04f152fa…`); `seeds/world.seed.json` (v8 world ops, `fa89c49e…`); `seeds/geometry.seed.json` (v9 geometry, `aaef2919…`); `seeds/volcano.seed.json` (v10 slice 3, `984cab1e…`); `seeds/undersea_cave.seed.json` (v12 gallery, `45d4cfdd…`); `seeds/archipelago.seed.json` (v12 gallery, `c6d7e96e…`); `seeds/glacier.seed.json` (v12 gallery, `229e5e39…`); `seeds/canyon.seed.json` (v12 gallery, `57d56cda…`); `seeds/archipelago_cached.seed.json` (v13 cached, `428bf8db…`); `seeds/glacier_cached.seed.json` (v13 cached, `675eb60d…`) |
 | Seed settings | 1280×720, `max_steps=256`, `shadow_steps=12`, `samples=4`, GPU backend, `render_scale=1` |
 
 ## Commands
@@ -547,6 +547,46 @@ all deterministic, same strict schema v12; no schema change). Each has CPU/GPU p
   also check motif features (cave op, >=4 islands/>=3 forests, snow/glacier/snow pkind + >=3 icebergs, >=2
   valleys/rivers) and canonical round-trips.
 
+### Structural optimisation: v13 cached-terrain fast path (D34, 2026-12-20)
+
+Profiling probes on `seeds/volcano.seed.json` (single runs each, 1280x720, 2 AA, `--warmup 10 --frames 30`, t=0,
+RTX 2060 SUPER; changing knobs also changes output and GPU thermal state varied, so this ranks hotspots rather
+than measuring a single feature in isolation):
+
+| Probe (volcano v10) | Wall mean ms | GPU mean ms | NVML J/frame | vs base wall |
+| --- | ---: | ---: | ---: | ---: |
+| base | 41.11 | 40.81 | 5.58 (recheck 41.35 ms / 6.07 J) | — |
+| `shadow_steps = 0` | 36.13 | 35.75 | 5.00 | -12% |
+| `max_steps = 64` | 28.81 | 28.51 | 4.23 | -30% |
+| `max_steps = 16` | 20.84 | 20.55 | 3.06 | -49% |
+| `terrain.octaves = 3` | 29.00 | 28.70 | 3.92 | -29% |
+| `terrain.octaves = 1` | 24.87 | 24.53 | 3.36 | -40% |
+| clouds disabled | 37.94 | 37.61 | 5.43 | -8% |
+| `water.optics.enabled = false` | 16.77 | 16.40 | 2.64 | -59% |
+| `execution.samples = 1` | 18.50 | 18.15 | 2.71 | -55% |
+
+Conclusion: per-step terrain fBm and the water-optics seabed march dominate; shadows are ~12% and clouds ~8%.
+`buildHeightCache` replaces per-hit fBm with a bilinear lookup in a 1024x1024 static grid (4 MiB, binding 7).
+
+A/B alternating 3 runs each on the same machine/session (`--warmup 10 --frames 30`, 1280x720, 2 AA, t=0): old
+binary `build/baseline` (v12 analytic) vs new binary (v13 cached). Seed files are the v12 gallery seed and its
+cache-true v13 counterpart.
+
+| Seed pair | Old wall / GPU / J | Cached wall / GPU / J | Δ wall | Δ energy | Visual vs v12 (1280x720 t=3) | Cached parity (128x72 t=3) |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| `archipelago` v12 vs `archipelago_cached` v13 | 35.95 ms / 35.64 ms / 5.126 J | 9.99 ms / 9.69 ms / 1.182 J | -72.2% | -76.9% | MAE 2.10/255, PSNR 33.33 dB | MAE 0.0334/255, PSNR 62.89 dB |
+| `glacier` v12 vs `glacier_cached` v13 | 35.52 ms / 35.14 ms / 4.710 J | 9.77 ms / 9.47 ms / 1.147 J | -72.5% | -75.6% | MAE 1.01/255, PSNR 34.97 dB | MAE 0.0306/255, PSNR 63.27 dB |
+
+- Mean board power: old ~133-143 W, cached ~117-122 W. Cache build adds ~24 ms once per seed on the host
+  (1024x1024 with up to 16 worker threads; warmup excludes it; tiny 64x36 first-frame render 29.0 vs 4.3 ms).
+- Memory: +4 MiB device-local host-visible storage buffer (GPU allocated report 11.03 vs 7.03 MiB while active);
+  process VRAM observed 9.2-9.3 MiB in these renders.
+- Fidelity trade-off: differences concentrate on fine silhouettes because the 1024 grid (~1 world-unit cells) is
+  bilinearly interpolated vs analytic fBm; visually inspected at 1280x720 t=3 for both cached seeds.
+- Legacy untouched: all 15 existing v1-v12 seed renders rechecked at their documented hashes; 23/23 CTest pass
+  (including both new cached parity tests). Rejected: no-geometry `next` shader variant (no speedup, 1-8 pixels
+  differed).
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |
@@ -561,6 +601,7 @@ all deterministic, same strict schema v12; no schema change). Each has CPU/GPU p
 | Optional offline LLM authoring adapters (D31) | 17/17 CTest (including all CPU/GPU parity checks) + offline CLI smoke with fake `curl` | No runtime/render path changed; seed format/hashes unchanged; no LLM in runtime; authoring is offline tooling only |
 | New gallery motifs/seeds (D32): undersea cave, archipelago, glacier, canyon | 21/21 CTest; 4 new parity checks MAE 0.0305–0.0337/255, PSNR 62.86–63.29 dB; benchmarks 26.6–35.7 ms, 3.50–4.72 J/frame | Four dedicated strict v12 gallery seeds + generator motifs; no schema/shader change; legacy hashes intact |
 | Contact sheet `generate --sheet` + multi-seed preview selector (D33) | `generate --motif archipelago --seed 7 --variants 6 --sheet-columns 3 --time 3`: 968x364 PNG, 6 tiles, 688.5 ms GPU; CPU single canyon tile 223.0 ms; `hud-tests` sheet layout checks pass | Frontend-only (`src/cli/sheet.hpp`, preview gallery); no seed format/shader/runtime change; preview smoke loaded 3 explicit seeds and 15 from `seeds/` |
+| v13 cached-terrain fast path (D34): `execution.terrain_cache` + binding 7 height grid + fifth shader variant | A/B alternating 3 runs: archipelago 35.95→9.99 ms / 5.126→1.182 J/frame, glacier 35.52→9.77 ms / 4.710→1.147 J/frame; cache build ~24 ms once; visual MAE 1.0–2.1/255; parity MAE 0.0306–0.0334/255; 23/23 CTest | -72% wall, -76% energy on cached v13 seeds; v1-v12 seeds/hashes unchanged; 4 MiB cache buffer, ~1 unit grid fidelity trade-off |
 
 ## Known measurement limitations
 

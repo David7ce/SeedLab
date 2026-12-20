@@ -10,6 +10,17 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Caché de terreno y motivos nuevos (2026-12-20)**: seed v13 añade `execution.terrain_cache` obligatorio
+  (booleano; v1-v12 cargan sin campo/false y conservan bytes/ids/píxeles). `true` usa rejilla 1024² estática
+  (terreno+world ops, sin delta de erosión) en binding 7, 4 MiB host-visible perezosa reutilizada por
+  `canonicalJson(seed)`, muestra bilineal CPU/GPU con fallback analítico, y `landscape_fast.main.spv`
+  (`WORLD+GEOMETRY+NEXT+HEIGHT_CACHE`); `SceneUniforms` 400 B (legacy 384 B). Seeds nuevas
+  `seeds/archipelago_cached.seed.json` (`428bf8db…`) y `seeds/glacier_cached.seed.json` (`675eb60d…`); generador
+  emite v13 cache true. A/B 3 runs alternas: archipelago 35.95→9.99 ms (-72%), 5.126→1.182 J/frame (-77%);
+  glacier 35.52→9.77 ms, 4.710→1.147 J/frame; cache ~24 ms una vez; fidelidad MAE 2.10/1.01/255; paridad
+  `backend-cpu-gpu-archipelago-cached` 0.0334/255 62.89 dB y `glacier-cached` 0.0306/255 63.27 dB; 23/23 CTest;
+  15 hashes v1-v12 recheckeados intactos. Perfilado: óptica off -59%, 1 AA -55%, octaves 3 -29%, max_steps 64
+  -30%, sombras off -12%, nubes off -8%. Rechazado `next` sin geometría (sin mejora, 1-8 píxeles distintos).
 - **Contact sheet y selector de seeds (2026-12-19)**: `seedlab generate --sheet FILE.png` renderiza las variantes
   generadas (procedurales o LLM) en una rejilla PNG (`src/cli/sheet.hpp`, tiles 320x180, 4 px de separación, barra
   de etiqueta con la fuente HUD, default 3 columnas, `--sheet-columns 1..16`, `--time` default 3.0 s, `--backend
@@ -77,7 +88,7 @@ licencias; revisar antes de adoptar algoritmos externos).
   refracción/Beer-Lambert/Fresnel, operaciones de mundo v8 con terreno/hidrología/materiales/clima, geometría
   SDF/CSG v9 con 13 formas y combinaciones, slice 3 v10 con cueva 3D local, copa de bosque, lava emisiva y
   erupción, paletas de ecosistema, AA espacial R2).
-- **21/21 tests CTest pasan**:
+- **23/23 tests CTest pasan**:
   - `backend-cpu-gpu-match` (lago v2, 4 muestras): MAE 0.0288/255, RMSE 0.1746/255, PSNR 63.29 dB.
   - `backend-cpu-gpu-coast` (costa v3 con nubes/agua plana/ecosistema auto): MAE 0.0312/255, RMSE 0.1768/255,
     PSNR 63.18 dB.

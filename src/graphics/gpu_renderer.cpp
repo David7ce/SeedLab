@@ -75,6 +75,8 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     geomBuffer_ = device_->buffer(GEOM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    heightDummy_ = device_->buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     shallowParams_ = device_->buffer(96, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     objectParams_ = device_->buffer(96, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -86,10 +88,11 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     std::memset(dummyObjects_.mapped, 0, OBJECT_BUFFER_BYTES);
     std::memset(worldOpsBuffer_.mapped, 0, WORLD_OPS_BYTES);
     std::memset(geomBuffer_.mapped, 0, GEOM_BYTES);
+    std::memset(heightDummy_.mapped, 0, 16);
     for (Buffer& objects : objectState_)
         std::memset(objects.mapped, 0, OBJECT_BUFFER_BYTES);
 
-    const std::array<VkDescriptorSetLayoutBinding, 7> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 8> bindings{{
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -97,6 +100,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
         {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
@@ -111,7 +115,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     const std::array<VkDescriptorPoolSize, 3> sizes{{
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
     }};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
@@ -167,8 +171,15 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
     geomWrite.descriptorCount = 1;
     geomWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     geomWrite.pBufferInfo = &geomInfo;
-    const std::array<VkWriteDescriptorSet, 6> writes{uniformWrite, waveWrite,          stateWrite,
-                                                     objectsWrite, worldOpsWrite, geomWrite};
+    const VkDescriptorBufferInfo heightInfo{heightDummy_.handle, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet heightWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    heightWrite.dstSet = descriptorSet_;
+    heightWrite.dstBinding = 7;
+    heightWrite.descriptorCount = 1;
+    heightWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    heightWrite.pBufferInfo = &heightInfo;
+    const std::array<VkWriteDescriptorSet, 7> writes{uniformWrite, waveWrite,    stateWrite,  objectsWrite,
+                                                      worldOpsWrite, geomWrite, heightWrite};
     vkUpdateDescriptorSets(device_->handle, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
     // Simulation descriptor set layout shared by both compute passes:
@@ -239,6 +250,7 @@ GpuRenderer::GpuRenderer(Device& device, std::string shaderDir) : device_(&devic
         geometryPipeline_ =
             computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_geo.main.spv", "main");
         nextPipeline_ = computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_next.main.spv", "main");
+        fastPipeline_ = computePipeline(*device_, pipelineLayout_, shaderDir_ + "/landscape_fast.main.spv", "main");
         simPipeline_ = computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/shallow.simulate.spv", "simulate");
         objectPipeline_ =
             computePipeline(*device_, simPipelineLayout_, shaderDir_ + "/objects.simulate.spv", "simulate");
@@ -424,8 +436,35 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
                                    std::uint32_t samples, core::Image* readback) {
     ensureTargets(width, height);
 
+    // v13 fast path: build the static terrain grid once per seed (host-visible storage buffer, binding 7).
+    std::shared_ptr<const synthesis::HeightCache> heightCache;
+    if (seed.version >= 13 && seed.execution.terrainCache) {
+        const std::string key = seed::canonicalJson(seed);
+        if (key != heightCacheKey_ || !heightCacheBuffer_.handle || !heightCachePtr_) {
+            auto built = synthesis::buildHeightCache(seed);
+            if (!heightCacheBuffer_.handle) {
+                const VkDeviceSize bytes = static_cast<VkDeviceSize>(built->heights.size()) * sizeof(float);
+                heightCacheBuffer_ = device_->buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                const VkDescriptorBufferInfo cacheInfo{heightCacheBuffer_.handle, 0, VK_WHOLE_SIZE};
+                VkWriteDescriptorSet cacheWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                cacheWrite.dstSet = descriptorSet_;
+                cacheWrite.dstBinding = 7;
+                cacheWrite.descriptorCount = 1;
+                cacheWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                cacheWrite.pBufferInfo = &cacheInfo;
+                vkUpdateDescriptorSets(device_->handle, 1, &cacheWrite, 0, nullptr);
+            }
+            std::memcpy(heightCacheBuffer_.mapped, built->heights.data(), built->heights.size() * sizeof(float));
+            heightCachePtr_ = std::move(built);
+            heightCacheKey_ = key;
+        }
+        heightCache = heightCachePtr_;
+    }
+
     // The GPU advances shallow-water state itself; never run the CPU solver on the GPU path.
-    const synthesis::CompiledScene scene = synthesis::compileScene(seed, width, height, time, false);
+    const synthesis::CompiledScene scene = synthesis::compileScene(seed, width, height, time, false, heightCache);
     const synthesis::SceneUniforms uniforms = synthesis::makeUniforms(seed, scene, width, height, samples);
     std::memcpy(uniformBuffer_.mapped, &uniforms, sizeof uniforms);
 
@@ -699,10 +738,16 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
     if (shallowActive)
         barrier(commandBuffer_);
 
-    vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE,
-                      seed.version >= 10 ? nextPipeline_
-                                         : (seed.version >= 9 ? geometryPipeline_
-                                                              : (seed.version >= 8 ? worldPipeline_ : pipeline_)));
+    VkPipeline mainPipeline = pipeline_;
+    if (seed.version >= 13 && seed.execution.terrainCache)
+        mainPipeline = fastPipeline_;
+    else if (seed.version >= 10)
+        mainPipeline = nextPipeline_;
+    else if (seed.version >= 9)
+        mainPipeline = geometryPipeline_;
+    else if (seed.version >= 8)
+        mainPipeline = worldPipeline_;
+    vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, mainPipeline);
     vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0,
                             nullptr);
     const std::uint32_t groupsX = (width + 7u) / 8u;
@@ -745,6 +790,9 @@ GpuRenderStats GpuRenderer::render(const seed::Seed& seed, std::uint32_t width, 
     }
     stats.vramUsedMiB = device_->usedVramMiB();
     stats.allocatedBytes = allocatedBytes_;
+    if (heightCacheBuffer_.handle)
+        stats.allocatedBytes += static_cast<std::uint64_t>(synthesis::HEIGHT_CACHE_SIZE) *
+                                synthesis::HEIGHT_CACHE_SIZE * sizeof(float);
 
     if (readback) {
         readback->width = width;
@@ -770,6 +818,8 @@ void GpuRenderer::destroy() {
     device_->destroy(dummyObjects_);
     device_->destroy(worldOpsBuffer_);
     device_->destroy(geomBuffer_);
+    device_->destroy(heightDummy_);
+    device_->destroy(heightCacheBuffer_);
     device_->destroy(shallowParams_);
     device_->destroy(objectParams_);
     if (pipeline_)
@@ -784,6 +834,8 @@ void GpuRenderer::destroy() {
         vkDestroyPipeline(device_->handle, geometryPipeline_, nullptr);
     if (nextPipeline_)
         vkDestroyPipeline(device_->handle, nextPipeline_, nullptr);
+    if (fastPipeline_)
+        vkDestroyPipeline(device_->handle, fastPipeline_, nullptr);
     if (queryPool_)
         vkDestroyQueryPool(device_->handle, queryPool_, nullptr);
     if (fence_)
@@ -808,6 +860,9 @@ void GpuRenderer::destroy() {
     worldPipeline_ = VK_NULL_HANDLE;
     geometryPipeline_ = VK_NULL_HANDLE;
     nextPipeline_ = VK_NULL_HANDLE;
+    fastPipeline_ = VK_NULL_HANDLE;
+    heightCachePtr_.reset();
+    heightCacheKey_.clear();
     queryPool_ = VK_NULL_HANDLE;
     fence_ = VK_NULL_HANDLE;
     commandPool_ = VK_NULL_HANDLE;

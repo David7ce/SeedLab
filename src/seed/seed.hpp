@@ -16,8 +16,8 @@ inline constexpr std::string_view FORMAT = "seedlab.seed";
 inline constexpr std::uint32_t MAX_OBJECTS = 8;
 inline constexpr std::uint32_t MAX_WORLD_OPS = 16;
 inline constexpr std::uint32_t MAX_GEOMETRY = 12;
-inline constexpr int VERSION = 12;
-inline constexpr int LEGACY_VERSION = 11;
+inline constexpr int VERSION = 13;
+inline constexpr int LEGACY_VERSION = 12;
 inline constexpr int OLDEST_VERSION = 1;
 inline constexpr std::string_view DOMAIN_LANDSCAPE = "landscape";
 
@@ -165,6 +165,7 @@ struct ExecutionParams {
     std::uint32_t shadowSteps = 12;
     float renderScale = 1.0f;
     std::uint32_t samples = 4; // deterministic spatial AA samples per pixel (v2+; v1 seeds load as 1)
+    bool terrainCache = false; // v13: cached 1024x1024 static terrain grid + bilinear sampling (fast shader)
 };
 
 // v8: declarative world operations applied in order on top of the baseline landscape/water/clouds.

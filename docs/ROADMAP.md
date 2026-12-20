@@ -1,6 +1,6 @@
 # SeedLab Roadmap
 
-Actualizado: 2026-12-19. Estado público: <https://github.com/David7ce/SeedLab> — release `v0.1.2`.
+Actualizado: 2026-12-20. Estado público: <https://github.com/David7ce/SeedLab> — release `v0.1.2`.
 Cada slice debe entrar con seed versionada, CPU de referencia + GPU Slang con paridad, tests de invariantes,
 benchmark de tiempo y energía, docs actualizadas y hashes legacy intactos.
 
@@ -13,7 +13,7 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ## Completado
 
 ### Núcleo y formato
-- [x] `seedlab.seed` versionado v1–v12, validación estricta, JSON canónico, SHA-256 seed id; v1–v11 siguen
+- [x] `seedlab.seed` versionado v1–v13, validación estricta, JSON canónico, SHA-256 seed id; v1–v12 siguen
       cargando y conservan hashes verificados.
 - [x] Núcleo determinista (PCG hash/noise, PCG32 RNG) compartido CPU/Slang; sin dependencias pesadas.
 - [x] CLI: `info`, `validate`, `render`, `benchmark`, `experiment`, `generate`, `video`, `preview`/`play`.
@@ -38,13 +38,22 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 - [x] v12: transformaciones animadas de geometría (`rotation`, `spin`, `orbit_center/radius/speed/phase`,
       `GeomShape` 96 B); seed `rings_rain` con 6 toros orbitando/girando en lluvia; cueva submarina resuelta en el
       seabed march de la óptica (CPU+GPU).
-- [x] Generador procedural `seedlab generate` (`volcanic-coast`, `rings-storm`, `undersea-cave`; `--seed`,
-      `--variants`, `--output`, `--list-motifs`); determinista, seeds v12 validados, variantes similares distintas.
+- [x] v13: `execution.terrain_cache` (rejilla estática 1024² en binding 7, caché host perezosa de 4 MiB, muestra
+      bilineal CPU/GPU con fallback analítico fuera de rejilla, `landscape_fast.main.spv`); seeds de galería
+      `archipelago_cached`/`glacier_cached`; v1–v12 intactos.
+- [x] Generador procedural `seedlab generate` (6 motivos: `volcanic-coast`, `rings-storm`, `undersea-cave`,
+      `archipelago`, `glacier`, `canyon`; `--seed`, `--variants`, `--output`, `--list-motifs`); determinista, seeds
+      v13 validados, variantes similares distintas.
 - [x] Galería dedicada y motivos nuevos (D32): motivos `archipelago`, `glacier`, `canyon` y `undersea-cave`
       reelaborado; seeds `undersea_cave.seed.json`, `archipelago.seed.json`, `glacier.seed.json`,
       `canyon.seed.json` (v12 estrictos, paridad CPU/GPU y benchmark); 15 seeds en `seeds/`.
 - [x] Contact sheet `generate --sheet` (PNG con etiquetas HUD, `--sheet-columns`, `--time`, `--backend`, shaders)
       y selector de seeds en preview (varios ficheros o directorio `*.seed.json`, `PGUP/PGDN` o `B/N`, D33).
+- [x] Optimización estructural medida (D34): perfilado de fBm/ray-march/sombras/óptica y seed v13
+      `execution.terrain_cache` (rejilla 1024² en binding 7, muestra bilineal CPU/GPU, variante
+      `landscape_fast.main.spv`); seeds galería `archipelago_cached`/`glacier_cached`; A/B -72% tiempo y -76%
+      energía (35.95→9.99 ms, 5.126→1.182 J/frame en archipelago), fidelidad MAE 1.0–2.1/255, paridad 0.0306–0.0334;
+      hashes v1–v12 intactos.
 - [x] Adaptadores LLM opcionales de autoría (`generate --prompt --provider deepseek|claude`, D31): solo DeepSeek
       V4.1 Flash 1214 y Claude Sonnet 5.5, request/response de proveedor, extracción y reparación con errores de
       validación hasta `--attempts`, `curl` externo opcional con clave por entorno (nunca en argv/logs),
@@ -53,11 +62,12 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       fullscreen, toggle `E` de erosión en el mismo instante, HUD, captura PNG y `.cmd` de lanzamiento.
 
 ### Medición y calidad
-- [x] 21/21 CTest: core, seeds, síntesis, optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/
-      optics/world/geometry/volcano/erosion/rings/undersea-cave/archipelago/glacier/canyon (MAE ~0.03/255,
-      PSNR ~63 dB; no se rebajan umbrales).
-- [x] Hashes legacy v1–v11 recheckeados tras cada slice; v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
-- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D33 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
+- [x] 23/23 CTest: core, seeds, síntesis, optimización, AA y paridad CPU/GPU match/coast/swell/shallow/currents/
+      optics/world/geometry/volcano/erosion/rings/undersea-cave/archipelago/glacier/canyon/archipelago-cached/
+      glacier-cached (MAE ~0.03/255, PSNR ~63 dB; no se rebajan umbrales).
+- [x] Hashes legacy v1–v12 recheckeados tras cada slice (15 seeds existentes verificadas intactas tras v13);
+      v12 `rings_rain` id `00973b92…`, t=2 hash `8c22a382…`.
+- [x] Benchmarks de tiempo/memoria/energía y decisiones D1–D34 en `docs/DECISIONS.md`/`docs/BENCHMARKS.md`.
 - [x] Política LLM D28: autoría offline (prompt→seed) separada de ejecución determinista; aprobados por ahora
       **DeepSeek V4.1 Flash 1214** y **Claude Sonnet 5.5**.
 
@@ -68,8 +78,6 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 ## Siguiente (orden recomendado)
 
 ### P1 — Demoscene / energía
-- [ ] Optimización estructural medida (J/frame): perfilar fBm/ray-march/sombras, variantes especializadas,
-      caching o presupuestos por seed (sin romper determinismo ni paridad).
 - [ ] Nubes/atmósfera más ricas (volumen ligero / scattering), TAA y métricas perceptuales.
 - [ ] Decidir techo demoscene: **PC Demo** (recomendado) vs build 64K aparte; presupuesto de tamaño y compresión.
 

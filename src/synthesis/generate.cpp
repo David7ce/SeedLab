@@ -15,6 +15,7 @@ constexpr float PI = 3.14159265358979323846f;
 seed::Seed baseSeed(std::string id, std::string description, std::uint32_t seedNumber, core::Rng& rng) {
     seed::Seed s;
     s.version = seed::VERSION;
+    s.execution.terrainCache = true;
     s.id = std::move(id);
     s.description = std::move(description);
     s.seed = seedNumber;

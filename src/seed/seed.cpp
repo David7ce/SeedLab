@@ -731,6 +731,12 @@ LoadResult loadSeedString(std::string_view text) {
             checkKeys(*execution, {"backend", "max_steps", "shadow_steps", "render_scale"}, "execution",
                       result.errors);
             s.execution.samples = 1;
+        } else if (s.version >= 13) {
+            checkKeys(*execution,
+                      {"backend", "max_steps", "shadow_steps", "render_scale", "samples", "terrain_cache"},
+                      "execution", result.errors);
+            readUInt(*execution, "samples", "execution", result.errors, s.execution.samples);
+            readBool(*execution, "terrain_cache", "execution", result.errors, s.execution.terrainCache);
         } else {
             checkKeys(*execution, {"backend", "max_steps", "shadow_steps", "render_scale", "samples"}, "execution",
                       result.errors);
@@ -1369,7 +1375,10 @@ std::string canonicalJson(const Seed& s) {
            ",\"shadow_steps\":" + std::to_string(s.execution.shadowSteps);
     if (s.version >= 2)
         out += ",\"samples\":" + std::to_string(s.execution.samples);
-    out += ",\"render_scale\":" + core::formatFloat(s.execution.renderScale) + "}}";
+    out += ",\"render_scale\":" + core::formatFloat(s.execution.renderScale);
+    if (s.version >= 13)
+        out += std::string(",\"terrain_cache\":") + (s.execution.terrainCache ? "true" : "false");
+    out += "}}";
     return out;
 }
 
