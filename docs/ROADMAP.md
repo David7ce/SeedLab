@@ -81,6 +81,14 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
 
 ## Siguiente (orden recomendado)
 
+### P1 - Síntesis IA / Synthesis Engine (guía activa)
+- Guía de tareas: `docs/plans/synthesis-engine/TASK_GUIDE.md` (+ `IMPLEMENTATION_PLAN.md`,
+  `REPOSITORY_BASELINE.md`). Carril separado del renderer: no mezclar con nubes/TAA ni tocar 64K.
+- [ ] Fase 0: auditoría del checkout real y ADR (siguiente D libre) con el alcance del MVP.
+- [ ] Fase 1: Synthesis Loop v0 (`GoalSpec` + orquestador + `seedlab synthesize`, persistencia
+      autocontenida, constraints, referencia opcional, feedback opcional de 2ª ronda, tests con
+      `HttpTransport` falso, CPU sin red).
+
 ### P1 — Demoscene / energía
 - [ ] Nubes/atmósfera más ricas (volumen ligero / scattering) y TAA.
 - [x] Techo demoscene decidido por el dueño: **64K Intro** (D36). Build `seedlab64k.exe` independiente

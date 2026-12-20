@@ -51,7 +51,8 @@ See [`docs/HANDOFF.md`](docs/HANDOFF.md) (handoff for Claude Code / future agent
 [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/SEED_FORMAT.md`](docs/SEED_FORMAT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
-[`docs/RESEARCH.md`](docs/RESEARCH.md) and [`intro64k/README.md`](intro64k/README.md).
+[`docs/RESEARCH.md`](docs/RESEARCH.md), [`intro64k/README.md`](intro64k/README.md) and the active
+[`docs/plans/synthesis-engine/TASK_GUIDE.md`](docs/plans/synthesis-engine/TASK_GUIDE.md) task guide.
 
 ## Non-goals (at this stage)
 

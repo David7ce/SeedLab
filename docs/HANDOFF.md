@@ -6,6 +6,10 @@ un laboratorio de render y un banco de medición para optimización multi-objeti
 
 ## Antes de tocar nada
 
+**Guía de tareas activa:** [`docs/plans/synthesis-engine/TASK_GUIDE.md`](plans/synthesis-engine/TASK_GUIDE.md)
+con `IMPLEMENTATION_PLAN.md` y `REPOSITORY_BASELINE.md` en la misma carpeta. El estado real del checkout manda; el
+trabajo de renderer (nubes/TAA) y 64K sigue como carril separado.
+
 Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
