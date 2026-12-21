@@ -55,6 +55,7 @@ add_library(seedlab_core STATIC
     src/synthesis/generate.cpp
     src/synthesis/authoring.cpp
     src/synthesis/explore.cpp
+    src/synthesis/breed.cpp
     src/runtime/cpu_renderer.cpp
     src/optimization/metrics.cpp
 )

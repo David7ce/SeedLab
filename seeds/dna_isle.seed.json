@@ -1,0 +1,203 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.2456748,
+    "exposure": 1.0662729,
+    "fog_density": 0.003,
+    "fog_height_falloff": 0.04,
+    "sky_horizon": [
+      0.5,
+      0.62,
+      0.76
+    ],
+    "sky_zenith": [
+      0.03,
+      0.12,
+      0.48
+    ]
+  },
+  "camera": {
+    "fov_degrees": 60,
+    "position": [
+      60,
+      34,
+      112
+    ],
+    "target": [
+      60,
+      14,
+      -20
+    ]
+  },
+  "clouds": {
+    "coverage": 0.35,
+    "enabled": true,
+    "height": 76,
+    "opacity": 0.86,
+    "scale": 0.007,
+    "speed": 0.1
+  },
+  "description": "Small DNA parent: green tropical isles, noon light, one floating ring.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "tropical"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 10,
+    "terrain_cache": false
+  },
+  "fields": {
+    "electric": [
+      0,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0,
+    "water_wind_coupling": 0.04,
+    "wind": [
+      3,
+      0,
+      -2
+    ],
+    "wind_gust": 0.5,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "dna-isle",
+  "objects": [],
+  "resolution": {
+    "width": 640,
+    "height": 360
+  },
+  "seed": 11,
+  "sun": {
+    "azimuth_degrees": 205,
+    "color": [
+      1,
+      0.95,
+      0.85
+    ],
+    "elevation_degrees": 42,
+    "intensity": 1.3
+  },
+  "terrain": {
+    "amplitude": 44,
+    "base_frequency": 0.012,
+    "gain": 0.5,
+    "lacunarity": 2.03,
+    "octaves": 6,
+    "ridge_mix": 0.35,
+    "warp": 0.4
+  },
+  "version": 13,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.07159077,
+      "deposit_rate": 0.5161509,
+      "enabled": false,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.8848886
+    },
+    "level": 13.5,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.13632292,
+        0.040087797,
+        0.01569705
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "operations": [
+      {
+        "op": "terrain.volcano",
+        "center_x": 40,
+        "center_z": 5,
+        "height": 20,
+        "radius": 34,
+        "crater_radius": 4,
+        "crater_depth": 5
+      },
+      {
+        "op": "terrain.volcano",
+        "center_x": 95,
+        "center_z": -30,
+        "height": 28,
+        "radius": 40,
+        "crater_radius": 4,
+        "crater_depth": 5
+      },
+      {
+        "op": "flora.forest",
+        "center_x": 65,
+        "center_z": -5,
+        "radius": 90,
+        "density": 0.8,
+        "min_height": 16,
+        "max_height": 34,
+        "scale": 0.4,
+        "blend": 0.9
+      }
+    ],
+    "geometry": [
+      {
+        "op": "geom.torus",
+        "combine": "union",
+        "center": [
+          68,
+          34,
+          30
+        ],
+        "major_radius": 8,
+        "minor_radius": 1.4,
+        "rotation": [
+          75,
+          0,
+          15
+        ]
+      }
+    ]
+  }
+}

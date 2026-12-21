@@ -2,6 +2,7 @@
 
 #include "core/json.hpp"
 #include "core/rng.hpp"
+#include "synthesis/breed.hpp"
 
 #include <algorithm>
 #include <set>
@@ -167,6 +168,8 @@ std::string_view mutationSpaceName(MutationSpace space) {
         return "visual";
     case MutationSpace::Mixed:
         return "mixed";
+    case MutationSpace::World:
+        return "world";
     }
     return "unknown";
 }
@@ -178,13 +181,18 @@ std::optional<MutationSpace> parseMutationSpace(std::string_view name) {
         return MutationSpace::Visual;
     if (name == "mixed")
         return MutationSpace::Mixed;
+    if (name == "world")
+        return MutationSpace::World;
     return std::nullopt;
 }
 
 std::vector<Candidate> generateMutationCandidates(const seed::Seed& base, std::uint32_t count,
-                                                  std::uint64_t experimentSeed, MutationSpace space) {
+                                                  std::uint64_t experimentSeed, MutationSpace space,
+                                                  std::uint32_t worldSteps) {
     if (space == MutationSpace::Execution)
         return generateCandidates(base, count, experimentSeed);
+    if (space == MutationSpace::World)
+        return generateWorldMutations(base, count, experimentSeed, worldSteps);
 
     core::Rng rng(experimentSeed);
     const std::vector<int> knobs = visualKnobs(base);

@@ -1,0 +1,191 @@
+{
+  "animation": {
+    "camera_orbit_degrees": 10,
+    "camera_orbit_period": 24,
+    "duration_seconds": 10,
+    "fps": 30,
+    "water_speed": 0.35
+  },
+  "atmosphere": {
+    "ambient": 0.2456748,
+    "exposure": 1.0662729,
+    "fog_density": 0.004,
+    "fog_height_falloff": 0.04,
+    "sky_horizon": [
+      0.95,
+      0.55,
+      0.38
+    ],
+    "sky_zenith": [
+      0.09,
+      0.09,
+      0.3
+    ]
+  },
+  "camera": {
+    "fov_degrees": 62,
+    "position": [
+      60,
+      46,
+      112
+    ],
+    "target": [
+      60,
+      22,
+      -40
+    ]
+  },
+  "clouds": {
+    "coverage": 0.6,
+    "enabled": true,
+    "height": 76,
+    "opacity": 0.86,
+    "scale": 0.007,
+    "speed": 0.1
+  },
+  "description": "Small DNA parent: snowy dusk peaks, a glacial river and a monolith.",
+  "domain": "landscape",
+  "ecosystem": {
+    "type": "alpine"
+  },
+  "execution": {
+    "backend": "gpu",
+    "max_steps": 128,
+    "render_scale": 1,
+    "samples": 2,
+    "shadow_steps": 10,
+    "terrain_cache": false
+  },
+  "fields": {
+    "electric": [
+      0,
+      0,
+      0
+    ],
+    "gravity": 9.81,
+    "magnetic": [
+      0,
+      0,
+      0
+    ],
+    "object_drag": 0.15,
+    "water_electric_coupling": 0,
+    "water_wind_coupling": 0.04,
+    "wind": [
+      3,
+      0,
+      -2
+    ],
+    "wind_gust": 0.5,
+    "wind_period": 8
+  },
+  "format": "seedlab.seed",
+  "id": "dna-peaks",
+  "objects": [],
+  "resolution": {
+    "width": 640,
+    "height": 360
+  },
+  "seed": 77,
+  "sun": {
+    "azimuth_degrees": 215,
+    "color": [
+      1,
+      0.66,
+      0.45
+    ],
+    "elevation_degrees": 11,
+    "intensity": 1.25
+  },
+  "terrain": {
+    "amplitude": 78,
+    "base_frequency": 0.0095,
+    "gain": 0.5,
+    "lacunarity": 2.03,
+    "octaves": 6,
+    "ridge_mix": 0.85,
+    "warp": 0.45
+  },
+  "version": 13,
+  "water": {
+    "enabled": true,
+    "erosion": {
+      "capacity": 0.07159077,
+      "deposit_rate": 0.5161509,
+      "enabled": false,
+      "erode_rate": 1.3683488,
+      "max_delta": 2.8848886
+    },
+    "level": 12,
+    "model": "shallow",
+    "optics": {
+      "absorption": [
+        0.13632292,
+        0.040087797,
+        0.01569705
+      ],
+      "enabled": true,
+      "fresnel": 0.02,
+      "ior": 1.333
+    },
+    "shallow": {
+      "boundary": "periodic",
+      "center_x": 50,
+      "center_z": 0,
+      "damping": 0.08,
+      "depth": 8,
+      "domain_size": 320,
+      "dt": 0.0333333,
+      "grid": 128,
+      "initial_amplitude": 0.9
+    },
+    "spectral": {
+      "amplitude": 1.5,
+      "depth": 30,
+      "spread_degrees": 35,
+      "wavelength_max": 90,
+      "wavelength_min": 12,
+      "waves": 8,
+      "wind_direction_degrees": 200
+    }
+  },
+  "world": {
+    "operations": [
+      {
+        "op": "terrain.valley",
+        "center_x": 58,
+        "width": 24,
+        "depth": 24,
+        "meander": 12,
+        "wavelength": 180
+      },
+      {
+        "op": "material.snow",
+        "min_height": 30,
+        "max_height": 200,
+        "slope_max": 0.6,
+        "blend": 0.9
+      },
+      {
+        "op": "weather.precipitation",
+        "kind": "snow",
+        "intensity": 0.45,
+        "rate": 0.003,
+        "slant": 0.25,
+        "speed": 240
+      }
+    ],
+    "geometry": [
+      {
+        "op": "geom.octahedron",
+        "combine": "union",
+        "center": [
+          62,
+          30,
+          35
+        ],
+        "radius": 8
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 #include "optimization/metrics.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/breed.hpp"
 #include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 
@@ -214,6 +215,110 @@ void testSynthesisMutationSpaces() {
     CHECK(mixedVisual);
 }
 
+bool strictRoundTrip(const seed::Seed& s) {
+    const seed::LoadResult loaded = seed::loadSeedString(seed::prettyJson(s));
+    return seed::validateSeed(s).ok() && loaded.ok() && seed::seedId(*loaded.seed) == seed::seedId(s);
+}
+
+bool sameChildren(const std::vector<synthesis::Candidate>& a, const std::vector<synthesis::Candidate>& b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i].changes != b[i].changes || seed::canonicalJson(a[i].seed) != seed::canonicalJson(b[i].seed))
+            return false;
+    return true;
+}
+
+void testWorldMutations() {
+    using synthesis::MutationSpace;
+    CHECK(synthesis::parseMutationSpace("world") == MutationSpace::World);
+    CHECK(synthesis::mutationSpaceName(MutationSpace::World) == "world");
+
+    const seed::Seed base = synthesis::generateSeed("glacier", 5, 0); // ops and geometry
+    const std::string baseText = seed::canonicalJson(base);
+    bool valid = true, changed = true, exact = true;
+    bool opParameter = false, opAdded = false, opRemoved = false, shapeParameter = false, shapeAdded = false,
+         shapeRemoved = false;
+    for (std::uint64_t experiment = 0; experiment < 40; ++experiment) {
+        const auto children = synthesis::generateWorldMutations(base, 3, experiment, 2);
+        CHECK(children.size() == 3);
+        CHECK(sameChildren(children, synthesis::generateWorldMutations(base, 3, experiment, 2)));
+        for (const synthesis::Candidate& child : children) {
+            valid = valid && strictRoundTrip(child.seed);
+            changed = changed && seed::canonicalJson(child.seed) != baseText;
+            exact = exact && child.changes.size() == 2;
+            for (const std::string& change : child.changes) {
+                const bool op = change.rfind("world.operations[", 0) == 0;
+                const bool shape = change.rfind("world.geometry[", 0) == 0;
+                exact = exact && (op || shape);
+                const bool added = change.find(" added:") != std::string::npos;
+                const bool removed = change.find(" removed:") != std::string::npos;
+                opAdded = opAdded || (op && added);
+                opRemoved = opRemoved || (op && removed);
+                opParameter = opParameter || (op && change.find(" -> ") != std::string::npos);
+                shapeAdded = shapeAdded || (shape && added);
+                shapeRemoved = shapeRemoved || (shape && removed);
+                shapeParameter = shapeParameter || (shape && change.find(" -> ") != std::string::npos);
+            }
+            // Only the world section may differ from the parent.
+            seed::Seed restored = child.seed;
+            restored.world = base.world;
+            exact = exact && seed::canonicalJson(restored) == baseText;
+        }
+    }
+    CHECK(valid);
+    CHECK(changed);
+    CHECK(exact);
+    CHECK(opParameter && opAdded && opRemoved);
+    CHECK(shapeParameter && shapeAdded && shapeRemoved);
+    CHECK(seed::canonicalJson(base) == baseText);
+    CHECK(synthesis::generateWorldMutations(base, 2, 1, 0).empty());
+    CHECK(synthesis::generateWorldMutations(base, 2, 1, synthesis::MAX_MUTATION_STEPS + 1).empty());
+    CHECK(sameChildren(synthesis::generateMutationCandidates(base, 2, 9, MutationSpace::World),
+                       synthesis::generateWorldMutations(base, 2, 9, 1)));
+}
+
+void testCrossover() {
+    const std::filesystem::path seeds = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+    const auto load = [&](const char* name) {
+        const seed::LoadResult loaded = seed::loadSeedFile(seeds / name);
+        CHECK(loaded.ok());
+        return loaded.ok() ? *loaded.seed : seed::Seed{};
+    };
+    const seed::Seed isle = load("dna_isle.seed.json");
+    const seed::Seed peaks = load("dna_peaks.seed.json");
+    CHECK(isle.version == seed::VERSION && peaks.version == seed::VERSION);
+    // Objects need shallow water, so a flat-water partner exercises the coupled water gene.
+    seed::Seed objects = synthesis::generateSeed("volcanic-coast", 3, 0);
+    seed::Seed flat = peaks;
+    flat.water.model = "flat";
+
+    const std::pair<seed::Seed, seed::Seed> pairs[] = {{isle, peaks}, {objects, flat}};
+    for (const auto& [a, b] : pairs) {
+        for (std::uint32_t steps : {0u, 2u}) {
+            for (std::uint64_t experiment = 0; experiment < 10; ++experiment) {
+                const auto children = synthesis::generateCrossoverCandidates(a, b, 4, experiment, steps);
+                CHECK(children.size() == 4);
+                CHECK(sameChildren(children,
+                                   synthesis::generateCrossoverCandidates(a, b, 4, experiment, steps)));
+                for (const synthesis::Candidate& child : children) {
+                    CHECK(strictRoundTrip(child.seed));
+                    CHECK(seed::seedId(child.seed) != seed::seedId(a));
+                    CHECK(seed::seedId(child.seed) != seed::seedId(b));
+                    CHECK(child.changes.size() >= 4u + steps);
+                    // Coupled genes come whole from one parent.
+                    CHECK((child.seed.seed == a.seed && child.seed.water.level == a.water.level) ||
+                          (child.seed.seed == b.seed && child.seed.water.level == b.water.level));
+                    CHECK(child.seed.objects.empty() || child.seed.water.model == "shallow");
+                }
+            }
+        }
+    }
+    // Two identical parents have nothing to recombine.
+    CHECK(synthesis::generateCrossoverCandidates(isle, isle, 2, 1, 0).empty());
+    CHECK(synthesis::generateCrossoverCandidates(isle, peaks, 2, 1, synthesis::MAX_MUTATION_STEPS + 1).empty());
+}
+
 } // namespace
 
 int main() {
@@ -227,6 +332,8 @@ int main() {
     testMetrics();
     testCandidates(*loaded.seed);
     testSynthesisMutationSpaces();
+    testWorldMutations();
+    testCrossover();
     if (failures != 0) {
         std::fprintf(stderr, "%d optimization test(s) failed\n", failures);
         return 1;
