@@ -42,10 +42,12 @@ struct GoalSpec {
     std::uint32_t version = GOAL_SPEC_VERSION;
     std::string prompt;
     std::string provider;               // empty = no LLM; deterministic procedural/mutation candidates
-    std::string proposer = "procedural"; // procedural | mutations (offline deterministic)
+    std::string proposer = "procedural"; // procedural | mutations | crossover (offline deterministic)
     std::string motif = "volcanic-coast"; // procedural motif when proposer is procedural and provider is empty
-    std::string mutationSpace = "execution"; // execution | visual | mixed for proposer mutations
-    std::filesystem::path baseSeedPath; // parent v13 seed required by proposer mutations (archived, not auto-reference)
+    std::string mutationSpace = "execution"; // execution | visual | mixed | world for proposer mutations
+    std::filesystem::path baseSeedPath; // parent v13 seed for mutations/crossover (archived, not auto-reference)
+    std::filesystem::path partnerSeedPath; // second parent v13 seed required by proposer crossover
+    std::optional<std::uint32_t> mutations; // world changes per child: world space 1..8, crossover 0..8; default 1
     std::uint32_t seedNumber = 1;
     std::uint32_t variants = 2;         // candidates per round, 1..8
     std::uint32_t rounds = 1;           // 1..2; rounds > 1 require a provider for feedback
@@ -78,7 +80,7 @@ struct CandidateRecord {
     std::string error;
 
     // Authoring/provenance (LLM provider or deterministic procedural generator).
-    std::string authoring;     // llm | procedural | mutation
+    std::string authoring;     // llm | procedural | mutation | crossover
     std::string provider;
     std::string model;
     std::string apiModel;
@@ -90,6 +92,8 @@ struct CandidateRecord {
     std::string mutation;      // mutation description (execution or visual) for mutations proposer
     std::string parentSeedId;  // immediate parent (base in round 1; selected candidate in guided round 2)
     std::string parentLabel;   // candidate label of the immediate parent when it comes from a previous round
+    std::string partnerSeedId; // second parent (crossover only)
+    std::vector<std::string> changes; // exact change list (world mutations and crossover only)
 
     seed::Seed seed;
     bool hasSeed = false;
@@ -153,6 +157,8 @@ struct SynthesisResult {
     SynthesisReference reference;
     std::string baseSeedId;    // archived parent seed for proposer mutations (not an implicit reference)
     std::string baseSeedFile;
+    std::string partnerSeedId; // second parent for proposer crossover
+    std::string partnerSeedFile;
     std::vector<SynthesisRoundRecord> rounds;
     std::vector<CandidateRecord> candidates;
     std::string sheetFile;

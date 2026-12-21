@@ -3,6 +3,7 @@
 #include "cli/sheet.hpp"
 #include "core/json.hpp"
 #include "graphics/png.hpp"
+#include "synthesis/breed.hpp"
 #include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 
@@ -165,6 +166,17 @@ std::string provenanceText(const CandidateRecord& record, const std::string& rou
         object["base_seed_id"] = Json(baseSeedId);
         object["parent_seed_id"] = Json(record.parentSeedId);
         object["parent_label"] = Json(record.parentLabel);
+    }
+    if (record.authoring == "crossover") {
+        object["mutation"] = Json(record.mutation);
+        object["parent_a_seed_id"] = Json(record.parentSeedId);
+        object["parent_b_seed_id"] = Json(record.partnerSeedId);
+    }
+    if (!record.changes.empty()) {
+        Json changes = Json::array();
+        for (const std::string& change : record.changes)
+            changes.asArray().push_back(Json(change));
+        object["changes"] = std::move(changes);
     }
     return core::dumpJson(root, true) + "\n";
 }
@@ -335,22 +347,42 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
             throw std::invalid_argument("objective 'gpu_ms' requires a GPU backend with Vulkan timestamp support");
         }
     }
-    if (goal.proposer != "procedural" && goal.proposer != "mutations")
+    if (goal.proposer != "procedural" && goal.proposer != "mutations" && goal.proposer != "crossover")
         throw std::invalid_argument("unknown synthesis proposer '" + goal.proposer +
-                                    "' (expected procedural or mutations)");
+                                    "' (expected procedural, mutations or crossover)");
     if (!parseMutationSpace(goal.mutationSpace))
         throw std::invalid_argument("unknown mutation space '" + goal.mutationSpace +
-                                    "' (expected execution, visual or mixed)");
+                                    "' (expected execution, visual, mixed or world)");
     if (goal.proposer == "mutations") {
         if (!goal.provider.empty())
             throw std::invalid_argument("proposer 'mutations' cannot be combined with a provider");
         if (goal.baseSeedPath.empty())
             throw std::invalid_argument("proposer 'mutations' requires a base seed");
-    } else {
-        if (!goal.baseSeedPath.empty())
-            throw std::invalid_argument("base seed requires proposer 'mutations'");
+    } else if (goal.proposer == "crossover") {
+        if (!goal.provider.empty())
+            throw std::invalid_argument("proposer 'crossover' cannot be combined with a provider");
+        if (goal.baseSeedPath.empty() || goal.partnerSeedPath.empty())
+            throw std::invalid_argument("proposer 'crossover' requires a base seed and a partner seed");
         if (goal.mutationSpace != "execution")
             throw std::invalid_argument("mutation space requires proposer 'mutations'");
+        if (goal.rounds > 1)
+            throw std::invalid_argument("proposer 'crossover' supports a single round");
+    } else {
+        if (!goal.baseSeedPath.empty())
+            throw std::invalid_argument("base seed requires proposer 'mutations' or 'crossover'");
+        if (goal.mutationSpace != "execution")
+            throw std::invalid_argument("mutation space requires proposer 'mutations'");
+    }
+    if (goal.proposer != "crossover" && !goal.partnerSeedPath.empty())
+        throw std::invalid_argument("partner seed requires proposer 'crossover'");
+    if (goal.mutations) {
+        const bool crossover = goal.proposer == "crossover";
+        if (!crossover && goal.mutationSpace != "world")
+            throw std::invalid_argument("mutations per child requires mutation space 'world' or proposer 'crossover'");
+        if (*goal.mutations > MAX_MUTATION_STEPS || (!crossover && *goal.mutations == 0))
+            throw std::invalid_argument("synthesis mutations per child must be in [" +
+                                        std::string(crossover ? "0" : "1") + ", " +
+                                        std::to_string(MAX_MUTATION_STEPS) + "]");
     }
     if (goal.provider.empty()) {
         if (goal.proposer == "procedural" && !isMotif(goal.motif))
@@ -452,12 +484,10 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         throw std::invalid_argument("provider synthesis requires an HTTP transport");
     const std::vector<GoalObjective> objectives = resolveObjectives(goal, hasReference);
 
-    seed::Seed baseSeed;
-    const bool hasBase = goal.proposer == "mutations";
-    if (hasBase) {
-        const seed::LoadResult loaded = seed::loadSeedFile(goal.baseSeedPath);
+    const auto loadParent = [](const std::filesystem::path& path, const char* role) {
+        const seed::LoadResult loaded = seed::loadSeedFile(path);
         if (!loaded.ok())
-            throw std::runtime_error("invalid base seed '" + goal.baseSeedPath.string() + "': " +
+            throw std::runtime_error("invalid " + std::string(role) + " seed '" + path.string() + "': " +
                                      joinErrors(loaded.errors));
         const seed::ValidationResult valid = seed::validateSeed(*loaded.seed);
         if (!valid.ok() || loaded.seed->version != seed::VERSION) {
@@ -465,11 +495,16 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
             if (loaded.seed->version != seed::VERSION)
                 errors.push_back("seed version must be " + std::to_string(seed::VERSION) + " (got " +
                                  std::to_string(loaded.seed->version) + ")");
-            throw std::runtime_error("invalid base seed '" + goal.baseSeedPath.string() + "': " +
+            throw std::runtime_error("invalid " + std::string(role) + " seed '" + path.string() + "': " +
                                      joinErrors(errors));
         }
-        baseSeed = *loaded.seed;
-    }
+        return *loaded.seed;
+    };
+    const bool crossover = goal.proposer == "crossover";
+    const bool hasBase = goal.proposer == "mutations" || crossover;
+    const seed::Seed baseSeed = hasBase ? loadParent(goal.baseSeedPath, "base") : seed::Seed{};
+    const seed::Seed partnerSeed = crossover ? loadParent(goal.partnerSeedPath, "partner") : seed::Seed{};
+    const std::uint32_t worldSteps = goal.mutations.value_or(1);
 
     seed::Seed referenceSeed;
     if (hasReference) {
@@ -535,10 +570,32 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         result.reference.imageHash = optimization::imageHash(referenceImage);
     }
 
+    // Crossover parents are rendered for the contact sheet; they are evidence, not candidates.
+    core::Image baseImage;
+    core::Image partnerImage;
+    if (crossover) {
+        result.partnerSeedId = seed::seedId(partnerSeed);
+        result.partnerSeedFile = "partner.seed.json";
+        writeText(options.outputDir / result.partnerSeedFile, seed::prettyJson(partnerSeed));
+        if (!resolutionLocked) {
+            const runtime::Resolution resolved = runtime::resolveResolution(baseSeed, fixedOptions);
+            fixedOptions.width = resolved.width;
+            fixedOptions.height = resolved.height;
+            resolutionLocked = true;
+            result.width = resolved.width;
+            result.height = resolved.height;
+        }
+        baseImage = session.render(baseSeed, fixedOptions, true).image;
+        partnerImage = session.render(partnerSeed, fixedOptions, true).image;
+        writeImage(options.outputDir / "base.png", baseImage);
+        writeImage(options.outputDir / "partner.png", partnerImage);
+    }
+
     struct PlannedMutation {
         bool available = false;
         seed::Seed seed;
         std::string mutation;
+        std::vector<std::string> changes;
         ParentInfo parent;
     };
 
@@ -556,13 +613,21 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         if (hasBase) {
             if (round == 1) {
                 const std::vector<Candidate> mutations =
-                    generateMutationCandidates(baseSeed, goal.variants, goal.seedNumber, mutationSpace);
+                    crossover ? generateCrossoverCandidates(baseSeed, partnerSeed, goal.variants, goal.seedNumber,
+                                                            worldSteps)
+                              : generateMutationCandidates(baseSeed, goal.variants, goal.seedNumber, mutationSpace,
+                                                           worldSteps);
                 roundRecord.parentLabels.push_back("base");
                 roundRecord.parentSeedIds.push_back(result.baseSeedId);
+                if (crossover) {
+                    roundRecord.parentLabels.push_back("partner");
+                    roundRecord.parentSeedIds.push_back(result.partnerSeedId);
+                }
                 for (std::uint32_t slot = 0; slot < goal.variants && slot < mutations.size(); ++slot) {
                     planned[slot].available = true;
                     planned[slot].seed = mutations[slot].seed;
                     planned[slot].mutation = mutations[slot].mutation;
+                    planned[slot].changes = mutations[slot].changes;
                     planned[slot].parent = ParentInfo{"base", result.baseSeedId, baseSeed};
                 }
             } else {
@@ -578,11 +643,12 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                                                       1000003ULL * static_cast<std::uint64_t>(round) +
                                                       7919ULL * static_cast<std::uint64_t>(slot);
                     const std::vector<Candidate> generated =
-                        generateMutationCandidates(parent.seed, 1, derivedSeed, mutationSpace);
+                        generateMutationCandidates(parent.seed, 1, derivedSeed, mutationSpace, worldSteps);
                     if (!generated.empty()) {
                         planned[slot].available = true;
                         planned[slot].seed = generated.front().seed;
                         planned[slot].mutation = generated.front().mutation;
+                        planned[slot].changes = generated.front().changes;
                         planned[slot].parent = parent;
                     }
                 }
@@ -607,14 +673,16 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
 
             if (hasBase) {
                 const PlannedMutation& plan = planned[slot];
-                record.authoring = "mutation";
-                record.provider = "mutations";
-                record.model = mutationSpace == MutationSpace::Execution ? "generateCandidates"
+                record.authoring = crossover ? "crossover" : "mutation";
+                record.provider = crossover ? "crossover" : "mutations";
+                record.model = crossover                                  ? "generateCrossoverCandidates"
+                               : mutationSpace == MutationSpace::Execution ? "generateCandidates"
                                                                            : "generateMutationCandidates";
                 record.apiModel.clear();
                 if (!plan.available) {
                     record.status = "proposal_failed";
-                    record.error = round == 1 ? "mutation proposer produced fewer unique candidates than requested"
+                    record.error = crossover    ? "crossover produced fewer unique valid children than requested"
+                                   : round == 1 ? "mutation proposer produced fewer unique candidates than requested"
                                               : "guided mutation proposer could not produce a candidate around parent";
                     record.feasibility = "not_evaluated";
                     roundRecord.candidateLabels.push_back(record.label);
@@ -622,6 +690,9 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                     continue;
                 }
                 record.mutation = plan.mutation;
+                record.changes = plan.changes;
+                if (crossover)
+                    record.partnerSeedId = result.partnerSeedId;
                 record.seed = plan.seed;
                 record.hasSeed = true;
                 record.parentSeedId = plan.parent.seedId;
@@ -787,6 +858,10 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
     }
 
     std::vector<cli::SheetTile> tiles;
+    if (crossover) {
+        tiles.push_back(cli::SheetTile{&baseImage, "parent-a | " + result.baseSeedId.substr(0, 8)});
+        tiles.push_back(cli::SheetTile{&partnerImage, "parent-b | " + result.partnerSeedId.substr(0, 8)});
+    }
     for (const CandidateRecord& candidate : result.candidates) {
         if (candidate.status == "rendered" && !candidate.image.empty()) {
             const std::string label = candidate.label + " | " + candidate.seedId.substr(0, 8);
@@ -819,7 +894,12 @@ std::string synthesisJson(const SynthesisResult& result) {
     go["prompt"] = Json(result.goal.prompt);
     go["provider"] = optionalString(result.goal.provider);
     go["proposer"] = Json(result.goal.proposer);
-    go["mutation_space"] = Json(result.goal.mutationSpace);
+    const bool crossover = result.goal.proposer == "crossover";
+    go["mutation_space"] = Json(crossover ? std::string("world") : result.goal.mutationSpace);
+    if (crossover)
+        go["partner_seed_file"] = Json(result.goal.partnerSeedPath.string());
+    if (crossover || result.goal.mutationSpace == "world")
+        go["mutations_per_child"] = Json(static_cast<double>(result.goal.mutations.value_or(1)));
     go["motif"] = Json(result.goal.motif);
     go["base_seed_file"] = optionalString(result.goal.baseSeedPath.string());
     go["seed"] = Json(static_cast<double>(result.goal.seedNumber));
@@ -860,6 +940,12 @@ std::string synthesisJson(const SynthesisResult& result) {
         o["base"] = std::move(base);
     } else {
         o["base"] = Json();
+    }
+    if (!result.partnerSeedId.empty()) {
+        Json partner = Json::object();
+        partner.asObject()["seed_id"] = Json(result.partnerSeedId);
+        partner.asObject()["seed_file"] = Json(result.partnerSeedFile);
+        o["partner"] = std::move(partner);
     }
 
     if (result.reference.available) {
@@ -922,6 +1008,14 @@ std::string synthesisJson(const SynthesisResult& result) {
         authoring.asObject()["mutation"] = optionalString(c.mutation);
         authoring.asObject()["parent_seed_id"] = optionalString(c.parentSeedId);
         authoring.asObject()["parent_label"] = optionalString(c.parentLabel);
+        if (!c.partnerSeedId.empty())
+            authoring.asObject()["partner_seed_id"] = Json(c.partnerSeedId);
+        if (!c.changes.empty()) {
+            Json changes = Json::array();
+            for (const std::string& change : c.changes)
+                changes.asArray().push_back(Json(change));
+            authoring.asObject()["changes"] = std::move(changes);
+        }
         jo["authoring"] = std::move(authoring);
 
         jo["seed_id"] = optionalString(c.seedId);

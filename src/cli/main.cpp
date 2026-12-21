@@ -98,10 +98,12 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
 Synthesize options (bounded loop: goal -> candidates -> validate -> render/measure -> archive; never writes seeds/):
   --prompt TEXT         goal intent (required; recorded as data, never executed as code)
   --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic candidates
-  --proposer NAME       offline proposer when no provider: procedural (default) or mutations (requires --base-seed)
+  --proposer NAME       offline proposer when no provider: procedural (default), mutations or crossover
   --motif NAME          procedural motif for --proposer procedural (default volcanic-coast)
-  --base-seed PATH      strict v13 parent seed for --proposer mutations (archived as base.seed.json; not auto-reference)
-  --mutation-space NAME mutation space for --proposer mutations: execution (default), visual or mixed (guided rounds allowed)
+  --base-seed PATH      strict v13 parent seed for mutations/crossover (archived as base.seed.json; not auto-reference)
+  --partner-seed PATH   second strict v13 parent for --proposer crossover (archived as partner.seed.json)
+  --mutation-space NAME mutation space for --proposer mutations: execution (default), visual, mixed or world (guided rounds allowed)
+  --mutations N         world changes per child: --mutation-space world 1..8, crossover 0..8 (default 1)
   --variants N          candidates per round, 1..8 (default 2)
   --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
   --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
@@ -1604,6 +1606,16 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             goal.proposer = value();
             continue;
         }
+        if (arg == "--partner-seed") {
+            goal.partnerSeedPath = value();
+            if (goal.partnerSeedPath.empty())
+                throw std::runtime_error("--partner-seed must not be empty");
+            continue;
+        }
+        if (arg == "--mutations") {
+            goal.mutations = parseU32(value(), arg);
+            continue;
+        }
         if (arg == "--base-seed") {
             baseSeedPath = value();
             baseSeedSpecified = true;
@@ -1738,6 +1750,9 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
     else if (result.goal.proposer == "mutations")
         std::cout << "mutations space=" << result.goal.mutationSpace << " base=" << result.baseSeedId.substr(0, 16)
                   << "...\n";
+    else if (result.goal.proposer == "crossover")
+        std::cout << "crossover a=" << result.baseSeedId.substr(0, 16) << "... b=" << result.partnerSeedId.substr(0, 16)
+                  << "... mutations/child=" << result.goal.mutations.value_or(1) << "\n";
     else
         std::cout << "procedural motif=" << result.goal.motif << "\n";
     std::cout << "  backend: " << runtime::backendName(result.backend) << " (" << result.deviceName << ")\n";
@@ -1804,7 +1819,10 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
         std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
                     c.status.c_str(), c.feasibility.c_str(), wall.c_str(), gpu.c_str(), mae.c_str(), ssim.c_str(),
                     edge.c_str(), c.pareto ? "yes" : "no", seedShort.c_str());
-        if (!c.mutation.empty()) {
+        if (!c.changes.empty()) {
+            for (const std::string& change : c.changes)
+                std::cout << "      change: " << change << "\n";
+        } else if (!c.mutation.empty()) {
             std::cout << "      mutation: " << c.mutation;
             if (!c.parentLabel.empty() && c.parentLabel != "base")
                 std::cout << "  [parent=" << c.parentLabel << "]";

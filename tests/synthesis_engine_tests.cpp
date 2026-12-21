@@ -1021,6 +1021,100 @@ void testGuidedMutationRounds() {
     }
 }
 
+void testCrossoverAndWorldLoop() {
+    using namespace synthesis;
+    runtime::Session session(runtime::Backend::Cpu, "", false);
+    TempDir root = makeTempDir("crossover");
+    const std::filesystem::path seeds = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+
+    GoalSpec goal;
+    goal.prompt = "breed two small worlds";
+    goal.proposer = "crossover";
+    goal.baseSeedPath = seeds / "dna_isle.seed.json";
+    goal.partnerSeedPath = seeds / "dna_peaks.seed.json";
+    goal.mutations = 2;
+    goal.seedNumber = 7;
+    goal.variants = 2;
+    synthesis::SynthesisOptions options;
+    options.outputDir = root.path / "run1";
+    options.render = lowResOptions();
+    options.warmup = 0;
+    options.frames = 1;
+
+    GoalSpec bad = goal;
+    bad.partnerSeedPath.clear();
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "partner seed");
+    bad = goal;
+    bad.rounds = 2;
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "single round");
+    bad = goal;
+    bad.mutations = 9;
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "mutations per child");
+    bad = goal;
+    bad.provider = "deepseek";
+    EXPECT_THROW(runSynthesis(session, bad, options, [](const HttpRequest&) { return HttpResponse{}; }),
+                 "cannot be combined");
+    bad = goal;
+    bad.proposer = "mutations";
+    bad.mutations.reset();
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "partner seed requires");
+    bad.partnerSeedPath.clear();
+    bad.mutations = 2;
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "mutation space 'world'");
+    bad.mutationSpace = "world";
+    bad.mutations = 0;
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "mutations per child");
+    CHECK(!std::filesystem::exists(options.outputDir));
+
+    const SynthesisResult result = runSynthesis(session, goal, options, {});
+    CHECK(result.candidates.size() == 2);
+    for (const char* file : {"base.seed.json", "partner.seed.json", "base.png", "partner.png", "sheet.png"})
+        CHECK(std::filesystem::exists(options.outputDir / file));
+    CHECK(!result.partnerSeedId.empty() && result.partnerSeedId != result.baseSeedId);
+    // Two parent tiles plus two children in three columns.
+    CHECK(result.sheetWidth == 48 * 3 + 8 && result.sheetHeight == 27 * 2 + 4);
+    synthesis::SynthesisOptions again = options;
+    again.outputDir = root.path / "run2";
+    const SynthesisResult repeat = runSynthesis(session, goal, again, {});
+    CHECK(readFile(options.outputDir / "sheet.png") == readFile(again.outputDir / "sheet.png"));
+    for (std::size_t i = 0; i < result.candidates.size() && i < repeat.candidates.size(); ++i) {
+        const CandidateRecord& c = result.candidates[i];
+        CHECK(c.status == "rendered");
+        CHECK(c.authoring == "crossover");
+        CHECK(c.parentSeedId == result.baseSeedId && c.partnerSeedId == result.partnerSeedId);
+        CHECK(!c.changes.empty());
+        CHECK(c.seedId == repeat.candidates[i].seedId && c.imageHash == repeat.candidates[i].imageHash);
+        const auto provenance = readJson(options.outputDir / c.provenanceFile);
+        CHECK(provenance.has_value());
+        if (!provenance)
+            continue;
+        const core::Json* a = findPath(*provenance, {"parent_a_seed_id"});
+        const core::Json* b = findPath(*provenance, {"parent_b_seed_id"});
+        const core::Json* changes = findPath(*provenance, {"changes"});
+        CHECK(a && a->asString() == result.baseSeedId);
+        CHECK(b && b->asString() == result.partnerSeedId);
+        CHECK(changes && changes->isArray() && changes->asArray().size() == c.changes.size());
+    }
+
+    GoalSpec world;
+    world.prompt = "mutate one world";
+    world.proposer = "mutations";
+    world.mutationSpace = "world";
+    world.baseSeedPath = seeds / "dna_peaks.seed.json";
+    world.variants = 2;
+    world.rounds = 2;
+    world.objectives = {GoalObjective::MeanAbsError};
+    world.referenceSeedPath = world.baseSeedPath;
+    synthesis::SynthesisOptions worldOptions = options;
+    worldOptions.outputDir = root.path / "world";
+    const SynthesisResult mutated = runSynthesis(session, world, worldOptions, {});
+    CHECK(mutated.candidates.size() == 4);
+    for (const CandidateRecord& c : mutated.candidates) {
+        CHECK(c.status == "rendered");
+        CHECK(c.authoring == "mutation" && c.changes.size() == 1 && c.partnerSeedId.empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1030,6 +1124,7 @@ int main() {
     testAuthoringFeedbackAndFailures();
     testMutationProposer();
     testGuidedMutationRounds();
+    testCrossoverAndWorldLoop();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis engine test(s) failed\n", failures);
         return 1;
