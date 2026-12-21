@@ -434,7 +434,7 @@ as unmeasured.
   bounded terrain/sun/atmosphere knob, plus clouds/water amplitude when applicable) or `mixed`; `--rounds 2` picks
   parents deterministically from previous-round feasible/local-Pareto candidates (recorded `parent_seeds`) and
   creates derived mutations. Phase 2c (D41, `src/synthesis/breed.{hpp,cpp}`) adds the `world` space and
-  `proposer=crossover` (two v13 parents, single round, parents archived and shown on the sheet). Or the existing `authorSeed` adapter through an injected `HttpTransport` (CLI uses
+  `proposer=crossover` (two v13 parents, single round, parents archived and shown on the sheet). D42 `difference.{hpp,cpp}` gates their children with a CPU probe. Or the existing `authorSeed` adapter through an injected `HttpTransport` (CLI uses
   `curlTransport`; tests use fake transports). The base seed is not an automatic reference. No LLM call happens in
   render/benchmark/experiment/video/preview/runtime. Every candidate passes strict v13 `validateSeed` before entering
   the renderer; resolution is locked across the run so image metrics compare equal-sized images.

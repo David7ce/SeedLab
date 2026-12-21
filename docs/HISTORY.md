@@ -108,6 +108,8 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       pasa la carga estricta antes de renderizar; provenance con padres y lista exacta de cambios; demo
       `seeds/dna_isle` × `seeds/dna_peaks`; 25/25 CTest Windows, hashes previos idénticos, 56 hijos con paridad
       CPU/GPU.
+- [x] Fase 3, primer paso (D42): medida determinista de diferencia visible entre hijo y padres/hermanos y
+      `--min-difference` opcional.
 - [ ] Fase 3: operadores/algoritmos propuestos por IA con compilación/validación aislada y baseline (solo tras
       evidencia de límite real; nunca ejecutar código libre del modelo en el proceso principal).
 

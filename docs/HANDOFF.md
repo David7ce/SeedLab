@@ -14,6 +14,11 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Engine Fase 3, primer paso (2026-12-21, D42)**: `src/synthesis/difference.{hpp,cpp}` mide la
+  diferencia visible (fracción de píxeles que cambian >24/255 en render CPU 96×54) contra padres e hijos previos;
+  `--min-difference F|default` redibuja los parecidos (crossover 0.05, world 0.003, umbrales juzgados a ojo; ver
+  `docs/SYNTHESIS_ENGINE.md`). Sin la opción los hijos son los de 2c. Queda de Fase 3: propuestas de estructuras de
+  operadores y variantes de algoritmos/kernels con compilación y validación aisladas (no empezado).
 - **Synthesis Engine Fase 2c (2026-12-21, D41)**: `src/synthesis/breed.{hpp,cpp}` añade `--mutation-space world`
   (cambios en `world.operations`/geometría) y `--proposer crossover --base-seed A --partner-seed B` con
   `--mutations N`; hijos validados con carga estricta, provenance con padres y `changes` exactos, hoja de contactos

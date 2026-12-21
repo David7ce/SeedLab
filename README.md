@@ -187,8 +187,8 @@ build\seedlab.exe synthesize --prompt "calm volcanic coast at dusk" --motif volc
 build\seedlab.exe synthesize --prompt "match this reference coast" --motif volcanic-coast --seed 3 --variants 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --max-wall-ms 1000 --backend gpu --output experiments\synthesis-ref
 build\seedlab.exe synthesize --prompt "tune base coast" --proposer mutations --base-seed experiments\ref.seed.json --seed 123 --variants 3 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --output experiments\synthesis-mutations
 build\seedlab.exe synthesize --prompt "guided mixed search" --proposer mutations --mutation-space mixed --base-seed experiments\ref.seed.json --seed 123 --variants 2 --rounds 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --output experiments\synthesis-guided
-# Breed two small worlds into six children, one contact sheet (D41)
-build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
+# Breed two small worlds into six distinct-looking children, one contact sheet (D41/D42)
+build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --min-difference default --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
 
 # Video: deterministic frames piped to ffmpeg (seed duration/fps by default)
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4

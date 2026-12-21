@@ -1209,6 +1209,21 @@ re-render standalone to the hash recorded in the run; the demo sheet is byte-ide
 
 **Consequences.** Validity is structural only: some children contain changes that are not visible.
 
+## D42 — Visible-difference gate for bred children (phase 3, first step)
+
+**Context.** D41 validity is structural: some children looked like a parent or a sibling. Searching over new
+operators would spend candidates on changes nobody can see.
+
+**Decision.** Fraction of pixels differing by more than 24/255 between 96x54 CPU reference probes, against parents
+and earlier accepted children; recorded for `world`/`crossover`, gating only with `--min-difference`. Defaults
+0.003 (world) and 0.05 (crossover), chosen from hand-judged pairs (`SYNTHESIS_ENGINE.md`). No new dependency.
+
+**Rejected.** MAE (faint global shifts outrank local changes), an 8/255 pixel delta (water tint counts everywhere),
+GPU probes (accept/reject would depend on the device), on by default (would change existing D41 outputs).
+
+**Consequences.** Not semantic: related children can pass and small striking changes can be rejected. Each draft
+costs one CPU render.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

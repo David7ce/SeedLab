@@ -162,8 +162,41 @@ contact sheet starts with the two parents.
 flag do not):
 
 ```powershell
-build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
+build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --min-difference default --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
 ```
+
+## Visible difference (phase 3, first step, D42)
+
+`src/synthesis/difference.{hpp,cpp}` measures how different a `world` or `crossover` child looks: both seeds are
+rendered by the CPU reference at 96x54, 1 sample, at the run's `--time`, and the value is the fraction of pixels
+where any RGB channel differs by more than 24/255. It is computed against each immediate parent, and the nearest of
+parents and earlier accepted children is kept. `synthesis.json` records `difference_probe` (settings,
+`rejected_similar`), `goal.min_difference` and `candidates[].visible_difference`; provenance sidecars carry the same
+`visible_difference` object.
+
+`--min-difference F|default` redraws children whose nearest value is below `F`. Without it the value is only
+recorded and the children are exactly those of phase 2c. Redrawing filters the same random stream, so the result is
+the first accepted children of the ungated sequence; if the attempt budget runs out the slot is `proposal_failed`.
+The probe is CPU only, so GPU and CPU runs accept the same children. A value within rounding of the threshold could
+differ between compilers.
+
+### How the defaults were chosen (2026-12-21)
+
+Pairs were rendered both as probes and at 400x225 and judged by eye. This is one judge and a small sample, not a
+perceptual study.
+
+- **Changed pixels, not mean error.** MAE ranked a faint whole-frame shift above some clearly visible local
+  changes.
+- **Delta 24/255.** At 8/255, look-alike crossover pairs scored 0.28-0.44 because a slight water tint moves every
+  water pixel; at 24/255 they score about 0.01.
+- **`world` 0.003.** 48 single-change world mutations over six bases: the 10 judged obviously different score
+  0.0037 or more, identical and indistinguishable ones fall below, and subtle but real changes are on both sides.
+- **`crossover` 0.05.** Nearest neighbours among 49 distinct isle x peaks seeds: pairs that read as the same world
+  score about 0.035 or less. Checked on another experiment seed, glacier x canyon and archipelago x rings: every
+  child of the three sheets could be told apart (lowest accepted value 0.053).
+
+Limits: it compares pixels, not content. Two children with the same landform and different snow can pass, and a
+small but striking object (a plume, a removed ring) scores under the crossover default.
 
 ## Evaluation policy
 
@@ -238,6 +271,7 @@ and deterministic re-run in `synthesis-engine-tests`).
 
 ## Next step
 
-Phase 2c is in place (D41). Phase 3 (operator/algorithm discovery) has not been started. A useful prerequisite is
-a cheap deterministic "did this change anything visible" measure (image difference against the parent) so that
-selection can reject invisible children.
+Phase 3 (`IMPLEMENTATION_PLAN.md` §4) has only its visible-difference check (D42). Not started: proposals of new
+operator structures and combinations by the optional AI proposer, and generated algorithm or Slang kernel variants
+with isolated compilation, validation, execution limits, baseline comparison and CPU/GPU parity (or a declared,
+alternative verification). Model-generated code is never executed in the main process.
