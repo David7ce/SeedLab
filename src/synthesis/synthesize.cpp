@@ -4,6 +4,7 @@
 #include "core/json.hpp"
 #include "graphics/png.hpp"
 #include "synthesis/breed.hpp"
+#include "synthesis/difference.hpp"
 #include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 
@@ -143,6 +144,17 @@ std::string feedbackSummary(const SynthesisResult& result, std::uint32_t complet
     return out;
 }
 
+Json differenceJson(const VisibleDifference& difference) {
+    Json parents = Json::object();
+    for (const auto& [label, value] : difference.parents)
+        parents.asObject()[label] = Json(value);
+    Json object = Json::object();
+    object.asObject()["parents"] = std::move(parents);
+    object.asObject()["nearest_label"] = Json(difference.nearestLabel);
+    object.asObject()["nearest"] = Json(difference.nearest);
+    return object;
+}
+
 std::string provenanceText(const CandidateRecord& record, const std::string& roundPrompt,
                            const std::string& baseSeedId) {
     Json root = Json::object();
@@ -178,6 +190,8 @@ std::string provenanceText(const CandidateRecord& record, const std::string& rou
             changes.asArray().push_back(Json(change));
         object["changes"] = std::move(changes);
     }
+    if (record.difference)
+        object["visible_difference"] = differenceJson(*record.difference);
     return core::dumpJson(root, true) + "\n";
 }
 
@@ -383,6 +397,13 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
             throw std::invalid_argument("synthesis mutations per child must be in [" +
                                         std::string(crossover ? "0" : "1") + ", " +
                                         std::to_string(MAX_MUTATION_STEPS) + "]");
+    }
+    if (goal.minDifference) {
+        if (goal.proposer != "crossover" && goal.mutationSpace != "world")
+            throw std::invalid_argument(
+                "minimum difference requires mutation space 'world' or proposer 'crossover'");
+        if (!std::isfinite(*goal.minDifference) || *goal.minDifference < 0.0 || *goal.minDifference > 1.0)
+            throw std::invalid_argument("synthesis minimum difference must be in [0, 1]");
     }
     if (goal.provider.empty()) {
         if (goal.proposer == "procedural" && !isMotif(goal.motif))
@@ -596,7 +617,48 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         seed::Seed seed;
         std::string mutation;
         std::vector<std::string> changes;
+        std::optional<VisibleDifference> difference;
         ParentInfo parent;
+    };
+
+    // Probe renders of everything a new child must differ from: the parents, then every accepted child.
+    const bool breeding = crossover || (hasBase && mutationSpace == MutationSpace::World);
+    std::vector<std::pair<std::string, core::Image>> probes;
+    if (breeding) {
+        probes.emplace_back(crossover ? "parent-a" : "base", probeImage(baseSeed, result.time));
+        if (crossover)
+            probes.emplace_back("parent-b", probeImage(partnerSeed, result.time));
+    }
+    const auto gate = [&](const std::vector<std::string>& parentLabels, const std::string& label,
+                          std::optional<VisibleDifference>& out) -> AcceptSeed {
+        if (!breeding)
+            return {};
+        return [&, parentLabels, label](const seed::Seed& child) {
+            core::Image image = probeImage(child, result.time);
+            VisibleDifference difference;
+            difference.nearest = 2.0;
+            for (const auto& [name, probe] : probes) {
+                const double value = visibleDifference(image, probe);
+                if (std::find(parentLabels.begin(), parentLabels.end(), name) != parentLabels.end())
+                    difference.parents.emplace_back(name, value);
+                if (value < difference.nearest) {
+                    difference.nearest = value;
+                    difference.nearestLabel = name;
+                }
+            }
+            if (goal.minDifference && difference.nearest < *goal.minDifference) {
+                ++result.rejectedSimilar;
+                return false;
+            }
+            probes.emplace_back(label, std::move(image));
+            out = std::move(difference);
+            return true;
+        };
+    };
+    const auto candidateLabel = [](std::size_t index) {
+        char buffer[32]{};
+        std::snprintf(buffer, sizeof buffer, "candidate-%02u", static_cast<unsigned>(index));
+        return std::string(buffer);
     };
 
     for (std::uint32_t round = 1; round <= goal.rounds; ++round) {
@@ -612,11 +674,25 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         std::vector<PlannedMutation> planned(goal.variants);
         if (hasBase) {
             if (round == 1) {
+                // One slot per accepted child, in order: the gate runs once per draft that could be accepted.
+                std::vector<std::optional<VisibleDifference>> differences(goal.variants);
+                std::size_t accepted = 0;
+                AcceptSeed accept;
+                if (breeding) {
+                    const std::vector<std::string> parentLabels =
+                        crossover ? std::vector<std::string>{"parent-a", "parent-b"} : std::vector<std::string>{"base"};
+                    accept = [&, parentLabels](const seed::Seed& child) {
+                        if (!gate(parentLabels, candidateLabel(accepted), differences[accepted])(child))
+                            return false;
+                        ++accepted;
+                        return true;
+                    };
+                }
                 const std::vector<Candidate> mutations =
                     crossover ? generateCrossoverCandidates(baseSeed, partnerSeed, goal.variants, goal.seedNumber,
-                                                            worldSteps)
+                                                            worldSteps, accept)
                               : generateMutationCandidates(baseSeed, goal.variants, goal.seedNumber, mutationSpace,
-                                                           worldSteps);
+                                                           worldSteps, accept);
                 roundRecord.parentLabels.push_back("base");
                 roundRecord.parentSeedIds.push_back(result.baseSeedId);
                 if (crossover) {
@@ -628,6 +704,7 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                     planned[slot].seed = mutations[slot].seed;
                     planned[slot].mutation = mutations[slot].mutation;
                     planned[slot].changes = mutations[slot].changes;
+                    planned[slot].difference = differences[slot];
                     planned[slot].parent = ParentInfo{"base", result.baseSeedId, baseSeed};
                 }
             } else {
@@ -642,13 +719,16 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                     const std::uint64_t derivedSeed = static_cast<std::uint64_t>(goal.seedNumber) +
                                                       1000003ULL * static_cast<std::uint64_t>(round) +
                                                       7919ULL * static_cast<std::uint64_t>(slot);
-                    const std::vector<Candidate> generated =
-                        generateMutationCandidates(parent.seed, 1, derivedSeed, mutationSpace, worldSteps);
+                    std::optional<VisibleDifference> difference;
+                    const std::vector<Candidate> generated = generateMutationCandidates(
+                        parent.seed, 1, derivedSeed, mutationSpace, worldSteps,
+                        gate({parent.label}, candidateLabel(result.candidates.size() + slot), difference));
                     if (!generated.empty()) {
                         planned[slot].available = true;
                         planned[slot].seed = generated.front().seed;
                         planned[slot].mutation = generated.front().mutation;
                         planned[slot].changes = generated.front().changes;
+                        planned[slot].difference = std::move(difference);
                         planned[slot].parent = parent;
                     }
                 }
@@ -686,11 +766,14 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                                               : "guided mutation proposer could not produce a candidate around parent";
                     record.feasibility = "not_evaluated";
                     roundRecord.candidateLabels.push_back(record.label);
+                    if (goal.minDifference)
+                        record.error += " (minimum visible difference " + formatNumber(*goal.minDifference, 4) + ")";
                     result.candidates.push_back(std::move(record));
                     continue;
                 }
                 record.mutation = plan.mutation;
                 record.changes = plan.changes;
+                record.difference = plan.difference;
                 if (crossover)
                     record.partnerSeedId = result.partnerSeedId;
                 record.seed = plan.seed;
@@ -898,8 +981,19 @@ std::string synthesisJson(const SynthesisResult& result) {
     go["mutation_space"] = Json(crossover ? std::string("world") : result.goal.mutationSpace);
     if (crossover)
         go["partner_seed_file"] = Json(result.goal.partnerSeedPath.string());
-    if (crossover || result.goal.mutationSpace == "world")
+    if (crossover || result.goal.mutationSpace == "world") {
         go["mutations_per_child"] = Json(static_cast<double>(result.goal.mutations.value_or(1)));
+        go["min_difference"] = optionalNumber(result.goal.minDifference);
+        Json probe = Json::object();
+        auto& po = probe.asObject();
+        po["width"] = Json(static_cast<double>(PROBE_WIDTH));
+        po["height"] = Json(static_cast<double>(PROBE_HEIGHT));
+        po["samples"] = Json(static_cast<double>(PROBE_SAMPLES));
+        po["channel_delta"] = Json(static_cast<double>(PROBE_CHANNEL_DELTA));
+        po["backend"] = Json(std::string("cpu"));
+        po["rejected_similar"] = Json(static_cast<double>(result.rejectedSimilar));
+        o["difference_probe"] = std::move(probe);
+    }
     go["motif"] = Json(result.goal.motif);
     go["base_seed_file"] = optionalString(result.goal.baseSeedPath.string());
     go["seed"] = Json(static_cast<double>(result.goal.seedNumber));
@@ -1017,6 +1111,8 @@ std::string synthesisJson(const SynthesisResult& result) {
             authoring.asObject()["changes"] = std::move(changes);
         }
         jo["authoring"] = std::move(authoring);
+        if (c.difference)
+            jo["visible_difference"] = differenceJson(*c.difference);
 
         jo["seed_id"] = optionalString(c.seedId);
         jo["seed_file"] = optionalString(c.seedFile);

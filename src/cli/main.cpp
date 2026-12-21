@@ -13,6 +13,7 @@
 #include "synthesis/authoring.hpp"
 #include "synthesis/generate.hpp"
 #include "synthesis/landscape.hpp"
+#include "synthesis/difference.hpp"
 #include "synthesis/synthesize.hpp"
 
 #include <SDL3/SDL.h>
@@ -104,6 +105,8 @@ Synthesize options (bounded loop: goal -> candidates -> validate -> render/measu
   --partner-seed PATH   second strict v13 parent for --proposer crossover (archived as partner.seed.json)
   --mutation-space NAME mutation space for --proposer mutations: execution (default), visual, mixed or world (guided rounds allowed)
   --mutations N         world changes per child: --mutation-space world 1..8, crossover 0..8 (default 1)
+  --min-difference F    redraw world/crossover children whose changed-pixel fraction to parents and siblings
+                        is below F (0..1, or 'default': crossover 0.05, world 0.003); unset only records it
   --variants N          candidates per round, 1..8 (default 2)
   --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
   --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
@@ -1576,6 +1579,7 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
     bool baseSeedSpecified = false;
     bool referenceSpecified = false;
     bool objectivesSpecified = false;
+    bool defaultMinDifference = false;
     std::string referencePath;
     std::string baseSeedPath;
     std::string objectivesText;
@@ -1610,6 +1614,14 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             goal.partnerSeedPath = value();
             if (goal.partnerSeedPath.empty())
                 throw std::runtime_error("--partner-seed must not be empty");
+            continue;
+        }
+        if (arg == "--min-difference") {
+            const std::string text = value();
+            if (text == "default")
+                defaultMinDifference = true;
+            else
+                goal.minDifference = static_cast<double>(parseFloat(text, arg));
             continue;
         }
         if (arg == "--mutations") {
@@ -1718,6 +1730,9 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             throw std::runtime_error("--base-seed must not be empty");
         goal.baseSeedPath = baseSeedPath;
     }
+    if (defaultMinDifference)
+        goal.minDifference = goal.proposer == "crossover" ? synthesis::DEFAULT_MIN_DIFFERENCE_CROSSOVER
+                                                          : synthesis::DEFAULT_MIN_DIFFERENCE_WORLD;
     if (objectivesSpecified)
         goal.objectives = parseSynthesisObjectives(objectivesText);
 
@@ -1819,6 +1834,9 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
         std::printf("  %-12s %-5u %-16s %-11s %10s %10s %10s %8s %10s %6s  %s\n", c.label.c_str(), c.round,
                     c.status.c_str(), c.feasibility.c_str(), wall.c_str(), gpu.c_str(), mae.c_str(), ssim.c_str(),
                     edge.c_str(), c.pareto ? "yes" : "no", seedShort.c_str());
+        if (c.difference)
+            std::printf("      visible difference: %.4f (nearest %s)\n", c.difference->nearest,
+                        c.difference->nearestLabel.c_str());
         if (!c.changes.empty()) {
             for (const std::string& change : c.changes)
                 std::cout << "      change: " << change << "\n";
@@ -1829,6 +1847,9 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
             std::cout << "\n";
         }
     }
+    if (result.goal.minDifference)
+        std::cout << "\n  redrawn as too similar (< " << formatMetric(*result.goal.minDifference, 4)
+                  << "): " << result.rejectedSimilar;
     std::cout << "\n  summary: rendered " << rendered << "/" << result.candidates.size() << " | feasible " << feasible
               << " | unverified " << unverified << " | infeasible " << infeasible << "\n";
     std::cout << "  pareto: ";

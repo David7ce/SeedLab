@@ -1,6 +1,7 @@
 #include "core/json.hpp"
 #include "runtime/session.hpp"
 #include "seed/seed.hpp"
+#include "synthesis/difference.hpp"
 #include "synthesis/authoring.hpp"
 #include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
@@ -1115,6 +1116,90 @@ void testCrossoverAndWorldLoop() {
     }
 }
 
+void testMinimumDifference() {
+    using namespace synthesis;
+    runtime::Session session(runtime::Backend::Cpu, "", false);
+    TempDir root = makeTempDir("difference");
+    const std::filesystem::path seeds = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+
+    GoalSpec goal;
+    goal.prompt = "children that look different";
+    goal.proposer = "crossover";
+    goal.baseSeedPath = seeds / "dna_isle.seed.json";
+    goal.partnerSeedPath = seeds / "dna_peaks.seed.json";
+    goal.mutations = 2;
+    goal.seedNumber = 7;
+    goal.variants = 4;
+    goal.minDifference = DEFAULT_MIN_DIFFERENCE_CROSSOVER;
+    synthesis::SynthesisOptions options;
+    options.outputDir = root.path / "gated";
+    options.render = lowResOptions();
+    options.render.time = 3.0f;
+    options.warmup = 0;
+    options.frames = 1;
+
+    GoalSpec bad = goal;
+    bad.minDifference = 1.5;
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "must be in [0, 1]");
+    bad = goal;
+    bad.proposer = "mutations";
+    bad.partnerSeedPath.clear();
+    bad.mutations.reset();
+    EXPECT_THROW(runSynthesis(session, bad, options, {}), "minimum difference requires");
+
+    const SynthesisResult result = runSynthesis(session, goal, options, {});
+    CHECK(result.candidates.size() == 4);
+    for (const CandidateRecord& c : result.candidates) {
+        CHECK(c.status == "rendered");
+        CHECK(c.difference.has_value());
+        if (!c.difference)
+            continue;
+        CHECK(c.difference->parents.size() == 2);
+        CHECK(c.difference->nearest >= *goal.minDifference);
+        for (const auto& [label, value] : c.difference->parents)
+            CHECK(value >= c.difference->nearest);
+        const auto provenance = readJson(options.outputDir / c.provenanceFile);
+        const core::Json* nearest =
+            provenance ? findPath(*provenance, {"visible_difference", "nearest"}) : nullptr;
+        CHECK(nearest != nullptr);
+    }
+    const auto record = readJson(options.outputDir / "synthesis.json");
+    CHECK(record && findPath(*record, {"goal", "min_difference"}));
+    CHECK(record && findPath(*record, {"difference_probe", "rejected_similar"}));
+
+    // Nothing can differ by the whole frame from everything: proposals fail and say why.
+    GoalSpec impossible = goal;
+    impossible.variants = 1;
+    impossible.mutations = 0;
+    impossible.partnerSeedPath = seeds / "dna_isle.seed.json";
+    synthesis::SynthesisOptions impossibleOptions = options;
+    impossibleOptions.outputDir = root.path / "impossible";
+    const SynthesisResult none = runSynthesis(session, impossible, impossibleOptions, {});
+    CHECK(none.candidates.size() == 1);
+    CHECK(!none.candidates.empty() && none.candidates[0].status == "proposal_failed" &&
+          contains(none.candidates[0].error, "minimum visible difference"));
+
+    GoalSpec world = goal;
+    world.proposer = "mutations";
+    world.mutationSpace = "world";
+    world.partnerSeedPath.clear();
+    world.mutations = 1;
+    world.variants = 2;
+    world.rounds = 2;
+    world.minDifference = DEFAULT_MIN_DIFFERENCE_WORLD;
+    synthesis::SynthesisOptions worldOptions = options;
+    worldOptions.outputDir = root.path / "world";
+    const SynthesisResult mutated = runSynthesis(session, world, worldOptions, {});
+    CHECK(mutated.candidates.size() == 4);
+    for (const CandidateRecord& c : mutated.candidates) {
+        CHECK(c.status == "rendered" && c.difference.has_value());
+        if (c.difference) {
+            CHECK(c.difference->nearest >= DEFAULT_MIN_DIFFERENCE_WORLD);
+            CHECK(c.difference->parents.size() == 1 && c.difference->parents[0].first == c.parentLabel);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1125,6 +1210,7 @@ int main() {
     testMutationProposer();
     testGuidedMutationRounds();
     testCrossoverAndWorldLoop();
+    testMinimumDifference();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis engine test(s) failed\n", failures);
         return 1;

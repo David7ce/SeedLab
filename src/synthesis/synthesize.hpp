@@ -52,6 +52,9 @@ struct GoalSpec {
     std::uint32_t variants = 2;         // candidates per round, 1..8
     std::uint32_t rounds = 1;           // 1..2; rounds > 1 require a provider for feedback
     std::uint32_t maxAttempts = 3;      // LLM authoring/repair attempts, 1..16
+    // Minimum visible difference (difference.hpp) of a crossover/world child to its parents and earlier children;
+    // weaker children are redrawn. Unset = measure and record only.
+    std::optional<double> minDifference;
     GoalConstraints constraints;
     std::vector<GoalObjective> objectives; // empty = wall_ms (+ mae when a reference seed is given)
     std::filesystem::path referenceSeedPath; // optional explicit visual reference rendered by the runtime
@@ -70,6 +73,12 @@ struct ConstraintCheck {
     double limit = 0.0;
     std::optional<double> measured;
     std::string status;        // pass | fail | unavailable
+};
+
+struct VisibleDifference {
+    std::vector<std::pair<std::string, double>> parents; // label, value
+    std::string nearestLabel;                            // closest parent or earlier child
+    double nearest = 0.0;
 };
 
 struct CandidateRecord {
@@ -94,6 +103,7 @@ struct CandidateRecord {
     std::string parentLabel;   // candidate label of the immediate parent when it comes from a previous round
     std::string partnerSeedId; // second parent (crossover only)
     std::vector<std::string> changes; // exact change list (world mutations and crossover only)
+    std::optional<VisibleDifference> difference; // crossover and world mutations only
 
     seed::Seed seed;
     bool hasSeed = false;
@@ -159,6 +169,7 @@ struct SynthesisResult {
     std::string baseSeedFile;
     std::string partnerSeedId; // second parent for proposer crossover
     std::string partnerSeedFile;
+    std::uint32_t rejectedSimilar = 0; // drafts redrawn for being below goal.minDifference
     std::vector<SynthesisRoundRecord> rounds;
     std::vector<CandidateRecord> candidates;
     std::string sheetFile;
