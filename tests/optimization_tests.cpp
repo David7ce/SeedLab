@@ -1,6 +1,7 @@
 #include "optimization/metrics.hpp"
 #include "seed/seed.hpp"
 #include "synthesis/breed.hpp"
+#include "synthesis/difference.hpp"
 #include "synthesis/explore.hpp"
 #include "synthesis/generate.hpp"
 
@@ -319,6 +320,55 @@ void testCrossover() {
     CHECK(synthesis::generateCrossoverCandidates(isle, peaks, 2, 1, synthesis::MAX_MUTATION_STEPS + 1).empty());
 }
 
+void testVisibleDifference() {
+    const core::Image black = solid(4, 2, 0, 0, 0);
+    CHECK(synthesis::visibleDifference(black, black) == 0.0);
+    CHECK(synthesis::visibleDifference(black, solid(4, 2, 255, 255, 255)) == 1.0);
+    // A faint tint does not count; one channel past the delta does.
+    const auto delta = static_cast<std::uint8_t>(synthesis::PROBE_CHANNEL_DELTA);
+    CHECK(synthesis::visibleDifference(black, solid(4, 2, delta, delta, delta)) == 0.0);
+    CHECK(synthesis::visibleDifference(black, solid(4, 2, 0, delta + 1, 0)) == 1.0);
+    core::Image half = black;
+    for (std::size_t i = 0; i < half.rgba.size() / 2; i += 4)
+        half.rgba[i] = 200;
+    CHECK(synthesis::visibleDifference(black, half) == 0.5);
+    bool threw = false;
+    try {
+        (void)synthesis::visibleDifference(black, solid(2, 2, 0, 0, 0));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    const std::filesystem::path seeds = std::filesystem::path(SEEDLAB_SOURCE_DIR) / "seeds";
+    const auto isle = seed::loadSeedFile(seeds / "dna_isle.seed.json");
+    const auto peaks = seed::loadSeedFile(seeds / "dna_peaks.seed.json");
+    CHECK(isle.ok() && peaks.ok());
+    if (!isle.ok() || !peaks.ok())
+        return;
+    const core::Image probe = synthesis::probeImage(*isle.seed, 3.0f);
+    CHECK(probe.width == synthesis::PROBE_WIDTH && probe.height == synthesis::PROBE_HEIGHT);
+    CHECK(synthesis::visibleDifference(probe, synthesis::probeImage(*isle.seed, 3.0f)) == 0.0);
+    CHECK(synthesis::visibleDifference(probe, synthesis::probeImage(*peaks.seed, 3.0f)) >
+          synthesis::DEFAULT_MIN_DIFFERENCE_CROSSOVER);
+
+    // A gate only filters the ungated stream: accepting everything changes nothing, rejecting the first draft
+    // shifts the result by one, rejecting all yields nothing.
+    const auto open = synthesis::generateCrossoverCandidates(*isle.seed, *peaks.seed, 4, 7, 2);
+    CHECK(sameChildren(open, synthesis::generateCrossoverCandidates(*isle.seed, *peaks.seed, 4, 7, 2,
+                                                                    [](const seed::Seed&) { return true; })));
+    int calls = 0;
+    const auto skipped = synthesis::generateCrossoverCandidates(*isle.seed, *peaks.seed, 3, 7, 2,
+                                                                [&](const seed::Seed&) { return ++calls > 1; });
+    CHECK(skipped.size() == 3 && open.size() == 4);
+    for (std::size_t i = 0; i < skipped.size() && i + 1 < open.size(); ++i)
+        CHECK(skipped[i].changes == open[i + 1].changes);
+    CHECK(synthesis::generateCrossoverCandidates(*isle.seed, *peaks.seed, 2, 7, 1,
+                                                 [](const seed::Seed&) { return false; })
+              .empty());
+    CHECK(synthesis::generateWorldMutations(*isle.seed, 2, 7, 1, [](const seed::Seed&) { return false; }).empty());
+}
+
 } // namespace
 
 int main() {
@@ -334,6 +384,7 @@ int main() {
     testSynthesisMutationSpaces();
     testWorldMutations();
     testCrossover();
+    testVisibleDifference();
     if (failures != 0) {
         std::fprintf(stderr, "%d optimization test(s) failed\n", failures);
         return 1;

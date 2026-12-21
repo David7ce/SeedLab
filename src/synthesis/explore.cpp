@@ -188,11 +188,11 @@ std::optional<MutationSpace> parseMutationSpace(std::string_view name) {
 
 std::vector<Candidate> generateMutationCandidates(const seed::Seed& base, std::uint32_t count,
                                                   std::uint64_t experimentSeed, MutationSpace space,
-                                                  std::uint32_t worldSteps) {
+                                                  std::uint32_t worldSteps, const AcceptSeed& accept) {
     if (space == MutationSpace::Execution)
         return generateCandidates(base, count, experimentSeed);
     if (space == MutationSpace::World)
-        return generateWorldMutations(base, count, experimentSeed, worldSteps);
+        return generateWorldMutations(base, count, experimentSeed, worldSteps, accept);
 
     core::Rng rng(experimentSeed);
     const std::vector<int> knobs = visualKnobs(base);

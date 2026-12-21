@@ -494,7 +494,7 @@ Seed cross(const Seed& a, const Seed& b, core::Rng& rng, std::vector<std::string
 } // namespace
 
 std::vector<Candidate> generateWorldMutations(const Seed& base, std::uint32_t count, std::uint64_t experimentSeed,
-                                              std::uint32_t steps) {
+                                              std::uint32_t steps, const AcceptSeed& accept) {
     std::vector<Candidate> out;
     if (steps < 1 || steps > MAX_MUTATION_STEPS)
         return out;
@@ -505,13 +505,16 @@ std::vector<Candidate> generateWorldMutations(const Seed& base, std::uint32_t co
         std::vector<std::string> changes;
         if (!applyWorldSteps(child, steps, rng, changes) || !seen.insert(genome(child)).second)
             continue;
+        if (accept && !accept(child))
+            continue;
         addChild(out, std::move(child), std::move(changes));
     }
     return out;
 }
 
 std::vector<Candidate> generateCrossoverCandidates(const Seed& a, const Seed& b, std::uint32_t count,
-                                                   std::uint64_t experimentSeed, std::uint32_t steps) {
+                                                   std::uint64_t experimentSeed, std::uint32_t steps,
+                                                   const AcceptSeed& accept) {
     std::vector<Candidate> out;
     if (steps > MAX_MUTATION_STEPS)
         return out;
@@ -527,6 +530,8 @@ std::vector<Candidate> generateCrossoverCandidates(const Seed& a, const Seed& b,
         if (inherited == parentA || inherited == parentB || !strictlyValid(child))
             continue;
         if (!applyWorldSteps(child, steps, rng, changes) || !seen.insert(genome(child)).second)
+            continue;
+        if (accept && !accept(child))
             continue;
         addChild(out, std::move(child), std::move(changes));
     }

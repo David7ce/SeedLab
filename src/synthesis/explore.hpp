@@ -4,6 +4,7 @@
 #include "seed/seed.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +18,10 @@ struct Candidate {
     std::string mutation;
     std::vector<std::string> changes; // exact change list (world mutations and crossover only)
 };
+
+// Optional gate for proposed children, called once per valid unique draft. Rejected drafts are redrawn from the
+// same stream, so the result is the first `count` accepted drafts of the ungated sequence.
+using AcceptSeed = std::function<bool(const seed::Seed&)>;
 
 // Generates up to `count` distinct candidates by varying execution cost/quality knobs
 // (march steps, shadow steps, terrain octaves, spatial AA samples). Reproducible for a given experimentSeed.
@@ -39,6 +44,7 @@ enum class MutationSpace {
 // human-readable mutation strings such as `sun.elevation_degrees=28`.
 [[nodiscard]] std::vector<Candidate> generateMutationCandidates(const seed::Seed& base, std::uint32_t count,
                                                                 std::uint64_t experimentSeed, MutationSpace space,
-                                                                std::uint32_t worldSteps = 1);
+                                                                std::uint32_t worldSteps = 1,
+                                                                const AcceptSeed& accept = {}); // World only
 
 } // namespace seedlab::synthesis
