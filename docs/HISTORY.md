@@ -103,8 +103,11 @@ y mentalidad demoscene (eficiencia + espectáculo), sin LLM obligatorio en runti
       `generateCandidates` intacto), 2ª ronda guiada determinista por factibilidad/Pareto local con fallbacks
       registrados (`parent_seeds`, `parent_seed_id`/`parent_label` en provenance/JSON); tests ampliados
       `optimization-tests` y `synthesis-engine-tests`; smokes CPU visual y GPU mixed (25/25 CTest Windows).
-- [ ] Fase 2c: mutar parámetros de `world.operations`/geometría o combinaciones de operadores válidas y medir la
-      frontera observada; después Fase 3 operadores/algoritmos generados.
+- [x] Fase 2c (D41): espacio de mutación `world` (parámetros y alta/baja de `world.operations`/geometría) y
+      proposer `crossover` de dos seeds por grupos de genes acoplados (`src/synthesis/breed.{hpp,cpp}`); cada hijo
+      pasa la carga estricta antes de renderizar; provenance con padres y lista exacta de cambios; demo
+      `seeds/dna_isle` × `seeds/dna_peaks`; 25/25 CTest Windows, hashes previos idénticos, 56 hijos con paridad
+      CPU/GPU.
 - [ ] Fase 3: operadores/algoritmos propuestos por IA con compilación/validación aislada y baseline (solo tras
       evidencia de límite real; nunca ejecutar código libre del modelo en el proceso principal).
 

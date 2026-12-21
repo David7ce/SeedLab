@@ -46,6 +46,8 @@ seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
   of terrain/sun/atmosphere, plus clouds coverage/opacity when clouds are enabled and water spectral/shallow
   amplitudes when applicable; no-op/clamped-away draws are rejected) or `mixed` (alternates execution and view
   mutation attempts). Visual mutation strings look like `sun.elevation_degrees=18` or `terrain.amplitude=26.4`.
+- `--proposer crossover`, `--partner-seed PATH`, `--mutation-space world`, `--mutations N`: phase 2c (D41), see
+  "World mutations and crossover" below.
 - `--variants N`: candidates per round, `1..8` (default `2`).
 - `--rounds N`: proposal rounds, `1..2` (default `1`). For `--provider`, round 2 appends a structured summary of
   round-1 results (status, seed id, feasibility, wall/GPU means, reference metrics, unmet constraints) as LLM
@@ -123,6 +125,46 @@ metrics (or `null`), constraint checks, feasibility, objective values and `paret
 rounds record `parent_seeds` (`{label, seed_id}`; `base` in round 1, selected parent pool in guided round 2).
 Timings are hardware/load dependent; seed ids, PNGs and structural metrics are the deterministic parts.
 
+## World mutations and crossover (phase 2c, D41)
+
+Both live in `src/synthesis/breed.{hpp,cpp}` (core library, no renderer). Every child must pass `validateSeed`
+and a strict `loadSeedString` round trip with an unchanged canonical form before it is proposed; `synthesize`
+validates it again before rendering. A draw that fails is discarded and redrawn from the same PCG32 stream.
+
+**`--proposer mutations --mutation-space world`** applies `--mutations N` (1..8, default 1) changes per child, only
+inside `world`: nudge one numeric field of an operation or shape, add an operation or shape (placed near the camera
+target), remove one, or switch a non-first shape between union and subtract (`intersect` is not generated: with a
+distant shape it silently erases all geometry). It works with guided `--rounds 2`. The `execution`, `visual` and
+`mixed` spaces are unchanged.
+
+**`--proposer crossover --base-seed A --partner-seed B`** (single round) takes each gene whole from one parent, so
+coupled settings stay coherent:
+
+| Gene | Fields |
+| --- | --- |
+| landform | `seed` (noise), `terrain`, `camera`, `water.level` |
+| sky | `sun`, `atmosphere`, `clouds` |
+| ecosystem | `ecosystem` |
+| water | `water` (except level), `fields`, `objects`, `animation` |
+| world.relief / volcanic / cave / surface / flora / weather | the operations of those kinds (river with valley; lava and plume with their volcano) |
+| world.geometry | A, B or A followed by B (only if it fits, adds something and B has no `intersect`) |
+
+`resolution` and `execution` always come from A. A child that equals either parent is rejected (identical parents
+yield `proposal_failed`), then `--mutations N` world changes (0..8, default 1) are applied.
+
+**Provenance.** `changes` lists every inherited gene (`<- A` / `<- B`) and every mutation in order, with old and
+new values, or all values of an added/removed item. Crossover sidecars also carry `parent_a_seed_id` and
+`parent_b_seed_id`; `synthesis.json` adds `partner`, `goal.partner_seed_file`, `goal.mutations_per_child` and
+`authoring.partner_seed_id`/`changes`. The archive adds `partner.seed.json`, `base.png`, `partner.png`, and the
+contact sheet starts with the two parents.
+
+**Demo** (reproducible; seed ids and PNG bytes repeat on the same device/driver, timings and the `wall_ms` Pareto
+flag do not):
+
+```powershell
+build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
+```
+
 ## Evaluation policy
 
 - Constraints are explicit and verifiable: mean wall time (always measured) and mean GPU pass time (only when
@@ -186,15 +228,16 @@ and deterministic re-run in `synthesis-engine-tests`).
 - No arbitrary code/C++/Slang generation or execution from LLM output; the model output is strictly a Seed JSON
   candidate that must pass strict validation.
 - No vision-model judge, no invented prompt-adherence score, no automatic acceptance into `seeds/`.
-- Phase 2a/2b cover deterministic execution and bounded single-knob visual mutations plus deterministic round-2
-  parent selection by feasibility/local Pareto; there is still no mutation/LLM hybrid round, no world-operation/
-  geometry parameter mutation or operator combinations, no energy constraint/vision judge and no Phase 3
+- Phases 2a-2c cover deterministic execution, visual and world mutations and two-parent crossover. There is no
+  mutation/LLM hybrid round, no multi-round crossover, no energy constraint/vision judge and no Phase 3
   operator/algorithm discovery. Base seed is never an implicit visual reference.
+- Validity is structural, not aesthetic: a valid child can put a feature off-camera, under water or underground,
+  so some changes are invisible.
 - No new graphics/physics features; 64K Intro and main-renderer cloud/atmosphere/TAA work stay separate.
 - Archive writes happen after validation; a global filesystem failure can still leave partial files.
 
 ## Next step
 
-Phase 2b first slice is in place (D40: visual/mixed spaces + guided mutation round 2). Next: Phase 2c — extend
-mutations to world operations/geometry parameters or operator combinations, keep deterministic evidence and
-`experiment` untouched, and measure observed Pareto improvements before Phase 3 operator generation.
+Phase 2c is in place (D41). Phase 3 (operator/algorithm discovery) has not been started. A useful prerequisite is
+a cheap deterministic "did this change anything visible" measure (image difference against the parent) so that
+selection can reject invisible children.

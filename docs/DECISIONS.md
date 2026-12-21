@@ -1187,6 +1187,28 @@ mutations and `experiment`. Limits: visual mutations are single-knob (no combina
 parameters yet — Phase 2c), no mutation+LLM hybrid rounds, no energy constraint/vision judge; guided parent
 selection uses only observed feasibility/objectives, not an external semantic judge.
 
+## D41 — World mutations and two-parent crossover (synthesis phase 2c)
+
+**Context.** D40 mutated one execution or visual knob. The product goal is many worlds from very small seeds
+("digital DNA"), which needs changes to what is in the world and recombination of two seeds.
+
+**Decision.** New `src/synthesis/breed.{hpp,cpp}`: a `world` mutation space (operation/geometry parameters and
+add/remove) and a `crossover` proposer. Crossover exchanges coupled gene groups, not individual fields, so that
+camera and terrain, water and its forcing, or a volcano and its lava are never split (details in
+`SYNTHESIS_ENGINE.md`). Children are accepted only after a strict loader round trip. A separate space keeps
+`execution`/`visual`/`mixed` outputs byte-identical. No seed format, shader or renderer change, no new dependency.
+
+**Rejected.** Field-by-field crossover (cameras inside mountains, broken CFL, orphaned lava); crossover in round 2
+(existing parent selection can depend on wall time, which is not deterministic); generating `intersect` combines
+(usually erases all geometry).
+
+**Verified (2026-12-21, Windows x64 MSVC, RTX 2060 SUPER).** 25/25 CTest; ids and image hashes of the versioned
+seeds (GPU at t=0 and t=3, CPU at t=3), of the procedural motifs, and of the D39/D40 mutation outputs identical
+before and after; 56 bred children pass `backend-check` at t=3 (MAE 0.029-0.035/255, PSNR >= 62.56 dB) and
+re-render standalone to the hash recorded in the run; the demo sheet is byte-identical across two runs.
+
+**Consequences.** Validity is structural only: some children contain changes that are not visible.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

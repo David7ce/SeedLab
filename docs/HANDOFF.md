@@ -14,6 +14,13 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Engine Fase 2c (2026-12-21, D41)**: `src/synthesis/breed.{hpp,cpp}` añade `--mutation-space world`
+  (cambios en `world.operations`/geometría) y `--proposer crossover --base-seed A --partner-seed B` con
+  `--mutations N`; hijos validados con carga estricta, provenance con padres y `changes` exactos, hoja de contactos
+  con los dos padres. Seeds nuevas `seeds/dna_isle.seed.json` y `seeds/dna_peaks.seed.json`; comando demo en
+  `docs/SYNTHESIS_ENGINE.md`. 25/25 CTest Windows, hashes previos idénticos, 56 hijos con paridad CPU/GPU. CI Linux
+  pendiente. Límites: validez estructural (algún cambio puede no verse), crossover de una sola ronda, Fase 3 sin
+  empezar. Si `build/` falla por caché de la ruta antigua `reality-engine`, usar `pwsh build.ps1 -Clean`.
 - **Synthesis Loop v0.5 / Fase 2b (2026-12-20, D40)**: `explore` añade `MutationSpace` (`execution|visual|mixed`)
   y `generateMutationCandidates`; legacy `generateCandidates` sigue intacto para `experiment`/D39 `execution`.
   `visual` muta un solo knob acotado (terreno: amplitud/base_frequency/ridge_mix/warp; sol: elevación/azimut/
