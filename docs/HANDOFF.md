@@ -14,6 +14,9 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **CFL de agua poco profunda (2026-12-22, D44)**: auditado y descartado el recorte automático de `dt`: ningún
+  espacio de mutación ni el cruce cambian profundidad, gravedad, dominio o grid, y la autoría con IA ya se repara
+  con el error de CFL de `validateSeed`. Sin cambios de código; reabrir solo si se añade una mutación de esos campos.
 - **Synthesis Engine Fase 3, primer paso IA (2026-12-22, D43)**: `--proposer ai` requiere `--provider`
   aprobado (DeepSeek V4.1 Flash 1214 o Claude Sonnet 5.5) y reutiliza `authorSeed` + `HttpTransport`, reparación
   v13 estricta, sidecar de provenance (`authoring: llm`, `proposer: ai`) y salida `synthesis.json`/Pareto. El

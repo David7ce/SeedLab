@@ -1271,6 +1271,26 @@ Live provider output quality is still untested without API keys; no new operator
 kernel variants, vision judge or semantic score yet. The isolated compilation/parity path for generated
 algorithm/kernel variants remains the next phase-3 step.
 
+## D44 — Clamping shallow-water `dt` to the CFL limit in bred candidates: not needed (2026-12-22)
+
+**Question.** Validation rejects shallow-water seeds with `sqrt(g·depth)·dt/dx > 0.7` (`validateSeed`). Would a
+helper that lowers `dt` whenever a mutation changes depth, gravity, domain or grid avoid wasted candidates?
+(Origin: reading the sound/light `c² = K/ρ` diagrams; the shallow wave speed `c = sqrt(g·h)` already is that form.)
+
+**Audit.** No mutation space in `breed.cpp` (`execution`, `visual`, `mixed`, `world`) or `explore.cpp` touches
+`water.shallow.depth/domain_size/grid/dt` or `fields.gravity`; `explore.cpp` only scales
+`initial_amplitude`. Crossover moves `water`, `fields`, `objects` and `animation` together from one parent, so the
+CFL inputs stay consistent. Procedural motifs in `generate.cpp` use fixed, valid values. The only way to get a
+CFL-invalid candidate is the LLM authoring path, which already reports the error and repairs it through
+`authorSeed` (the system prompt states "CFL must be <= 0.7").
+
+**Decision.** No helper and no code change: it would be dead code in every deterministic path. The strict
+validation stays the single source of truth. Revisit if a mutation space is added that edits shallow-water
+depth, gravity, domain or grid; then lower `dt` there, never raise it, and keep valid seeds byte-identical.
+
+**Rejected.** Auto-repairing `dt` inside `loadSeedString` for authoring (it would loosen the strict v13
+validation of D28 to save a repair call); a new seed field for a target CFL (format change for no measured gain).
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).
