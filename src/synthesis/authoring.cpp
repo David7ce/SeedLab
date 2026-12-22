@@ -189,7 +189,7 @@ struct ScopedDirectory {
 
 const std::vector<AuthoringProviderInfo>& authoringProviders() {
     static const std::vector<AuthoringProviderInfo> list{
-        {"deepseek", "DeepSeek V4.1 Flash 1214", "deepseek-v4.1-flash-1214",
+        {"deepseek", "DeepSeek V4.1 Flash 1214", "deepseek-flash",
          "https://api.deepseek.com/chat/completions", "DEEPSEEK_API_KEY", "Authorization", "Bearer "},
         {"claude", "Claude Sonnet 5.6", "claude-sonnet-5-6", "https://api.anthropic.com/v1/messages",
          "ANTHROPIC_API_KEY", "x-api-key", ""},

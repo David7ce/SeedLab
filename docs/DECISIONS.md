@@ -739,7 +739,7 @@ repair) without adding any dependency or LLM path to execution.
 
 **Decision.** Add `src/synthesis/authoring.{hpp,cpp}` (in `seedlab_core`, namespace `synthesis`, never called by
 render/benchmark/video/preview) with exactly two approved providers: `deepseek` = **DeepSeek V4.1 Flash 1214**
-(API model `deepseek-v4.1-flash-1214`, `DEEPSEEK_API_KEY`, OpenAI-style `/chat/completions` request) and `claude` =
+(API model `deepseek-flash`, `DEEPSEEK_API_KEY`, OpenAI-style `/chat/completions` request) and `claude` =
 **Claude Sonnet 5.5** (API model `claude-sonnet-5.5`, `ANTHROPIC_API_KEY`, Anthropic `/v1/messages` request with
 `anthropic-version: 2023-06-01`). Any other provider is rejected. The system prompt includes a valid v12 schema
 example generated procedurally and requires one strict JSON seed; the user prompt carries the intent, seed number

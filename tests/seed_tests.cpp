@@ -936,7 +936,7 @@ int main() {
         if (deepseekBody.value) {
             const core::Json* model = deepseekBody.value->find("model");
             const core::Json* messages = deepseekBody.value->find("messages");
-            CHECK(model && model->isString() && model->asString() == "deepseek-v4.1-flash-1214");
+            CHECK(model && model->isString() && model->asString() == "deepseek-flash");
             CHECK(messages && messages->isArray() && messages->asArray().size() == 2);
             if (messages && messages->isArray() && messages->asArray().size() == 2) {
                 const core::Json* content = messages->asArray()[1].find("content");
@@ -1024,7 +1024,7 @@ int main() {
         CHECK(result.provenance.repaired);
         CHECK(result.provenance.provider == "deepseek");
         CHECK(result.provenance.model == "DeepSeek V4.1 Flash 1214");
-        CHECK(result.provenance.apiModel == "deepseek-v4.1-flash-1214");
+        CHECK(result.provenance.apiModel == "deepseek-flash");
         CHECK(result.provenance.prompt == authoringRequest.prompt);
         CHECK(seed::seedId(result.seed) == seed::seedId(authoredBase));
         CHECK(seen.size() == 2);
