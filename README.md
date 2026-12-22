@@ -463,7 +463,7 @@ experiments/run/                generated example experiment (ignored by git)
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 - Optional offline LLM authoring (D31) requires an external `curl` and a provider API key, accepts only DeepSeek
-  V4.1 Flash 1214 and Claude Sonnet 5.5, and has been verified with injected/fake transports only (no live
+  V4.1 Flash 1214 and Claude Sonnet 5.6, and has been verified with injected/fake transports only (no live
   provider call in CI). Authored drafts are validated/repaired into ordinary strict v13 seeds; their
   `*.provenance.json` sidecar is not part of the seed id or execution.
 - v13 cached terrain (`execution.terrain_cache: true`) samples a fixed 1024×1024 grid (~1 world-unit cells),

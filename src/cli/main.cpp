@@ -84,7 +84,7 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
   --list-providers      list approved optional LLM authoring providers and exit
   --motif NAME          motif to generate (default volcanic-coast)
   --prompt TEXT         author a seed from TEXT with an optional LLM adapter (offline authoring only)
-  --provider NAME       deepseek (DeepSeek V4.1 Flash 1214) or claude (Claude Sonnet 5.5)
+  --provider NAME       deepseek (DeepSeek V4.1 Flash 1214) or claude (Claude Sonnet 5.6)
   --seed N              base seed number (default 1)
   --variants K          number of similar-but-different variants (default 1)
   --attempts N          max LLM authoring/repair attempts, 1..16 (default 3)

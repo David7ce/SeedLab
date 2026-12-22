@@ -1291,6 +1291,19 @@ depth, gravity, domain or grid; then lower `dt` there, never raise it, and keep 
 **Rejected.** Auto-repairing `dt` inside `loadSeedString` for authoring (it would loosen the strict v13
 validation of D28 to save a repair call); a new seed field for a target CFL (format change for no measured gain).
 
+## D45 — Claude authoring route moved to Claude Sonnet 5.6 (2026-12-22)
+
+**Context.** D28 approved Claude Sonnet 5.5, but the adapter sent the model ID `claude-sonnet-5.5` (the API ID uses
+dashes) and a `temperature`, which the model rejects with a 400. Only fake transports had exercised it.
+
+**Decision.** The approved Claude model is now **Claude Sonnet 5.6** (`claude-sonnet-5-6`), replacing 5.5 wherever
+D28/D43 name it. The request sends no sampling parameters, sets `output_config.effort = "medium"` and raises
+`max_tokens` to 16000 because thinking counts against it. DeepSeek requests are unchanged.
+
+**Rejected.** Server-side `fallbacks`: it could answer with a model outside the approved list and blur provenance.
+
+**Consequences.** Still untested against the live API.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

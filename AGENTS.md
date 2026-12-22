@@ -1,6 +1,6 @@
 # AGENTS.md — SeedLab persistent instructions
 
-Read `README.md`, `docs/HANDOFF.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
+Read `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md` and `docs/RESEARCH.md` (prior-art/licensing notes; verify licenses
 before porting external code) before changing code.
 
@@ -16,7 +16,7 @@ seed/executable size, fidelity, determinism, portability) and exposing trade-off
 **Not goals now:** game engine, 3D editor, dashboard, universal language/simulation, content generator, mandatory
 LLM at runtime, microservices/background daemons. The CLI is the primary interface.
 Authoring-layer policy (D28): generated worlds separate prompt/intent (offline, may use an LLM) from execution
-(deterministic, never calls an LLM). Approved authoring LLMs for now: DeepSeek V4.1 Flash 1214 and Claude Sonnet 5.5
+(deterministic, never calls an LLM). Approved authoring LLMs for now: DeepSeek V4.1 Flash 1214 and Claude Sonnet 5.6
 only; concrete seeds are saved with optional provenance. The optional adapters live in
 `src/synthesis/authoring.{hpp,cpp}` (`generate --prompt`, external `curl` + env key, strict v13 validation/repair and
 `*.provenance.json` sidecar); never call them from the runtime/shader path.
@@ -346,7 +346,7 @@ state to `floor(time/dt)` on every call (reference; slower).
   them rather than depending on them. Process VRAM readings vary between runs with system/GPU activity.
 
 - Optional LLM authoring (D31) needs external `curl` + a provider API key and is limited to DeepSeek V4.1 Flash
-  1214 / Claude Sonnet 5.5; verified with injected/fake transports only (no live provider call yet). Authored drafts
+  1214 / Claude Sonnet 5.6; verified with injected/fake transports only (no live provider call yet). Authored drafts
   are strict v13 seeds with a `*.provenance.json` sidecar; runtime has zero LLM dependency.
 - v13 cached terrain fast path (D34) trades ~1 world-unit 1024x1024 grid fidelity (MAE 1.0-2.1/255 vs analytic at
   1280x720 t=3) for ~72% wall / ~76% energy reduction; cache is static per seed (erosion delta added separately),

@@ -915,7 +915,7 @@ int main() {
         CHECK(providers[0].id == "deepseek");
         CHECK(providers[0].model == "DeepSeek V4.1 Flash 1214");
         CHECK(providers[1].id == "claude");
-        CHECK(providers[1].model == "Claude Sonnet 5.5");
+        CHECK(providers[1].model == "Claude Sonnet 5.6");
         bool unknownProvider = false;
         try {
             (void)synthesis::authoringProvider("openai");
@@ -959,7 +959,9 @@ int main() {
             const core::Json* model = claudeBody.value->find("model");
             const core::Json* system = claudeBody.value->find("system");
             const core::Json* messages = claudeBody.value->find("messages");
-            CHECK(model && model->isString() && model->asString() == "claude-sonnet-5.5");
+            CHECK(model && model->isString() && model->asString() == "claude-sonnet-5-6");
+            CHECK(claudeBody.value->find("temperature") == nullptr);
+            CHECK(claudeBody.value->find("output_config") != nullptr);
             CHECK(system && system->isString() && system->asString() == "system prompt");
             CHECK(messages && messages->isArray() && messages->asArray().size() == 1);
         }

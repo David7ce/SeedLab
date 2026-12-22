@@ -407,7 +407,7 @@ as unmeasured.
   `seeds/canyon.seed.json` (curated v12 strict seeds) plus `seeds/archipelago_cached.seed.json` and
   `seeds/glacier_cached.seed.json` (v13 cache-true fast path).
 - `synthesis::authorSeed(request, transport)` (CLI `generate --prompt`) is the optional LLM authoring layer:
-  allowlisted providers DeepSeek V4.1 Flash 1214 (`deepseek`) and Claude Sonnet 5.5 (`claude`), strict JSON seed
+  allowlisted providers DeepSeek V4.1 Flash 1214 (`deepseek`) and Claude Sonnet 5.6 (`claude`), strict JSON seed
   extraction from model text, deterministic wrapper cleanup, `seed::loadSeedString` validation and an explicit
   repair loop (assistant reply + validation errors re-sent, default 3 attempts, 1..16). The transport is injected
   for tests; the CLI transport runs an optional external `curl` with the API key read from the environment and

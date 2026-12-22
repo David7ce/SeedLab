@@ -24,6 +24,8 @@ using core::Json;
 
 constexpr double AUTHORING_TEMPERATURE = 0.85;
 constexpr int AUTHORING_MAX_TOKENS = 8192;
+// Claude counts its thinking against max_tokens, so it needs more room.
+constexpr int CLAUDE_MAX_TOKENS = 16000;
 
 std::string joinErrors(const std::vector<std::string>& errors) {
     std::string out;
@@ -189,7 +191,7 @@ const std::vector<AuthoringProviderInfo>& authoringProviders() {
     static const std::vector<AuthoringProviderInfo> list{
         {"deepseek", "DeepSeek V4.1 Flash 1214", "deepseek-v4.1-flash-1214",
          "https://api.deepseek.com/chat/completions", "DEEPSEEK_API_KEY", "Authorization", "Bearer "},
-        {"claude", "Claude Sonnet 5.5", "claude-sonnet-5.5", "https://api.anthropic.com/v1/messages",
+        {"claude", "Claude Sonnet 5.6", "claude-sonnet-5-6", "https://api.anthropic.com/v1/messages",
          "ANTHROPIC_API_KEY", "x-api-key", ""},
     };
     return list;
@@ -220,9 +222,12 @@ HttpRequest buildAuthoringRequest(std::string_view providerId, const std::vector
     Json payload = Json::object();
     auto& body = payload.asObject();
     body["model"] = Json(std::string(info.apiModel));
-    body["max_tokens"] = Json(static_cast<double>(AUTHORING_MAX_TOKENS));
-    body["temperature"] = Json(AUTHORING_TEMPERATURE);
     if (info.id == "claude") {
+        // Sonnet rejects sampling parameters (400), so no temperature here.
+        body["max_tokens"] = Json(static_cast<double>(CLAUDE_MAX_TOKENS));
+        Json outputConfig = Json::object();
+        outputConfig.asObject()["effort"] = Json(std::string("medium"));
+        body["output_config"] = std::move(outputConfig);
         std::string systemText;
         Json chat = Json::array();
         for (const ChatMessage& message : messages) {
@@ -241,6 +246,8 @@ HttpRequest buildAuthoringRequest(std::string_view providerId, const std::vector
         body["messages"] = std::move(chat);
         request.headers.emplace_back("anthropic-version", "2023-06-01");
     } else {
+        body["max_tokens"] = Json(static_cast<double>(AUTHORING_MAX_TOKENS));
+        body["temperature"] = Json(AUTHORING_TEMPERATURE);
         body["stream"] = Json(false);
         Json chat = Json::array();
         for (const ChatMessage& message : messages) {

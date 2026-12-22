@@ -32,7 +32,7 @@ seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
 
 - `--prompt TEXT` (required): textual goal, recorded as data (never executed as code).
 - `--provider NAME`: optional approved provider (`deepseek` = DeepSeek V4.1 Flash 1214, `claude` =
-  Claude Sonnet 5.5). Omit it for deterministic procedural candidates; `--provider` uses the existing offline
+  Claude Sonnet 5.6). Omit it for deterministic procedural candidates; `--provider` uses the existing offline
   `curl` transport and environment key names (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`).
 - `--motif NAME`: procedural motif for offline `--proposer procedural` candidates (default `volcanic-coast`; see
   `generate --list-motifs`).
