@@ -189,6 +189,8 @@ build\seedlab.exe synthesize --prompt "tune base coast" --proposer mutations --b
 build\seedlab.exe synthesize --prompt "guided mixed search" --proposer mutations --mutation-space mixed --base-seed experiments\ref.seed.json --seed 123 --variants 2 --rounds 2 --reference-seed experiments\ref.seed.json --objectives wall_ms,mae --output experiments\synthesis-guided
 # Breed two small worlds into six distinct-looking children, one contact sheet (D41/D42)
 build\seedlab.exe synthesize --prompt "two small worlds as digital DNA" --proposer crossover --base-seed seeds\dna_isle.seed.json --partner-seed seeds\dna_peaks.seed.json --variants 6 --mutations 2 --min-difference default --seed 7 --width 400 --height 225 --time 3 --sheet-columns 4 --output experiments\dna-demo
+# Optional offline AI proposer for structures/combinations of already registered operators (D43; approved provider + env key)
+build\seedlab.exe synthesize --prompt "river cave with forest and orbiting rings" --proposer ai --provider deepseek --variants 2 --min-difference default --output experiments\synthesis-ai
 
 # Video: deterministic frames piped to ffmpeg (seed duration/fps by default)
 build\seedlab.exe video seeds\coast.seed.json --output coast.mp4
@@ -484,8 +486,10 @@ experiments/run/                generated example experiment (ignored by git)
   (`max_steps`, `shadow_steps`, `octaves`, `samples`), adds `visual` bounded single-knob terrain/sun/atmosphere
   mutations (plus applicable clouds/water amplitude knobs) and `mixed`; `--rounds 2` guides deterministic parents
   by feasibility/local Pareto (fallbacks recorded). No world-operation/geometry mutation combinations yet; the
-  base is archived but is not an implicit reference. Live provider quality is untested without API keys; fake
-  transports cover LLM paths.
+  base is archived but is not an implicit reference. `--proposer ai --provider deepseek|claude` (D43) proposes
+  structures/combinations of already registered operators through the offline `authorSeed` adapter (strict v13
+  validation/repair, provenance, optional `--min-difference`); live provider quality is untested without API keys,
+  fake transports cover LLM paths, and generated algorithm/kernel variants remain pending.
 
 ## Licence
 

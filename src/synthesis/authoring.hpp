@@ -78,6 +78,9 @@ struct AuthoringRequest {
     std::uint32_t seedNumber = 1;
     std::uint32_t variant = 0;
     std::uint32_t maxAttempts = 3;
+    // Optional extra system-prompt constraints for a proposer (e.g. only already registered operators).
+    // Empty keeps the generic authoring prompt byte-identical.
+    std::string proposerInstructions;
 };
 
 struct AuthoringResult {

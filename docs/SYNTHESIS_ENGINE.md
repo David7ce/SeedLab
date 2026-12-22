@@ -36,11 +36,20 @@ seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
   `curl` transport and environment key names (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`).
 - `--motif NAME`: procedural motif for offline `--proposer procedural` candidates (default `volcanic-coast`; see
   `generate --list-motifs`).
-- `--proposer NAME`: offline proposer when no provider is given: `procedural` (default, `generateSeed`) or
-  `mutations` (deterministic bounded mutations over a strict v13 parent seed). `mutations` requires
-  `--base-seed PATH`, cannot be combined with `--provider`, and uses `--seed N` as the deterministic mutation
-  seed. The parent seed is archived as `base.seed.json`; it is **not** an implicit reference (pass it also as
-  `--reference-seed PATH` if MAE/SSIM/edge_mae against the parent are wanted).
+- `--proposer NAME`: `procedural` (default, `generateSeed`) or `mutations` (deterministic bounded mutations over
+  a strict v13 parent seed) when offline; `crossover` for two-parent breeding; or `ai` with `--provider
+  deepseek|claude` for registered-operator proposals. `mutations` requires `--base-seed PATH`, cannot be
+  combined with `--provider`, and uses `--seed N` as the deterministic mutation seed. The parent seed is
+  archived as `base.seed.json`; it is **not** an implicit reference (pass it also as `--reference-seed PATH` if
+  MAE/SSIM/edge_mae against the parent are wanted).
+- `--proposer ai --provider deepseek|claude` (D43): optional offline AI proposer for structures/combinations of
+  already registered operators. It requires one of the approved providers (D28) and cannot be combined with
+  `--base-seed`, `--partner-seed` or a non-default `--mutation-space`. The model receives the normal strict v13
+  authoring prompt plus a static catalog of registered `world.operations` kinds, `world.geometry` primitives and
+  combine/transform fields, registered water models and ecosystems; it is told to return only strict v13 seed
+  JSON using those names, never code/scripts/URLs or unknown fields. Responses still go through `authorSeed`'s
+  strict validation/repair and `synthesize`'s validation before rendering. `--proposer procedural --provider ...`
+  remains the generic LLM authoring path. Live provider calls are never required in build/tests/CI.
 - `--mutation-space NAME`: execution space for `--proposer mutations`: `execution` (default; legacy four
   execution knobs, unchanged D39 behavior via `generateCandidates`), `visual` (one bounded single-knob mutation
   of terrain/sun/atmosphere, plus clouds coverage/opacity when clouds are enabled and water spectral/shallow
@@ -84,12 +93,13 @@ provider calls only (no parallel provider requests), no arbitrary C++/Slang/scri
 3. For each round and each variant slot:
    - **Propose:** procedural `generateSeed(motif, seedNumber, variant)` (offline), deterministic mutations via
      `explore::generateMutationCandidates` (`--proposer mutations`; round 1 from the archived base, round 2 from
-     guided parents), or `authorSeed` through the supplied `HttpTransport` (explicit provider). Mutations vary
+     guided parents), or `authorSeed` through the supplied `HttpTransport` (explicit provider; `--proposer ai`
+     adds the registered-operator catalog as extra system-prompt constraints). Mutations vary
      execution knobs (`max_steps`, `shadow_steps`, `terrain.octaves`, `execution.samples`) and/or bounded visual
      knobs (terrain/sun/atmosphere, applicable clouds/water amplitude); the exact mutation string and immediate
      parent are stored in provenance and `synthesis.json`. Authoring/proposal failures (malformed replies after
-     all repair attempts, transport errors, fewer unique mutations or no guided mutation) are recorded per
-     candidate as `proposal_failed`; other candidates continue.
+     all repair attempts, transport errors, fewer unique mutations, no guided mutation or an AI proposal below
+     `--min-difference`) are recorded per candidate as `proposal_failed`; other candidates continue.
    - **Validate:** every seed is checked with `seed::validateSeed` (strict v13) before it enters the renderer;
      invalid seeds are recorded as `validation_failed` and not rendered.
    - **Render/measure:** `runtime::Session` renders the candidate with locked dimensions; raw wall/GPU stats,
@@ -111,18 +121,20 @@ provider calls only (no parallel provider requests), no arbitrary C++/Slang/scri
 | --- | --- |
 | `synthesis.json` | self-contained record: format `seedlab.synthesis` v1, goal (`spec_version`, prompt, provider, motif, seed, variants, rounds, max attempts, sheet columns, constraints, objectives), config (backend/device/api/driver/resolution/time/warmup/frames), `reference` or `null`, `rounds` (prompt, feedback flag, labels), `candidates` array, `summary` (counts, Pareto labels, sheet file/resolution) |
 | `candidate_XX.seed.json` | pretty strict v13 candidate seed (only for validated seeds) |
-| `candidate_XX.provenance.json` | authorship: `authoring` (`llm` or `procedural`), prompt actually used (including round feedback), provider/model/api_model, seed/variant, attempts/repaired, seed id, motif for procedural |
+| `candidate_XX.provenance.json` | authorship: `authoring` (`llm` or `procedural`), optional `proposer: "ai"` for D43 proposals, prompt actually used (including round feedback), provider/model/api_model, seed/variant, attempts/repaired, seed id, motif for procedural, `visible_difference` when probed |
 | `candidate_XX.png` | candidate render |
 | `base.seed.json` | parent strict v13 seed for `--proposer mutations` (not an implicit reference) |
 | `reference.seed.json`, `reference.png` | reference seed copy and render when `--reference-seed` is used |
 | `sheet.png` | labeled contact sheet of rendered candidates (tiles + HUD labels; `--sheet-columns`) |
 
 `synthesis.json` candidate records contain label/round/variant, `status` (`rendered`/`proposal_failed`/
-`validation_failed`), `error` (or `null`), authoring block (`kind` `procedural`/`llm`/`mutation`, plus `motif`,
-`mutation`, `parent_seed_id`, `parent_label`), seed/image/provenance file names and hashes, raw stats, reference
-metrics (or `null`), constraint checks, feasibility, objective values and `pareto`. Top-level `base` is `null` or
-`{seed_id, seed_file}`; goal records `proposer`, `mutation_space` (`execution`/`visual`/`mixed`) and `base_seed_file`;
-rounds record `parent_seeds` (`{label, seed_id}`; `base` in round 1, selected parent pool in guided round 2).
+`validation_failed`), `error` (or `null`), authoring block (`kind` `procedural`/`llm`/`mutation`, optional
+`proposer: "ai"`, plus `motif`, `mutation`, `parent_seed_id`, `parent_label`), seed/image/provenance file names
+and hashes, raw stats, reference metrics (or `null`), constraint checks, feasibility, objective values and
+`pareto`. Top-level `base` is `null` or `{seed_id, seed_file}`; goal records `proposer`, `mutation_space`
+(`execution`/`visual`/`mixed`), `min_difference` and `difference_probe` for `world`/`crossover`/`ai`, and
+`base_seed_file` when applicable; rounds record `parent_seeds` (`{label, seed_id}`; `base` in round 1, selected
+parent pool in guided round 2).
 Timings are hardware/load dependent; seed ids, PNGs and structural metrics are the deterministic parts.
 
 ## World mutations and crossover (phase 2c, D41)
@@ -180,6 +192,12 @@ the first accepted children of the ungated sequence; if the attempt budget runs 
 The probe is CPU only, so GPU and CPU runs accept the same children. A value within rounding of the threshold could
 differ between compilers.
 
+For `--proposer ai` (D43), `--min-difference` is also allowed (`default` picks 0.003 like `world`): an AI
+proposal is probed against earlier accepted children; the first child has no probes (`nearest: 2.0`,
+`nearest_label: "none"`). A too-similar proposal is recorded as `proposal_failed` and counted in
+`difference_probe.rejected_similar`; it is not redrawn, so provider calls stay bounded to one proposal per slot
+(plus repair attempts). Without `--min-difference`, `visible_difference` is recorded only.
+
 ### How the defaults were chosen (2026-12-21)
 
 Pairs were rendered both as probes and at 400x225 and judged by eye. This is one judge and a small sample, not a
@@ -222,7 +240,10 @@ mutation proposer (base validation/archive, deterministic mutation strings/seed 
 `authoring=mutation` + `mutation` + `base_seed_id`, reference Pareto vs parent, base not implicit reference),
 and D40 mutation spaces + guided round 2 (visual/mixed validity/determinism in `optimization-tests`; parent
 selection from feasible/local-Pareto round-1 candidates, parent labels/ids in provenance/JSON, infeasible fallback
-and deterministic re-run in `synthesis-engine-tests`).
+and deterministic re-run in `synthesis-engine-tests`), and the D43 AI proposer with a fake transport (provider
+requirement/validation, registered-operator catalog in the request body, `authorSeed` repair reuse, provenance
+`authoring: llm` + `proposer: ai`, `synthesis.json` goal/probe fields, sibling probe comparison and
+`--min-difference` rejection without extra calls).
 
 - `pwsh build.ps1`: **25/25 CTest on Windows** (24 functional/parity/unit tests + Windows-only
   `intro64k-size`; `synthesis-engine-tests` ~3.4 s). On Linux CI `intro64k-size` is omitted, so 24 tests run
@@ -261,9 +282,11 @@ and deterministic re-run in `synthesis-engine-tests`).
 - No arbitrary code/C++/Slang generation or execution from LLM output; the model output is strictly a Seed JSON
   candidate that must pass strict validation.
 - No vision-model judge, no invented prompt-adherence score, no automatic acceptance into `seeds/`.
-- Phases 2a-2c cover deterministic execution, visual and world mutations and two-parent crossover. There is no
-  mutation/LLM hybrid round, no multi-round crossover, no energy constraint/vision judge and no Phase 3
-  operator/algorithm discovery. Base seed is never an implicit visual reference.
+- Phases 2a-2c cover deterministic execution, visual and world mutations and two-parent crossover. D42 adds the
+  visible-difference check and D43 adds an optional AI proposer restricted to combinations of already registered
+  operators. There is no mutation/LLM hybrid round, no multi-round crossover, no energy constraint/vision judge,
+  no new operators generated by the model and no generated algorithm/Slang kernel variants yet. Base seed is
+  never an implicit visual reference.
 - Validity is structural, not aesthetic: a valid child can put a feature off-camera, under water or underground,
   so some changes are invisible.
 - No new graphics/physics features; 64K Intro and main-renderer cloud/atmosphere/TAA work stay separate.
@@ -271,7 +294,7 @@ and deterministic re-run in `synthesis-engine-tests`).
 
 ## Next step
 
-Phase 3 (`IMPLEMENTATION_PLAN.md` §4) has only its visible-difference check (D42). Not started: proposals of new
-operator structures and combinations by the optional AI proposer, and generated algorithm or Slang kernel variants
-with isolated compilation, validation, execution limits, baseline comparison and CPU/GPU parity (or a declared,
-alternative verification). Model-generated code is never executed in the main process.
+Phase 3 (`IMPLEMENTATION_PLAN.md` §4) now has the visible-difference check (D42) and the offline AI proposer for
+combinations of already registered operators (D43, `--proposer ai`). Still pending: generated algorithm or Slang
+kernel variants with isolated compilation, validation, execution limits, baseline comparison and CPU/GPU parity
+(or a declared alternative verification). Model-generated code is never executed in the main process.

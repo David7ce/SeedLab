@@ -42,7 +42,7 @@ struct GoalSpec {
     std::uint32_t version = GOAL_SPEC_VERSION;
     std::string prompt;
     std::string provider;               // empty = no LLM; deterministic procedural/mutation candidates
-    std::string proposer = "procedural"; // procedural | mutations | crossover (offline deterministic)
+    std::string proposer = "procedural"; // procedural | mutations | crossover | ai (operator-aware LLM)
     std::string motif = "volcanic-coast"; // procedural motif when proposer is procedural and provider is empty
     std::string mutationSpace = "execution"; // execution | visual | mixed | world for proposer mutations
     std::filesystem::path baseSeedPath; // parent v13 seed for mutations/crossover (archived, not auto-reference)
@@ -90,6 +90,7 @@ struct CandidateRecord {
 
     // Authoring/provenance (LLM provider or deterministic procedural generator).
     std::string authoring;     // llm | procedural | mutation | crossover
+    std::string proposal;      // empty, or "ai" for the registered-operator AI proposer
     std::string provider;
     std::string model;
     std::string apiModel;

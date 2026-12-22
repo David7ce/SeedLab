@@ -237,7 +237,7 @@ a short clip (e.g. `--seconds 1 --fps 10 --width 320 --height 180 --samples 1`).
 | --- | --- |
 | `src/core/` | math types, SHA-256 + PCG hash, PCG32 `Rng`, JSON DOM/parser/dump, `Image` |
 | `src/seed/` | `Seed` structs, loader, validator, canonical/pretty JSON, seed id |
-| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters, `explore::generateMutationCandidates` (execution/visual/mixed spaces; legacy `generateCandidates` untouched), `breed` world mutations + two-seed crossover (phase 2c; every child passes a strict load round trip and records its changes), `difference` CPU-probe visible-difference gate (phase 3 first step), `synthesize` bounded synthesis loop (`GoalSpec`/`runSynthesis`/`synthesis.json`, procedural/mutation/crossover/LLM proposers, guided mutation round 2; compiled in `seedlab_gpu` because it uses `runtime::Session`) |
+| `src/synthesis/` | procedural landscape operations + `shadePixel` (CPU reference), height cache + shallow-water/erosion solver, `generate` motif/authoring adapters, `explore::generateMutationCandidates` (execution/visual/mixed spaces; legacy `generateCandidates` untouched), `breed` world mutations + two-seed crossover (phase 2c; every child passes a strict load round trip and records its changes), `difference` CPU-probe visible-difference gate (phase 3 first step), `synthesize` bounded synthesis loop (`GoalSpec`/`runSynthesis`/`synthesis.json`, procedural/mutation/crossover/LLM proposers including `ai` registered-operator proposals, guided mutation round 2; compiled in `seedlab_gpu` because it uses `runtime::Session`) |
 | `src/runtime/` | `renderCpu`, `Session` (reusable backend), `RenderOptions`/`RenderReport`, resolution rules |
 | `src/graphics/` | `vk` device/swapchain/pipeline helpers, `GpuRenderer`, `png.hpp` |
 | `src/optimization/` | image metrics/hash (MAE/RMSE/PSNR + SSIM/edge_mae), `runBenchmark`, `runExperiment`, JSON records |
@@ -359,7 +359,9 @@ state to `floor(time/dt)` on every call (reference; slower).
   feasibility/local Pareto parents; base archived as `base.seed.json`, not implicit reference) or optional LLM.
   No universal score, no energy constraint and no vision judge. `max_gpu_ms`/`gpu_ms` require valid Vulkan
   timestamps or report unavailable/unverified. Legacy `experiment` still uses the original `generateCandidates`
-  execution space unchanged.
+  execution space unchanged. `--proposer ai --provider deepseek|claude` (D43) requests structures/combinations of
+  already registered operators only via offline `authorSeed` + injected transport (strict v13, provenance
+  `proposer: ai`, optional `--min-difference` rejecting similar proposals); no new operator/code generation yet.
   Runtime/render paths and `experiment` semantics are unchanged; see `docs/SYNTHESIS_ENGINE.md`.
 - 64K Intro (D36/D37) is Windows x64 MSVC-only; current `seedlab64k.exe` is 36,352 / 65,536 bytes (29,184 free),
   fixed 960x540 single scene with reflective water/foam, layered clouds, lava, volumetric ash plume, neon rings

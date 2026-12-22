@@ -1224,6 +1224,53 @@ GPU probes (accept/reject would depend on the device), on by default (would chan
 **Consequences.** Not semantic: related children can pass and small striking changes can be rejected. Each draft
 costs one CPU render.
 
+## D43 — Registered-operator AI proposer (phase 3, first step)
+
+**Context.** D42 added the visible-difference gate. The next phase-3 step in the plan is an optional AI proposer
+that proposes structures and combinations of operators that are already registered, without letting the model
+invent code or new operators. The existing `authorSeed` path (D28/D31) accepts a free-form seed prompt; it needs
+an explicit operator-aware proposal mode while keeping the generic `generate --prompt` and legacy provider paths
+unchanged.
+
+**Decision.** Add `GoalSpec.proposer = "ai"` (CLI `--proposer ai`), reusing the offline authoring adapter:
+- `ai` requires an approved provider (`deepseek` = DeepSeek V4.1 Flash 1214 or `claude` = Claude Sonnet 5.5)
+  and the injected `HttpTransport` (CLI keeps `curlTransport` + environment keys). It cannot be combined with
+  `--base-seed`/`--partner-seed` or `--mutation-space`; rounds 1–2 use the existing structured feedback path.
+  `--proposer procedural --provider ...` remains the legacy generic LLM path.
+- `AuthoringRequest` gains an optional `proposerInstructions` string appended to the system prompt; empty keeps
+  existing authoring requests byte-identical. For `ai`, `synthesize` supplies a static catalog of registered
+  v13 operators: all registered `world.operations` kinds with their JSON fields/ranges, all registered
+  `world.geometry` primitives with combine modes/optional v12 transforms/limits, and the registered water
+  models/ecosystems. It instructs the model to use only those registered names and to return strict v13 JSON,
+  never code, scripts, URLs or unknown fields.
+- Proposals still go through `authorSeed`'s strict `loadSeedString`/v13 validation and repair attempts, then
+  `synthesize`'s `validateSeed` gate before rendering. Provenance sidecars record `authoring: "llm"` plus
+  `proposer: "ai"`, provider/model/api_model, prompt, seed/variant, attempts/repaired and seed id;
+  `synthesis.json` records `goal.proposer: "ai"`, candidate `authoring.proposer: "ai"` and the visible-difference
+  probe. The existing archive, constraints, objectives/Pareto and contact-sheet output are unchanged, and no
+  runtime/shader path can call the proposer.
+- `--min-difference` is allowed for `ai` (CLI `default` uses 0.003 as for `world`). Probes compare an accepted
+  AI child against earlier accepted children (same CPU 96x54 probe/24 delta); the first child has no parent
+  probes (`nearest: 2.0`, `nearest_label: "none"`). Without the option the fraction is recorded only. With the
+  option, a too-similar proposal is recorded as `proposal_failed` and increments `difference_probe.rejected_similar`;
+  it is not redrawn so provider calls stay bounded at one proposal per slot (plus bounded repair attempts).
+
+**Rejected.** Letting the model emit C++/Slang or free-form operator definitions (phase 3b needs isolated
+compilation/verification and must never execute model code in the main process); adding base-seed context or
+mutation semantics to `ai` now; multiple provider redraws per slot (cost/latency and hidden network calls);
+changing seed v13, shaders, renderer or required build/CI dependencies.
+
+**Verified (2026-12-22, Windows x64 MSVC 19.52, CPU low-res fake transport).** `pwsh build.ps1`: **25/25 CTest
+Windows** (`synthesis-engine-tests` extended with AI validation, operator-catalog request body, repair via
+`authorSeed`, provenance/synthesis JSON fields, sibling probe comparison and `--min-difference` rejection; no
+network/API key/live provider call). All CPU/GPU parity tests and legacy hashes passed unchanged.
+
+**Consequences.** Phase 3 now has an audited offline AI proposer restricted to combinations of already
+registered operators, with the existing bounded synthesis archive and optional visible-difference filtering.
+Live provider output quality is still untested without API keys; no new operators, generated algorithm/Slang
+kernel variants, vision judge or semantic score yet. The isolated compilation/parity path for generated
+algorithm/kernel variants remains the next phase-3 step.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

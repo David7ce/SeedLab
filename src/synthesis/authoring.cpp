@@ -35,10 +35,10 @@ std::string joinErrors(const std::vector<std::string>& errors) {
     return out.empty() ? "unknown validation error" : out;
 }
 
-std::string systemPrompt() {
+std::string systemPrompt(std::string_view proposerInstructions) {
     const seed::Seed example = generateSeed("volcanic-coast", 1, 0);
     const std::string versionText = std::to_string(seed::VERSION);
-    return "You are an offline authoring assistant for SeedLab seeds (D28: authoring is separate from "
+    std::string prompt = "You are an offline authoring assistant for SeedLab seeds (D28: authoring is separate from "
            "deterministic execution). Create one concrete procedural-world seed that matches the user's "
            "request.\n"
            "Rules:\n"
@@ -57,6 +57,11 @@ std::string systemPrompt() {
            "- Keep the seed self-contained and deterministic; never add code, scripts, URLs or LLM calls.\n"
            "Schema shape example (do not copy its values unless they fit the request):\n" +
            seed::prettyJson(example);
+    if (!proposerInstructions.empty()) {
+        prompt += "\n\nAdditional proposer constraints:\n";
+        prompt += proposerInstructions;
+    }
+    return prompt;
 }
 
 std::string firstUserPrompt(const AuthoringRequest& request) {
@@ -445,7 +450,7 @@ AuthoringResult authorSeed(const AuthoringRequest& request, const HttpTransport&
     const AuthoringProviderInfo& provider = authoringProvider(request.provider);
 
     std::vector<ChatMessage> conversation;
-    conversation.push_back({"system", systemPrompt()});
+    conversation.push_back({"system", systemPrompt(request.proposerInstructions)});
     conversation.push_back({"user", firstUserPrompt(request)});
 
     std::vector<std::string> errors;

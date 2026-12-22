@@ -14,11 +14,24 @@ Lee, en este orden: `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECI
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md`, `docs/ROADMAP.md` y `docs/RESEARCH.md` (referencias open-source y
 licencias; revisar antes de adoptar algoritmos externos).
 
+- **Synthesis Engine Fase 3, primer paso IA (2026-12-22, D43)**: `--proposer ai` requiere `--provider`
+  aprobado (DeepSeek V4.1 Flash 1214 o Claude Sonnet 5.5) y reutiliza `authorSeed` + `HttpTransport`, reparación
+  v13 estricta, sidecar de provenance (`authoring: llm`, `proposer: ai`) y salida `synthesis.json`/Pareto. El
+  prompt de sistema añade un catálogo estático de operadores YA REGISTRADOS (`world.operations`: 11 kinds;
+  `world.geometry`: 13 primitivas, combine union/subtract/intersect y transformaciones v12; modelos de agua y
+  ecosistemas) y prohíbe nombres/campos desconocidos, código o scripts. `--min-difference` aplica también a `ai`
+  contra hijos aceptados anteriores (sin redibujar: propuesta demasiado parecida = `proposal_failed`, llamadas al
+  provider acotadas). `--proposer procedural --provider ...` sigue siendo la ruta LLM genérica; no hay cambios de
+  seed v13, shaders, runtime ni llamadas IA en render/benchmark/preview. Tests `synthesis-engine-tests` con
+  transporte falso (sin red/claves); 25/25 CTest Windows, 21 tests GPU ejecutados y en verde. Pendiente de Fase 3:
+  variantes de algoritmos/kernels generados con compilación y validación aisladas (no ejecutar código libre en el
+  proceso principal).
 - **Synthesis Engine Fase 3, primer paso (2026-12-21, D42)**: `src/synthesis/difference.{hpp,cpp}` mide la
   diferencia visible (fracción de píxeles que cambian >24/255 en render CPU 96×54) contra padres e hijos previos;
   `--min-difference F|default` redibuja los parecidos (crossover 0.05, world 0.003, umbrales juzgados a ojo; ver
-  `docs/SYNTHESIS_ENGINE.md`). Sin la opción los hijos son los de 2c. Queda de Fase 3: propuestas de estructuras de
-  operadores y variantes de algoritmos/kernels con compilación y validación aisladas (no empezado).
+  `docs/SYNTHESIS_ENGINE.md`). Sin la opción los hijos son los de 2c. `--proposer ai` (D43) añade propuestas de
+  combinaciones de operadores ya registrados vía provider aprobado y transporte falso en tests. Queda de Fase 3:
+  variantes de algoritmos/kernels con compilación y validación aisladas (no empezado).
 - **Synthesis Engine Fase 2c (2026-12-21, D41)**: `src/synthesis/breed.{hpp,cpp}` añade `--mutation-space world`
   (cambios en `world.operations`/geometría) y `--proposer crossover --base-seed A --partner-seed B` con
   `--mutations N`; hijos validados con carga estricta, provenance con padres y `changes` exactos, hoja de contactos
@@ -239,6 +252,8 @@ licencias; revisar antes de adoptar algoritmos externos).
   espectral), `shallow.seed.json` (v5 shallow-water), `currents.seed.json` (v6 campos efectivos + objetos),
   `optics.seed.json` (v7 óptica del agua), `world.seed.json` (v8 operaciones de mundo), `geometry.seed.json`
   (v9 geometría SDF/CSG), `volcano.seed.json` (v10 slice 3: cueva/bosque/lava/erupción).
+  Synthesis Fase 3: `--proposer ai` (D43) propone combinaciones de operadores registrados con provider aprobado
+  offline; sin API key real en tests/CI; pendientes algoritmo/kernel generado con compilación aislada.
 
 ## Reglas que NO debes romper
 

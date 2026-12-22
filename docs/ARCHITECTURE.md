@@ -434,7 +434,10 @@ as unmeasured.
   bounded terrain/sun/atmosphere knob, plus clouds/water amplitude when applicable) or `mixed`; `--rounds 2` picks
   parents deterministically from previous-round feasible/local-Pareto candidates (recorded `parent_seeds`) and
   creates derived mutations. Phase 2c (D41, `src/synthesis/breed.{hpp,cpp}`) adds the `world` space and
-  `proposer=crossover` (two v13 parents, single round, parents archived and shown on the sheet). D42 `difference.{hpp,cpp}` gates their children with a CPU probe. Or the existing `authorSeed` adapter through an injected `HttpTransport` (CLI uses
+  `proposer=crossover` (two v13 parents, single round, parents archived and shown on the sheet). D42 `difference.{hpp,cpp}` gates their children with a CPU probe. D43 adds
+  `proposer=ai` (approved `--provider`, offline `authorSeed` + injected `HttpTransport`, extra system-prompt
+  catalog of registered operators only; provenance `proposer: ai`; `--min-difference` compares earlier accepted
+  children and rejects too-similar proposals without extra calls). Or the existing `authorSeed` adapter through an injected `HttpTransport` (CLI uses
   `curlTransport`; tests use fake transports). The base seed is not an automatic reference. No LLM call happens in
   render/benchmark/experiment/video/preview/runtime. Every candidate passes strict v13 `validateSeed` before entering
   the renderer; resolution is locked across the run so image metrics compare equal-sized images.
@@ -473,7 +476,7 @@ as unmeasured.
 | `backend-cpu-gpu-glacier-cached` | `tests/backend_check.cpp` | same check on glacier_cached v13 at t = 3 s (cached terrain + geometry icebergs; MAE 0.0306/255, PSNR 63.27 dB) |
 | `aa-quality-check` | `tests/aa_check.cpp` | CPU 96×54 renders at 1/2/4/8 samples vs a 16-sample reference: checks determinism, monotonic MAE/SSIM/edge_mae, prints RMSE/PSNR/SSIM/edge_mae |
 | `hud-tests` | `tests/hud_test.cpp` | built-in HUD bitmap font layout, non-empty text pixels, RGBA/BGRA channel order, clipping; contact-sheet grid layout, gaps, tile copy, label bars, column clamping, empty input and label truncation |
-| `synthesis-engine-tests` | `tests/synthesis_engine_tests.cpp` | Synthesis Loop v0 validation/limits/provider/objective/proposer/mutation-space checks; offline procedural archive + deterministic re-run; reference fidelity and deterministic Pareto dominance; wall constraint fail; GPU constraint unavailable -> unverified; fake DeepSeek transport two-round feedback/repair/proposal failure; D39 execution mutation proposer (base archive/validation, deterministic mutation strings/seed ids/images, base not implicit reference); D40 guided visual round 2 (parent selection from feasible/local-Pareto frontier, recorded parents/provenance, deterministic re-run, infeasible fallback); D41 crossover archive/provenance/re-run, world-space round 2 and option validation on CPU low-res session (no Vulkan device/network) |
+| `synthesis-engine-tests` | `tests/synthesis_engine_tests.cpp` | Synthesis Loop v0 validation/limits/provider/objective/proposer/mutation-space checks; offline procedural archive + deterministic re-run; reference fidelity and deterministic Pareto dominance; wall constraint fail; GPU constraint unavailable -> unverified; fake DeepSeek transport two-round feedback/repair/proposal failure; D39 execution mutation proposer (base archive/validation, deterministic mutation strings/seed ids/images, base not implicit reference); D40 guided visual round 2 (parent selection from feasible/local-Pareto frontier, recorded parents/provenance, deterministic re-run, infeasible fallback); D41 crossover archive/provenance/re-run, world-space round 2 and option validation; D42/D43 AI operator proposer validation, registered-operator prompt catalog, repair/provenance/JSON and min-difference gating on CPU low-res session (no Vulkan device/network) |
 | `intro64k-size` (Windows/MSVC only) | `intro64k/check_size.cmake` | `seedlab64k.exe` exists and is ≤ 65,536 bytes; Linux CI omits the Windows-only target/test |
 
 ### 64K Intro standalone target (D36/D37)

@@ -1200,6 +1200,185 @@ void testMinimumDifference() {
     }
 }
 
+void testAiOperatorProposer() {
+    using namespace synthesis;
+    runtime::Session session(runtime::Backend::Cpu, "", false);
+    TempDir root = makeTempDir("ai");
+    const seed::Seed fixture = generateSeed("volcanic-coast", 7, 0);
+    const std::string fixtureText = seed::prettyJson(fixture);
+
+    GoalSpec goal;
+    goal.prompt = "combine a river valley, a cave and some geometry";
+    goal.proposer = "ai";
+    goal.provider = "deepseek";
+    goal.seedNumber = 7;
+    goal.variants = 1;
+    goal.rounds = 1;
+    goal.maxAttempts = 2;
+    synthesis::SynthesisOptions options;
+    options.outputDir = root.path / "run";
+    options.render = lowResOptions();
+    options.warmup = 0;
+    options.frames = 1;
+
+    {
+        GoalSpec bad = goal;
+        bad.provider.clear();
+        EXPECT_THROW(runSynthesis(session, bad, options, {}), "requires a provider");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.provider = "openai";
+        const HttpTransport dummy = [](const HttpRequest&) { return HttpResponse{200, ""}; };
+        EXPECT_THROW(runSynthesis(session, bad, options, dummy), "unknown authoring provider");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.baseSeedPath = root.path / "unused.seed.json";
+        EXPECT_THROW(runSynthesis(session, bad, options, [](const HttpRequest&) { return HttpResponse{}; }),
+                     "base seed requires");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.mutationSpace = "world";
+        EXPECT_THROW(runSynthesis(session, bad, options, [](const HttpRequest&) { return HttpResponse{}; }),
+                     "mutation space requires proposer 'mutations'");
+    }
+    {
+        GoalSpec bad = goal;
+        bad.minDifference = 1.5;
+        EXPECT_THROW(runSynthesis(session, bad, options, [](const HttpRequest&) { return HttpResponse{}; }),
+                     "must be in [0, 1]");
+    }
+    CHECK(!std::filesystem::exists(options.outputDir));
+
+    // Reuses authorSeed repair: malformed first reply, valid strict v13 seed second; prompt carries the
+    // registered-operator catalog, provenance/synthesis.json identify proposer ai, and min-difference is recorded.
+    std::vector<HttpRequest> requests;
+    const HttpTransport repairTransport = [&](const HttpRequest& request) {
+        requests.push_back(request);
+        return requests.size() == 1 ? deepSeekResponse("not a seed") : deepSeekResponse(fixtureText);
+    };
+    const SynthesisResult result = runSynthesis(session, goal, options, repairTransport);
+    CHECK(requests.size() == 2);
+    CHECK(result.candidates.size() == 1);
+    if (!requests.empty()) {
+        CHECK(contains(requests[0].body, "ALREADY REGISTERED"));
+        CHECK(contains(requests[0].body, "terrain.valley"));
+        CHECK(contains(requests[0].body, "weather.eruption"));
+        CHECK(contains(requests[0].body, "geom.icosahedron"));
+        CHECK(contains(requests[0].body, "registered water models"));
+    }
+    if (result.candidates.size() == 1) {
+        const CandidateRecord& candidate = result.candidates[0];
+        CHECK(candidate.status == "rendered");
+        CHECK(candidate.authoring == "llm");
+        CHECK(candidate.proposal == "ai");
+        CHECK(candidate.provider == "deepseek");
+        CHECK(candidate.model == "DeepSeek V4.1 Flash 1214");
+        CHECK(candidate.attempts == 2);
+        CHECK(candidate.repaired);
+        CHECK(candidate.seedId == seed::seedId(fixture));
+        CHECK(candidate.difference.has_value());
+        if (candidate.difference) {
+            CHECK(candidate.difference->parents.empty());
+            CHECK(candidate.difference->nearest == 2.0);
+            CHECK(candidate.difference->nearestLabel == "none");
+        }
+        const auto provenance = readJson(options.outputDir / candidate.provenanceFile);
+        CHECK(provenance.has_value());
+        if (provenance) {
+            CHECK(findPath(*provenance, {"authoring"}) &&
+                  findPath(*provenance, {"authoring"})->asString() == "llm");
+            CHECK(findPath(*provenance, {"proposer"}) &&
+                  findPath(*provenance, {"proposer"})->asString() == "ai");
+            CHECK(findPath(*provenance, {"provider"}) &&
+                  findPath(*provenance, {"provider"})->asString() == "deepseek");
+            CHECK(findPath(*provenance, {"seed_id"}) &&
+                  findPath(*provenance, {"seed_id"})->asString() == candidate.seedId);
+            CHECK(findPath(*provenance, {"visible_difference", "nearest"}));
+        }
+    }
+    const auto report = readJson(options.outputDir / "synthesis.json");
+    CHECK(report.has_value());
+    if (report) {
+        CHECK(findPath(*report, {"goal", "proposer"}) &&
+              findPath(*report, {"goal", "proposer"})->asString() == "ai");
+        CHECK(findPath(*report, {"goal", "provider"}) &&
+              findPath(*report, {"goal", "provider"})->asString() == "deepseek");
+        const auto* candidates = report->find("candidates");
+        if (candidates && candidates->isArray() && !candidates->asArray().empty()) {
+            CHECK(findPath(candidates->asArray()[0], {"authoring", "kind"}) &&
+                  findPath(candidates->asArray()[0], {"authoring", "kind"})->asString() == "llm");
+            CHECK(findPath(candidates->asArray()[0], {"authoring", "proposer"}) &&
+                  findPath(candidates->asArray()[0], {"authoring", "proposer"})->asString() == "ai");
+            CHECK(findPath(candidates->asArray()[0], {"visible_difference", "nearest"}));
+        }
+    }
+
+    // Siblings are compared to earlier accepted children; without --min-difference duplicates still render.
+    GoalSpec siblings = goal;
+    siblings.variants = 2;
+    siblings.maxAttempts = 1;
+    synthesis::SynthesisOptions siblingOptions = options;
+    siblingOptions.outputDir = root.path / "siblings";
+    const HttpTransport siblingTransport = [&](const HttpRequest&) { return deepSeekResponse(fixtureText); };
+    const SynthesisResult siblingResult = runSynthesis(session, siblings, siblingOptions, siblingTransport);
+    CHECK(siblingResult.candidates.size() == 2);
+    CHECK(siblingResult.rejectedSimilar == 0);
+    if (siblingResult.candidates.size() == 2) {
+        CHECK(siblingResult.candidates[0].status == "rendered");
+        CHECK(siblingResult.candidates[1].status == "rendered");
+        const CandidateRecord& second = siblingResult.candidates[1];
+        CHECK(second.difference.has_value());
+        if (second.difference) {
+            CHECK(second.difference->nearest == 0.0);
+            CHECK(second.difference->nearestLabel == "candidate-00");
+        }
+    }
+
+    // With --min-difference, a too-similar AI proposal is rejected (no extra provider calls) and recorded.
+    GoalSpec gated = goal;
+    gated.variants = 2;
+    gated.maxAttempts = 1;
+    gated.minDifference = 0.05;
+    synthesis::SynthesisOptions gatedOptions = options;
+    gatedOptions.outputDir = root.path / "gated";
+    int gatedCalls = 0;
+    const HttpTransport gatedTransport = [&](const HttpRequest&) {
+        ++gatedCalls;
+        return deepSeekResponse(fixtureText);
+    };
+    const SynthesisResult gatedResult = runSynthesis(session, gated, gatedOptions, gatedTransport);
+    CHECK(gatedCalls == 2);
+    CHECK(gatedResult.candidates.size() == 2);
+    CHECK(gatedResult.rejectedSimilar == 1);
+    if (gatedResult.candidates.size() == 2) {
+        const CandidateRecord& rejected = gatedResult.candidates[1];
+        CHECK(rejected.status == "proposal_failed");
+        CHECK(contains(rejected.error, "minimum visible difference"));
+        CHECK(rejected.feasibility == "not_evaluated");
+        CHECK(rejected.difference.has_value());
+        if (rejected.difference) {
+            CHECK(rejected.difference->nearest == 0.0);
+            CHECK(rejected.difference->nearestLabel == "candidate-00");
+        }
+        CHECK(!std::filesystem::exists(gatedOptions.outputDir / "candidate_01.seed.json"));
+        CHECK(!std::filesystem::exists(gatedOptions.outputDir / "candidate_01.provenance.json"));
+    }
+    const auto gatedReport = readJson(gatedOptions.outputDir / "synthesis.json");
+    CHECK(gatedReport.has_value());
+    if (gatedReport) {
+        CHECK(findPath(*gatedReport, {"goal", "min_difference"}));
+        CHECK(findPath(*gatedReport, {"difference_probe", "rejected_similar"}) &&
+              findPath(*gatedReport, {"difference_probe", "rejected_similar"})->asNumber() == 1.0);
+        CHECK(findPath(*gatedReport, {"summary", "rendered"}) &&
+              findPath(*gatedReport, {"summary", "rendered"})->asNumber() == 1.0);
+        CHECK(findPath(*gatedReport, {"summary", "proposal_failed"}) &&
+              findPath(*gatedReport, {"summary", "proposal_failed"})->asNumber() == 1.0);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1211,6 +1390,7 @@ int main() {
     testGuidedMutationRounds();
     testCrossoverAndWorldLoop();
     testMinimumDifference();
+    testAiOperatorProposer();
     if (failures != 0) {
         std::fprintf(stderr, "%d synthesis engine test(s) failed\n", failures);
         return 1;

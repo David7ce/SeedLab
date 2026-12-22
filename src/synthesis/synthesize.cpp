@@ -40,6 +40,44 @@ struct Measured {
     runtime::RenderReport report;
 };
 
+std::string operatorProposalInstructions() {
+    return
+        "Propose a structure or combination of ALREADY REGISTERED SeedLab operators only. Do not invent "
+        "operator names, fields, algorithms, code, scripts or URLs; use only the registered operators and "
+        "palette/water values listed here, with finite conservative numbers inside the strict schema ranges.\n"
+        "world.operations are applied in order (max 16): combine and order the registered kinds:\n"
+        "- terrain.valley: center_x, width, depth, meander, wavelength\n"
+        "- hydrology.river: center_x, width, depth, meander, wavelength, wetness (0..1)\n"
+        "- terrain.volcano: center_x, center_z, height, radius, crater_radius, crater_depth\n"
+        "- material.snow | material.glacier: min_height, max_height (>= min_height), slope_max (0..1), blend (0..1)\n"
+        "- weather.clouds: coverage, opacity, darkness (0..1), scale (0.00005..0.2), speed (0..5), height (1..1000)\n"
+        "- weather.precipitation: kind (\"rain\"|\"hail\"|\"snow\"), intensity (0..1), rate (0..2), slant (-2..2), "
+        "speed (1..2000)\n"
+        "- terrain.cave: center_x, center_y, center_z, radius_x, radius_y, radius_z\n"
+        "- flora.forest: center_x, center_z, radius, density (0..1), min_height, max_height (>= min_height), "
+        "scale (0.02..5), blend (0..1)\n"
+        "- material.lava: center_x, center_z, radius, inner_radius (<= radius), intensity (0..5)\n"
+        "- weather.eruption: center_x, center_z, base_y, radius, height, intensity (0..1)\n"
+        "world.geometry is combined sequentially (max 12): every shape has op, combine (\"union\", \"subtract\" "
+        "or \"intersect\") and center [x, y, z]; the first shape must use combine \"union\"; avoid intersect "
+        "when it would erase the other shapes. Registered kinds and fields:\n"
+        "- geom.sphere: radius\n"
+        "- geom.ellipsoid: radii [x, y, z]\n"
+        "- geom.box: size [x, y, z]\n"
+        "- geom.prism: sides (3..32), radius, top_radius, height\n"
+        "- geom.pyramid: sides (3..32), radius, height\n"
+        "- geom.polygon: sides (3..32), radius, thickness\n"
+        "- geom.torus: major_radius, minor_radius (<= major_radius)\n"
+        "- geom.capsule: radius, height (>= 2*radius)\n"
+        "- geom.hyperboloid: radius, top_radius (>= radius), height\n"
+        "- geom.tetrahedron | geom.octahedron | geom.dodecahedron | geom.icosahedron: radius\n"
+        "Allowed optional v12 shape transforms: rotation [x, y, z], spin [x, y, z], orbit_center [x, y, z], "
+        "orbit_radius (0..500), orbit_speed (-720..720), orbit_phase.\n"
+        "Use only the registered water models (\"flat\", \"spectral\", \"shallow\") and ecosystem palettes "
+        "(\"auto\", \"alpine\", \"tropical\", \"temperate\", \"volcanic\"). Do not add unknown fields, new "
+        "operators, generated code or executable instructions.";
+}
+
 std::string joinErrors(const std::vector<std::string>& errors) {
     std::string out;
     for (const std::string& error : errors) {
@@ -173,6 +211,8 @@ std::string provenanceText(const CandidateRecord& record, const std::string& rou
     object["seed_id"] = Json(record.seedId);
     if (record.authoring == "procedural")
         object["motif"] = Json(record.motif);
+    if (!record.proposal.empty())
+        object["proposer"] = Json(record.proposal);
     if (record.authoring == "mutation") {
         object["mutation"] = Json(record.mutation);
         object["base_seed_id"] = Json(baseSeedId);
@@ -361,9 +401,12 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
             throw std::invalid_argument("objective 'gpu_ms' requires a GPU backend with Vulkan timestamp support");
         }
     }
-    if (goal.proposer != "procedural" && goal.proposer != "mutations" && goal.proposer != "crossover")
+    if (goal.proposer != "procedural" && goal.proposer != "mutations" && goal.proposer != "crossover" &&
+        goal.proposer != "ai")
         throw std::invalid_argument("unknown synthesis proposer '" + goal.proposer +
-                                    "' (expected procedural, mutations or crossover)");
+                                    "' (expected procedural, mutations, crossover or ai)");
+    if (goal.proposer == "ai" && goal.provider.empty())
+        throw std::invalid_argument("proposer 'ai' requires a provider (deepseek or claude)");
     if (!parseMutationSpace(goal.mutationSpace))
         throw std::invalid_argument("unknown mutation space '" + goal.mutationSpace +
                                     "' (expected execution, visual, mixed or world)");
@@ -399,9 +442,9 @@ void validateGoalAndOptions(const GoalSpec& goal, const SynthesisOptions& option
                                         std::to_string(MAX_MUTATION_STEPS) + "]");
     }
     if (goal.minDifference) {
-        if (goal.proposer != "crossover" && goal.mutationSpace != "world")
+        if (goal.proposer != "crossover" && goal.proposer != "ai" && goal.mutationSpace != "world")
             throw std::invalid_argument(
-                "minimum difference requires mutation space 'world' or proposer 'crossover'");
+                "minimum difference requires mutation space 'world', proposer 'crossover' or proposer 'ai'");
         if (!std::isfinite(*goal.minDifference) || *goal.minDifference < 0.0 || *goal.minDifference > 1.0)
             throw std::invalid_argument("synthesis minimum difference must be in [0, 1]");
     }
@@ -522,6 +565,7 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
         return *loaded.seed;
     };
     const bool crossover = goal.proposer == "crossover";
+    const bool aiProposer = goal.proposer == "ai";
     const bool hasBase = goal.proposer == "mutations" || crossover;
     const seed::Seed baseSeed = hasBase ? loadParent(goal.baseSeedPath, "base") : seed::Seed{};
     const seed::Seed partnerSeed = crossover ? loadParent(goal.partnerSeedPath, "partner") : seed::Seed{};
@@ -623,6 +667,7 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
 
     // Probe renders of everything a new child must differ from: the parents, then every accepted child.
     const bool breeding = crossover || (hasBase && mutationSpace == MutationSpace::World);
+    const bool gating = breeding || aiProposer;
     std::vector<std::pair<std::string, core::Image>> probes;
     if (breeding) {
         probes.emplace_back(crossover ? "parent-a" : "base", probeImage(baseSeed, result.time));
@@ -631,12 +676,14 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
     }
     const auto gate = [&](const std::vector<std::string>& parentLabels, const std::string& label,
                           std::optional<VisibleDifference>& out) -> AcceptSeed {
-        if (!breeding)
+        if (!gating)
             return {};
         return [&, parentLabels, label](const seed::Seed& child) {
             core::Image image = probeImage(child, result.time);
             VisibleDifference difference;
             difference.nearest = 2.0;
+            if (probes.empty())
+                difference.nearestLabel = "none";
             for (const auto& [name, probe] : probes) {
                 const double value = visibleDifference(image, probe);
                 if (std::find(parentLabels.begin(), parentLabels.end(), name) != parentLabels.end())
@@ -646,12 +693,12 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                     difference.nearestLabel = name;
                 }
             }
+            out = difference;
             if (goal.minDifference && difference.nearest < *goal.minDifference) {
                 ++result.rejectedSimilar;
                 return false;
             }
             probes.emplace_back(label, std::move(image));
-            out = std::move(difference);
             return true;
         };
     };
@@ -800,6 +847,8 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
             } else {
                 const AuthoringProviderInfo& provider = authoringProvider(goal.provider);
                 record.authoring = "llm";
+                if (aiProposer)
+                    record.proposal = "ai";
                 record.provider = std::string(provider.id);
                 record.model = std::string(provider.model);
                 record.apiModel = std::string(provider.apiModel);
@@ -809,6 +858,8 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                 request.seedNumber = goal.seedNumber;
                 request.variant = variant;
                 request.maxAttempts = goal.maxAttempts;
+                if (aiProposer)
+                    request.proposerInstructions = operatorProposalInstructions();
                 try {
                     const AuthoringResult authored = authorSeed(request, transport);
                     record.seed = authored.seed;
@@ -843,6 +894,26 @@ SynthesisResult runSynthesis(runtime::Session& session, const GoalSpec& goal, co
                 roundRecord.candidateLabels.push_back(record.label);
                 result.candidates.push_back(std::move(record));
                 continue;
+            }
+
+            if (aiProposer) {
+                // Provider calls stay bounded: one accepted draft per slot, so a too-similar AI proposal is
+                // rejected as proposal_failed instead of redrawn with extra network calls.
+                std::optional<VisibleDifference> difference;
+                const AcceptSeed accept = gate({}, record.label, difference);
+                const bool accepted = !accept || accept(record.seed);
+                record.difference = std::move(difference);
+                if (!accepted) {
+                    record.status = "proposal_failed";
+                    record.error = "AI proposal rejected for minimum visible difference";
+                    if (record.difference)
+                        record.error += " (nearest " + formatNumber(record.difference->nearest, 4) + " < " +
+                                        formatNumber(goal.minDifference.value_or(0.0), 4) + ")";
+                    record.feasibility = "not_evaluated";
+                    roundRecord.candidateLabels.push_back(record.label);
+                    result.candidates.push_back(std::move(record));
+                    continue;
+                }
             }
 
             record.seedId = seed::seedId(record.seed);
@@ -978,11 +1049,13 @@ std::string synthesisJson(const SynthesisResult& result) {
     go["provider"] = optionalString(result.goal.provider);
     go["proposer"] = Json(result.goal.proposer);
     const bool crossover = result.goal.proposer == "crossover";
+    const bool aiProposer = result.goal.proposer == "ai";
     go["mutation_space"] = Json(crossover ? std::string("world") : result.goal.mutationSpace);
     if (crossover)
         go["partner_seed_file"] = Json(result.goal.partnerSeedPath.string());
-    if (crossover || result.goal.mutationSpace == "world") {
+    if (crossover || result.goal.mutationSpace == "world")
         go["mutations_per_child"] = Json(static_cast<double>(result.goal.mutations.value_or(1)));
+    if (crossover || result.goal.mutationSpace == "world" || aiProposer) {
         go["min_difference"] = optionalNumber(result.goal.minDifference);
         Json probe = Json::object();
         auto& po = probe.asObject();
@@ -1091,6 +1164,8 @@ std::string synthesisJson(const SynthesisResult& result) {
 
         Json authoring = Json::object();
         authoring.asObject()["kind"] = Json(c.authoring);
+        if (!c.proposal.empty())
+            authoring.asObject()["proposer"] = Json(c.proposal);
         authoring.asObject()["provider"] = Json(c.provider);
         authoring.asObject()["model"] = Json(c.model);
         authoring.asObject()["api_model"] = Json(c.apiModel);

@@ -99,14 +99,16 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
 Synthesize options (bounded loop: goal -> candidates -> validate -> render/measure -> archive; never writes seeds/):
   --prompt TEXT         goal intent (required; recorded as data, never executed as code)
   --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic candidates
-  --proposer NAME       offline proposer when no provider: procedural (default), mutations or crossover
+  --proposer NAME       proposer: procedural (default), mutations, crossover, or with --provider:
+                        ai (proposes combinations of already registered operators via an approved LLM)
   --motif NAME          procedural motif for --proposer procedural (default volcanic-coast)
   --base-seed PATH      strict v13 parent seed for mutations/crossover (archived as base.seed.json; not auto-reference)
   --partner-seed PATH   second strict v13 parent for --proposer crossover (archived as partner.seed.json)
   --mutation-space NAME mutation space for --proposer mutations: execution (default), visual, mixed or world (guided rounds allowed)
   --mutations N         world changes per child: --mutation-space world 1..8, crossover 0..8 (default 1)
-  --min-difference F    redraw world/crossover children whose changed-pixel fraction to parents and siblings
-                        is below F (0..1, or 'default': crossover 0.05, world 0.003); unset only records it
+  --min-difference F    redraw world/crossover children (or reject an ai proposal) whose changed-pixel fraction
+                        to parents/earlier children is below F (0..1, or 'default': crossover 0.05, else 0.003);
+                        unset only records it
   --variants N          candidates per round, 1..8 (default 2)
   --rounds N            proposal rounds, 1..2 (default 1; >1 requires --provider and feeds results forward)
   --attempts N          LLM authoring/repair attempts per candidate, 1..16 (default 3)
@@ -1760,9 +1762,12 @@ int cmdSynthesize(int argc, char** argv, const char* argv0) {
     std::cout << "seedlab synthesize\n";
     std::cout << "  goal: " << result.goal.prompt << "\n";
     std::cout << "  authoring: ";
-    if (!result.goal.provider.empty())
-        std::cout << result.goal.provider << "\n";
-    else if (result.goal.proposer == "mutations")
+    if (!result.goal.provider.empty()) {
+        std::cout << result.goal.provider;
+        if (result.goal.proposer == "ai")
+            std::cout << " (proposer ai: registered-operator combinations)";
+        std::cout << "\n";
+    } else if (result.goal.proposer == "mutations")
         std::cout << "mutations space=" << result.goal.mutationSpace << " base=" << result.baseSeedId.substr(0, 16)
                   << "...\n";
     else if (result.goal.proposer == "crossover")
