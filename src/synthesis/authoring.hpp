@@ -14,7 +14,7 @@
 namespace seedlab::synthesis {
 
 struct AuthoringProviderInfo {
-    std::string_view id;       // CLI provider id (deepseek | claude)
+    std::string_view id;       // CLI provider id (deepseek | claude | opencode)
     std::string_view model;    // approved model label recorded in provenance
     std::string_view apiModel; // model identifier sent in the provider request
     std::string_view endpoint;
@@ -42,7 +42,8 @@ struct HttpResponse {
 
 using HttpTransport = std::function<HttpResponse(const HttpRequest&)>;
 
-// Optional offline transport: posts through an external `curl` executable, keeping the API key out of
+// Optional offline transport: runs the `opencode` CLI for the opencode provider, otherwise posts
+// through an external `curl` executable, keeping the API key out of
 // the command line (header passed via a temporary curl config file that is removed afterwards).
 [[nodiscard]] HttpResponse curlTransport(const HttpRequest& request);
 

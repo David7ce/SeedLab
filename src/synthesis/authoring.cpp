@@ -193,6 +193,8 @@ const std::vector<AuthoringProviderInfo>& authoringProviders() {
          "https://api.deepseek.com/chat/completions", "DEEPSEEK_API_KEY", "Authorization", "Bearer "},
         {"claude", "Claude Sonnet 5.6", "claude-sonnet-5-6", "https://api.anthropic.com/v1/messages",
          "ANTHROPIC_API_KEY", "x-api-key", ""},
+        // Subscription route: no API key, the OpenCode CLI holds its own login (D46).
+        {"opencode", "DeepSeek V4.1 Flash 1214", "opencode-go/deepseek-v4.1-flash", "opencode:run", "", "", ""},
     };
     return list;
 }
@@ -264,6 +266,11 @@ HttpRequest buildAuthoringRequest(std::string_view providerId, const std::vector
 
 std::string parseAuthoringResponse(std::string_view providerId, std::string_view responseBody) {
     const AuthoringProviderInfo& info = authoringProvider(providerId);
+    if (info.id == "opencode") {
+        if (trimWhitespace(std::string(responseBody)).empty())
+            throw std::runtime_error("OpenCode authoring response is empty");
+        return std::string(responseBody);
+    }
     const core::JsonParseResult parsed = core::parseJson(responseBody);
     if (!parsed.value || !parsed.value->isObject())
         throw std::runtime_error("authoring provider '" + std::string(info.id) + "' returned a non-JSON response: " +
@@ -376,7 +383,89 @@ std::string normalizeSeedCandidate(std::string_view text) {
     return changed ? core::dumpJson(root, false) : extracted;
 }
 
+namespace {
+
+// An agent with every permission denied: the model can only answer with text.
+constexpr const char* OPENCODE_CONFIG =
+    R"({"agents":{"seedlab-author":{"mode":"primary","description":"text only",)"
+    R"("permissions":[{"action":"*","resource":"*","effect":"deny"}]}}})";
+
+void setProcessEnv(const char* name, const std::string* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value ? value->c_str() : "");
+#else
+    if (value)
+        setenv(name, value->c_str(), 1);
+    else
+        unsetenv(name);
+#endif
+}
+
+// The CLI takes one message, so the conversation is flattened and sent on standard input.
+std::string conversationText(const std::string& requestBody) {
+    const core::JsonParseResult parsed = core::parseJson(requestBody);
+    const Json* messages = parsed.value && parsed.value->isObject() ? parsed.value->find("messages") : nullptr;
+    if (!messages || !messages->isArray())
+        throw std::runtime_error("authoring request has no messages");
+    std::string text;
+    for (const Json& message : messages->asArray()) {
+        const Json* role = message.find("role");
+        const Json* content = message.find("content");
+        if (role && role->isString() && content && content->isString())
+            text += "### " + role->asString() + "\n" + content->asString() + "\n\n";
+    }
+    return text;
+}
+
+HttpResponse opencodeTransport(const HttpRequest& request) {
+    const char* override = std::getenv("SEEDLAB_OPENCODE");
+    const std::string executable = (override && *override) ? override : "opencode";
+    const core::JsonParseResult parsed = core::parseJson(request.body);
+    const Json* model = parsed.value && parsed.value->isObject() ? parsed.value->find("model") : nullptr;
+    if (!model || !model->isString())
+        throw std::runtime_error("authoring request has no model");
+
+    ScopedDirectory tempDir{makeTempDir()};
+    const std::filesystem::path promptFile = tempDir.path / "prompt.txt";
+    const std::filesystem::path responseFile = tempDir.path / "response.txt";
+    const std::filesystem::path errorFile = tempDir.path / "stderr.txt";
+    writeFileOrThrow(promptFile, conversationText(request.body));
+
+#if defined(_WIN32)
+    const std::string changeDir = "cd /d ";
+#else
+    const std::string changeDir = "cd ";
+#endif
+    // --standalone: a running OpenCode service would ignore the permissions variable. Never --auto.
+    const std::string command = changeDir + shellQuote(tempDir.path.string()) + " && " + shellQuote(executable) +
+                                " run --standalone --archived --agent seedlab-author -m " +
+                                shellQuote(model->asString()) + " < " + shellQuote(promptFile.string()) + " > " +
+                                shellQuote(responseFile.string()) + " 2> " + shellQuote(errorFile.string());
+#if defined(_WIN32)
+    const std::string systemCommand = "\"" + command + "\"";
+#else
+    const std::string& systemCommand = command;
+#endif
+    const char* previous = std::getenv("OPENCODE_CONFIG_CONTENT");
+    const std::string saved = previous ? previous : "";
+    const bool hadPrevious = previous != nullptr;
+    const std::string config = OPENCODE_CONFIG;
+    setProcessEnv("OPENCODE_CONFIG_CONTENT", &config);
+    const int rawExit = std::system(systemCommand.c_str());
+    setProcessEnv("OPENCODE_CONFIG_CONTENT", hadPrevious ? &saved : nullptr);
+
+    const std::string body = readOptionalFile(responseFile);
+    if (rawExit != 0 || trimWhitespace(body).empty())
+        throw std::runtime_error("opencode run failed: " +
+                                 truncateText(trimWhitespace(readOptionalFile(errorFile)), 600));
+    return HttpResponse{200, body};
+}
+
+} // namespace
+
 HttpResponse curlTransport(const HttpRequest& request) {
+    if (request.url == "opencode:run")
+        return opencodeTransport(request);
     const char* curlOverride = std::getenv("SEEDLAB_CURL");
     const std::string curlExecutable = (curlOverride && *curlOverride) ? curlOverride : "curl";
     const char* keyPtr = std::getenv(request.apiKeyEnv.c_str());

@@ -911,7 +911,8 @@ int main() {
     // validation/reply-repair loop and provenance record.
     {
         const auto& providers = synthesis::authoringProviders();
-        CHECK(providers.size() == 2);
+        CHECK(providers.size() == 3);
+        CHECK(providers[2].id == "opencode");
         CHECK(providers[0].id == "deepseek");
         CHECK(providers[0].model == "DeepSeek V4.1 Flash 1214");
         CHECK(providers[1].id == "claude");
@@ -925,6 +926,10 @@ int main() {
         CHECK(unknownProvider);
 
         const std::vector<synthesis::ChatMessage> chat{{"system", "system prompt"}, {"user", "make a fjord"}};
+        const synthesis::HttpRequest opencodeReq = synthesis::buildAuthoringRequest("opencode", chat);
+        CHECK(opencodeReq.url == "opencode:run");
+        CHECK(opencodeReq.apiKeyEnv.empty());
+        CHECK(synthesis::parseAuthoringResponse("opencode", "{\"a\":1}\n") == "{\"a\":1}\n");
         const synthesis::HttpRequest deepseekReq = synthesis::buildAuthoringRequest("deepseek", chat);
         CHECK(deepseekReq.url == "https://api.deepseek.com/chat/completions");
         CHECK(deepseekReq.apiKeyEnv == "DEEPSEEK_API_KEY");

@@ -47,8 +47,8 @@ Usage:
   seedlab benchmark <seed.json> [options]
   seedlab experiment <seed.json> [options]
   seedlab generate --motif NAME --seed N [--variants K] [--output PATH]
-  seedlab generate --prompt TEXT --provider deepseek|claude [--seed N] [--variants K] [--attempts N] [--output PATH]
-  seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
+  seedlab generate --prompt TEXT --provider deepseek|claude|opencode [--seed N] [--variants K] [--attempts N] [--output PATH]
+  seedlab synthesize --prompt TEXT [--provider deepseek|claude|opencode] [options]
   seedlab video <seed.json> [options]
   seedlab preview|play <seed.json> [options]
   seedlab version
@@ -84,7 +84,8 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
   --list-providers      list approved optional LLM authoring providers and exit
   --motif NAME          motif to generate (default volcanic-coast)
   --prompt TEXT         author a seed from TEXT with an optional LLM adapter (offline authoring only)
-  --provider NAME       deepseek (DeepSeek V4.1 Flash 1214) or claude (Claude Sonnet 5.6)
+  --provider NAME       deepseek (DeepSeek V4.1 Flash 1214), claude (Claude Sonnet 5.6) or
+                        opencode (DeepSeek through the OpenCode CLI and its subscription)
   --seed N              base seed number (default 1)
   --variants K          number of similar-but-different variants (default 1)
   --attempts N          max LLM authoring/repair attempts, 1..16 (default 3)
@@ -98,7 +99,7 @@ Generate options (deterministic procedural motifs -> strict v13 seeds):
 
 Synthesize options (bounded loop: goal -> candidates -> validate -> render/measure -> archive; never writes seeds/):
   --prompt TEXT         goal intent (required; recorded as data, never executed as code)
-  --provider NAME       optional offline LLM provider (deepseek|claude); omit for deterministic candidates
+  --provider NAME       optional offline LLM provider (deepseek|claude|opencode); omit for deterministic candidates
   --proposer NAME       proposer: procedural (default), mutations, crossover, or with --provider:
                         ai (proposes combinations of already registered operators via an approved LLM)
   --motif NAME          procedural motif for --proposer procedural (default volcanic-coast)

@@ -1304,6 +1304,18 @@ D28/D43 name it. The request sends no sampling parameters, sets `output_config.e
 
 **Consequences.** Still untested against the live API.
 
+## D46 — `opencode` authoring provider: a subscription instead of an API key (2026-12-26)
+
+**Context.** The owner has no DeepSeek or Anthropic API key, only subscriptions, so `--proposer ai` had never
+run against a real model.
+
+**Decision.** A third provider, `opencode`, runs `opencode run` with the approved DeepSeek model. The agent it
+defines denies every permission, runs in an empty temporary directory, and never gets `--auto`; the model can
+only answer with text, which goes through the same validation as the other routes.
+
+**Consequences.** Needs the OpenCode CLI, logged in. Sampling parameters (temperature, token limit) are the
+CLI's, not ours. Verified on Linux only.
+
 ## Open questions / revisit triggers
 
 - Replace adaptive heightfield march with a better silhouette method when AA/TAA work lands (D5/D6).

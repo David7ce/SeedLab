@@ -345,8 +345,9 @@ state to `floor(time/dt)` on every call (reference; slower).
 - `experiments/run/`, `landscape.png`, `coast.png`, `coast.mp4` are generated artifacts (png/mp4 ignored); regenerate
   them rather than depending on them. Process VRAM readings vary between runs with system/GPU activity.
 
-- Optional LLM authoring (D31) needs external `curl` + a provider API key and is limited to DeepSeek V4.1 Flash
-  1214 / Claude Sonnet 5.6; verified with injected/fake transports only (no live provider call yet). Authored drafts
+- Optional LLM authoring (D31) needs external `curl` + a provider API key, or a logged-in OpenCode CLI (`--provider opencode`, D46), and is
+  limited to DeepSeek V4.1 Flash 1214 / Claude Sonnet 5.6; live calls verified through OpenCode only (the API key
+  routes are tested with fake transports). Authored drafts
   are strict v13 seeds with a `*.provenance.json` sidecar; runtime has zero LLM dependency.
 - v13 cached terrain fast path (D34) trades ~1 world-unit 1024x1024 grid fidelity (MAE 1.0-2.1/255 vs analytic at
   1280x720 t=3) for ~72% wall / ~76% energy reduction; cache is static per seed (erosion delta added separately),

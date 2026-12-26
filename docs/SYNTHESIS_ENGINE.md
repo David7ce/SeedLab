@@ -42,7 +42,7 @@ seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
   combined with `--provider`, and uses `--seed N` as the deterministic mutation seed. The parent seed is
   archived as `base.seed.json`; it is **not** an implicit reference (pass it also as `--reference-seed PATH` if
   MAE/SSIM/edge_mae against the parent are wanted).
-- `--proposer ai --provider deepseek|claude` (D43): optional offline AI proposer for structures/combinations of
+- `--proposer ai --provider deepseek|claude|opencode` (D43, D46): optional offline AI proposer for structures/combinations of
   already registered operators. It requires one of the approved providers (D28) and cannot be combined with
   `--base-seed`, `--partner-seed` or a non-default `--mutation-space`. The model receives the normal strict v13
   authoring prompt plus a static catalog of registered `world.operations` kinds, `world.geometry` primitives and

@@ -163,7 +163,8 @@ build\seedlab.exe generate --motif rings-storm --seed 7 --variants 3 --output wo
 build\seedlab.exe generate --motif archipelago --seed 7 --variants 6 --output worlds --sheet worlds\sheet.png
 
 # Optional offline LLM authoring (D28/D31; strict v13 seeds + provenance sidecar; never used at runtime).
-# Needs curl on PATH and DEEPSEEK_API_KEY or ANTHROPIC_API_KEY in the environment (approved models only).
+# Needs curl on PATH and DEEPSEEK_API_KEY or ANTHROPIC_API_KEY in the environment (approved models only),
+# or a logged-in OpenCode CLI with --provider opencode (no API key, D46).
 build\seedlab.exe generate --list-providers
 build\seedlab.exe generate --prompt "an icy fjord at dusk with aurora" --provider deepseek --seed 7 --variants 2 --output worlds
 
