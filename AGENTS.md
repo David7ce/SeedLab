@@ -1,5 +1,7 @@
 # AGENTS.md — SeedLab persistent instructions
 
+Engineering standard: follow [STANDARDS.md](https://github.com/David7ce/AgenticHub/blob/main/STANDARDS.md); the rules in this file add to it.
+
 Read `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/SEED_FORMAT.md`,
 `docs/BENCHMARKS.md`, `docs/EXPERIMENTS.md` and `docs/RESEARCH.md` (prior-art/licensing notes; verify licenses
 before porting external code) before changing code.
