@@ -50,7 +50,7 @@ measurable foundation, not an editor, game engine or content generator:
   frontier + best-candidate preservation.
 
 See [`docs/HANDOFF.md`](docs/HANDOFF.md) (handoff for Claude Code / future agents),
-[`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
 [`docs/SEED_FORMAT.md`](docs/SEED_FORMAT.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md),
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
 [`docs/RESEARCH.md`](docs/RESEARCH.md), [`intro64k/README.md`](intro64k/README.md),
