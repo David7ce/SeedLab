@@ -4,9 +4,9 @@ namespace seedlab::core {
 
 Rng::Rng(std::uint64_t seed, std::uint64_t stream) {
     inc_ = (stream << 1u) | 1u;
-    nextU32();
+    static_cast<void>(nextU32()); // advance only
     state_ += seed;
-    nextU32();
+    static_cast<void>(nextU32()); // advance only
 }
 
 std::uint32_t Rng::nextU32() {

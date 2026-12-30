@@ -454,18 +454,19 @@ experiments/run/                generated example experiment (ignored by git)
 - The CPU reference is single-threaded per pixel, includes AA/cloud work, and is much slower than the GPU
   (~120–280× depending on scene/samples); it is a correctness reference, not a performance target.
 - Video export requires an external `ffmpeg` with `libx264`; SeedLab does not bundle it and writes no audio.
-- Clouds are a 2D projected fBm layer (no volumetric scattering); the water is a flat plane (no refraction).
+- Clouds are a 2D projected fBm layer (no volumetric scattering). Water refraction and absorption are opt-in (v7
+  `water.optics`); there are no caustics, underwater multiple scattering or total internal reflection.
 - Energy is measured only as an optional NVML GPU board-power estimate over the timed benchmark loop (includes
   idle/desktop draw; no CPU/DRAM energy; unavailable on non-NVIDIA/no-sensor systems).
 - Linux, AMD and Intel GPUs are untested here; no CPU SIMD path yet.
 - The v6 effective-field model is a deterministic stylized interaction system (gravity/wind treated as effective
   fields alongside E/B), not a claim that gravity/wind are electromagnetism in real physics.
-- The seed format is readable JSON (v11); it is versioned and backward-compatible for v1-v10 but not compact.
+- The seed format is readable JSON (v13); it is versioned and backward-compatible for v1-v12 but not compact.
 - The experiment runner uses a simple deterministic scalar score to select one best candidate; the Pareto
   frontier and raw measurements are preserved for re-evaluation.
 - Optional offline LLM authoring (D31) requires an external `curl` and a provider API key, accepts only DeepSeek
-  V4.1 Flash 1214 and Claude Sonnet 5.6, and has been verified with injected/fake transports only (no live
-  provider call in CI). Authored drafts are validated/repaired into ordinary strict v13 seeds; their
+  V4.1 Flash 1214 and Claude Sonnet 5.6, and live calls have been verified through the OpenCode CLI only; the API-key routes are tested with fake
+  transports (no live provider call in CI). Authored drafts are validated/repaired into ordinary strict v13 seeds; their
   `*.provenance.json` sidecar is not part of the seed id or execution.
 - v13 cached terrain (`execution.terrain_cache: true`) samples a fixed 1024×1024 grid (~1 world-unit cells),
   falls back to analytic fBm outside the grid, excludes erosion delta from the cache (still added per sample),
@@ -489,7 +490,7 @@ experiments/run/                generated example experiment (ignored by git)
   by feasibility/local Pareto (fallbacks recorded). No world-operation/geometry mutation combinations yet; the
   base is archived but is not an implicit reference. `--proposer ai --provider deepseek|claude` (D43) proposes
   structures/combinations of already registered operators through the offline `authorSeed` adapter (strict v13
-  validation/repair, provenance, optional `--min-difference`); live provider quality is untested without API keys,
+  validation/repair, provenance, optional `--min-difference`); live provider quality is not measured,
   fake transports cover LLM paths, and generated algorithm/kernel variants remain pending.
 
 ## Licence
