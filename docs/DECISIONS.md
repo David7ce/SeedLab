@@ -1314,7 +1314,11 @@ defines denies every permission, runs in an empty temporary directory, and never
 only answer with text, which goes through the same validation as the other routes.
 
 **Consequences.** Needs the OpenCode CLI, logged in. Sampling parameters (temperature, token limit) are the
-CLI's, not ours. Verified on Linux only.
+CLI's, not ours. Initially verified on Linux only; **verified on Windows (2026-12-31)**: OpenCode CLI 2.6.7,
+one live `synthesize --proposer ai --provider opencode --variants 1 --min-difference default` run at 64x36 CPU
+(seed 1, warmup 0/frames 1) returned a strict v13 seed on the first attempt (`repaired=false`, seed id `3a4a8465…`)
+using only registered world operations/geometry (volcano + lava, forest, clouds, columnar prism), rendered
+feasible (34.753 ms, deterministic).
 
 ## Open questions / revisit triggers
 

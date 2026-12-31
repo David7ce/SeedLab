@@ -680,6 +680,16 @@ No renderer/shader/seed-format change; small CLI smoke checks, not performance c
   `192/16/4/2` (3.268/2.509 ms, MAE 0.00573) and `80/0/4/4` (4.170/3.521 ms, MAE 0.00655); Pareto candidate-00;
   sheet 644×364.
 
+### Synthesis Loop: live OpenCode AI proposer route (D46, 2026-12-31)
+
+Route smoke check on Windows x64 MSVC, not a quality or performance benchmark:
+- `pwsh build.ps1`: **25/25 CTest** (unchanged; `synthesis-engine-tests` 11.46 s).
+- Live `synthesize --prompt "a calm volcanic coast with one sea stack at dusk" --proposer ai --provider opencode
+  --variants 1 --min-difference default --seed 1 --width 64 --height 36 --samples 1 --warmup 0 --frames 1
+  --backend cpu` (OpenCode CLI 2.6.7, `opencode-go/deepseek-v4.1-flash`): 1 attempt, `repaired=false`, strict v13
+  seed id `3a4a8465…` using only registered ops/geometry (volcano + lava, forest, clouds, columnar prism);
+  rendered feasible, deterministic, wall 34.753 ms, visible difference 2.0 (no neighbours). No API key used.
+
 ## Optimisation/quality log
 
 | Change | Measurement | Result |

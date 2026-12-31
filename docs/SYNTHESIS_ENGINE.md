@@ -275,8 +275,13 @@ requirement/validation, registered-operator catalog in the request body, `author
   round 2 selected parent candidate-00 and produced `max_steps=192 shadow_steps=16 octaves=4 samples=2`
   (3.268/2.509 ms, MAE 0.00573) and `max_steps=80 shadow_steps=0 octaves=4 samples=4` (4.170/3.521 ms, MAE 0.00655);
   Pareto candidate-00; sheet 644×364. Small smoke checks, not benchmarks.
-- Live provider calls were not made (no API keys in this environment); LLM paths are covered with fake
-  transports, matching the existing authoring tests.
+- Live API-key provider calls (`deepseek`/`claude`) are not made (no keys in this environment); those LLM paths
+  are covered with fake transports, matching the existing authoring tests. The subscription route was exercised
+  live on Windows (2026-12-31, OpenCode CLI 2.6.7, D46): one `--proposer ai --provider opencode` candidate at
+  64x36 CPU (seed 1, warmup 0/frames 1, `--min-difference default`) returned on attempt 1 (`repaired=false`) a
+  strict v13 seed (id `3a4a8465…`) using only registered world operations/geometry (volcano + lava, forest,
+  clouds, columnar prism); it rendered feasible in 34.753 ms and was deterministic. This is a route smoke check,
+  not a quality study.
 
 ## Limits and non-goals (v0)
 
