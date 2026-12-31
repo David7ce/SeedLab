@@ -43,7 +43,8 @@ measurable foundation, not an editor, game engine or content generator:
 - A CLI for `info`, `validate`, `render`, `benchmark`, `experiment`, `generate` (deterministic procedural motifs
   plus optional offline LLM authoring adapters, D28/D31), `synthesize` (bounded goal -> candidates -> validate ->
   render/measure -> archive loop with procedural, deterministic execution/visual/mixed/world mutation,
-  two-seed crossover or optional provider proposers, guided feedback/Pareto objectives, D38–D41), `video`, `preview`,
+  two-seed crossover or optional provider/AI proposers, visible-difference gate, guided feedback/Pareto
+  objectives, D38–D43/D46), `video`, `preview`,
   plus CTest unit tests, including CPU-vs-GPU checks and an objective AA-quality check.
 - Benchmarking with CPU wall time, Vulkan GPU timestamps, memory/VRAM measurements, determinism checks, image
   metrics (MAE/RMSE/PSNR plus SSIM and edge error, D35), and a deterministic experiment runner with Pareto
@@ -480,18 +481,21 @@ experiments/run/                generated example experiment (ignored by git)
 - Contact sheets (`generate --sheet`) use fixed 320x180 tiles with 2 AA samples from the seed, 20 px label bars and
   the uncompressed PNG writer (~1 MiB for six tiles); columns, simulation time and backend are configurable.
   Preview gallery selection is session-local and does not persist edits or selection.
-- Synthesis Loop v0/v0.5 (`synthesize`, D38/D39) is bounded to 8 variants x 2 rounds (16 candidates), prompt <=16,384 chars
+- Synthesis Loop (`synthesize`, D38–D43/D46) is bounded to 8 variants x 2 rounds (16 candidates), prompt <=16,384 chars
   and sequential provider calls; it requires v13 seeds (including `--reference-seed`), never writes `seeds/`, and
   has no semantic/vision score or energy constraint in this version (NVML energy remains in `benchmark`).
   `max_gpu_ms` and the `gpu_ms` objective need valid Vulkan timestamps; otherwise candidates/constraint checks are
   reported as `unverified`/`unavailable`. Offline `--proposer mutations` keeps the legacy `execution` space
   (`max_steps`, `shadow_steps`, `octaves`, `samples`), adds `visual` bounded single-knob terrain/sun/atmosphere
-  mutations (plus applicable clouds/water amplitude knobs) and `mixed`; `--rounds 2` guides deterministic parents
-  by feasibility/local Pareto (fallbacks recorded). No world-operation/geometry mutation combinations yet; the
-  base is archived but is not an implicit reference. `--proposer ai --provider deepseek|claude` (D43) proposes
-  structures/combinations of already registered operators through the offline `authorSeed` adapter (strict v13
-  validation/repair, provenance, optional `--min-difference`); live provider quality is not measured,
-  fake transports cover LLM paths, and generated algorithm/kernel variants remain pending.
+  mutations (plus applicable clouds/water amplitude knobs), `mixed` and `world` (world-operation/geometry parameter
+  and add/remove changes, `--mutations N`); `--rounds 2` guides deterministic parents by feasibility/local Pareto
+  (fallbacks recorded). `--proposer crossover` breeds two v13 seeds by coupled gene groups, and
+  `--min-difference` gates `world`/`crossover`/`ai` children with a deterministic CPU visible-difference probe
+  (D41/D42). The base is archived but is not an implicit reference. `--proposer ai --provider deepseek|claude|opencode`
+  (D43/D46) proposes structures/combinations of already registered operators through the offline `authorSeed`
+  adapter (strict v13 validation/repair, provenance, optional `--min-difference`, no generated code); live provider
+  quality is not measured, fake transports cover LLM paths except the OpenCode subscription route, and generated
+  algorithm/kernel variants remain pending.
 
 ## Licence
 

@@ -739,4 +739,4 @@ No renderer/shader/seed-format change; small CLI smoke checks, not performance c
   sequential union/subtract/intersect, bounding-sphere acceleration, lit shading, no shape rotations or shadow
   casting onto terrain). v10 adds slice-3 op kinds: ellipsoid cave cavity through terrain, procedural forest
   canopy albedo, emissive animated lava disk and analytic eruption plume (no per-tree geometry, lava flow, ash
-  particles or fire spread). See the physics/math track in `docs/ROADMAP.md`.
+  particles or fire spread). See the pending physics/math track in `docs/HISTORY.md` and the central workspace roadmap.

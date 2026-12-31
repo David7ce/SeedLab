@@ -27,18 +27,19 @@ Task guide and plan live in
 ## Command
 
 ```text
-seedlab synthesize --prompt TEXT [--provider deepseek|claude] [options]
+seedlab synthesize --prompt TEXT [--provider deepseek|claude|opencode] [options]
 ```
 
 - `--prompt TEXT` (required): textual goal, recorded as data (never executed as code).
 - `--provider NAME`: optional approved provider (`deepseek` = DeepSeek V4.1 Flash 1214, `claude` =
-  Claude Sonnet 5.6). Omit it for deterministic procedural candidates; `--provider` uses the existing offline
-  `curl` transport and environment key names (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`).
+  Claude Sonnet 5.6, `opencode` = DeepSeek V4.1 Flash 1214 through the logged-in OpenCode CLI subscription,
+  D46). Omit it for deterministic procedural candidates; `deepseek`/`claude` use the existing offline `curl`
+  transport and environment key names (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`); `opencode` needs no API key.
 - `--motif NAME`: procedural motif for offline `--proposer procedural` candidates (default `volcanic-coast`; see
   `generate --list-motifs`).
 - `--proposer NAME`: `procedural` (default, `generateSeed`) or `mutations` (deterministic bounded mutations over
   a strict v13 parent seed) when offline; `crossover` for two-parent breeding; or `ai` with `--provider
-  deepseek|claude` for registered-operator proposals. `mutations` requires `--base-seed PATH`, cannot be
+  deepseek|claude|opencode` for registered-operator proposals. `mutations` requires `--base-seed PATH`, cannot be
   combined with `--provider`, and uses `--seed N` as the deterministic mutation seed. The parent seed is
   archived as `base.seed.json`; it is **not** an implicit reference (pass it also as `--reference-seed PATH` if
   MAE/SSIM/edge_mae against the parent are wanted).
